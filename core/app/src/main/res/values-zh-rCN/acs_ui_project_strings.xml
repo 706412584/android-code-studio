@@ -8,6 +8,9 @@
   <string name="acs_ui_sdk_available">可安装版本</string>
   <string name="acs_ui_sdk_installed_hint">点已安装版本可查看卸载确认。</string>
   <string name="acs_ui_path_details">查看完整路径</string>
+  <string name="acs_header_project_tools">项目与工具</string>
+  <string name="acs_header_drag_window">拖动悬浮窗</string>
+  <string name="acs_header_terminal_unavailable">当前无法打开终端</string>
   <string name="acs_ui_assistant_no_project">尚未选择项目</string>
   <string name="acs_ui_assistant_choose_project">可从会话抽屉选择项目</string>
   <string name="acs_ui_assistant_build">构建模式</string>

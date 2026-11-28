@@ -3901,6 +3901,20 @@ class FloatingAssistantView(
           val bg = if (resolved) tv.data else 0xFF07111F.toInt()
           androidx.core.graphics.ColorUtils.calculateLuminance(bg) <= 0.5
         }
+    val terminalIntent = android.content.Intent(context, TerminalActivity::class.java)
+        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+    val openTerminal: (() -> Unit)? =
+        if (context.packageManager.resolveActivity(terminalIntent, 0) == null) null else {
+          {
+            try {
+              context.startActivity(terminalIntent)
+              if (isOverlayWindow) close() // 不让系统面板继续盖住刚打开的终端。
+            } catch (_: RuntimeException) {
+              android.widget.Toast.makeText(context, com.tom.rv2ide.R.string.acs_header_terminal_unavailable,
+                  android.widget.Toast.LENGTH_SHORT).show()
+            }
+          }
+        }
     binding.assistantHeaderCompose.setContent {
       // 悬浮窗注入：让 ModalBottomSheet / Dialog 走面板内渲染（见 LocalIsOverlayWindow）。
       androidx.compose.runtime.CompositionLocalProvider(
@@ -3917,40 +3931,20 @@ class FloatingAssistantView(
                 followHostFrame = mode != Mode.FULLSCREEN,
                 presetOverride = AppThemePreset.DEFAULT,
             ) {
+        val path = drawerCurrentCwd.value.takeIf { it.isNotBlank() }
         com.tom.rv2ide.artificial.agent.compose.components.independent.ChatHeader(
             inputTokens = 0,
             outputTokens = 0,
             sessionId = displayedConversationId,
-            workspaceTitle = if (mode == Mode.FULLSCREEN) {
-              drawerCurrentCwd.value.takeIf { it.isNotBlank() }?.let { File(it).name }
-                  ?: context.getString(com.tom.rv2ide.R.string.acs_ui_assistant_no_project)
-            } else null,
-            workspaceSubtitle = if (mode == Mode.FULLSCREEN) {
-              drawerCurrentCwd.value.takeIf { it.isNotBlank() }
-                  ?: context.getString(com.tom.rv2ide.R.string.acs_ui_assistant_choose_project)
-            } else null,
+            workspaceTitle = path?.let { cwd -> File(cwd).name.ifEmpty { cwd } }
+                ?: context.getString(com.tom.rv2ide.R.string.acs_ui_assistant_no_project),
+            workspacePath = path,
             onOpenDrawer = { toggleConversationPanel() },
             onNewChat = { startNewConversation() },
-            // Git：切到编辑器侧栏的 Git 标签页（宿主实现）。宿主不支持（主页/真全屏/
-            // 应用外悬浮）时点击无反应——这是 onOpenSidebarPage 的默认空实现约定。
-            onNavigateToGit = {
-              host.onOpenSidebarPage(com.tom.rv2ide.actions.sidebar.GitClientAction.ID)
+            onNavigateToGit = host.onOpenSidebarPage?.let { openPage ->
+              { openPage(com.tom.rv2ide.actions.sidebar.GitClientAction.ID) }
             },
-            // 终端：ACS 的终端是独立 Activity（与主页动作列表的「终端」一致），
-            // 侧栏**没有**终端页——`TerminalSidebarAction` 并未注册进侧栏
-            // （见 EditorSidebarActions.registerActions），走切页会找不到目标而静默失败。
-            //
-            // NEW_TASK 对应用外悬浮（Service context）是必需的，对 Activity 宿主无害。
-            onNavigateToTerminal = {
-              try {
-                context.startActivity(
-                    android.content.Intent(context, TerminalActivity::class.java)
-                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
-              } catch (e: Exception) {
-                // 后台启动 Activity 受限（Android 10+）/ 无可用 Activity：静默忽略，
-                // 这只是多一个入口，不该让面板崩。
-              }
-            },
+            onNavigateToTerminal = openTerminal,
             connectionState = null,
             showMenuButton = true,
             // 图标与描述表达「点击会做什么」，三态由宿主决定：

@@ -8,6 +8,9 @@
   <string name="acs_ui_sdk_available">Available to install</string>
   <string name="acs_ui_sdk_installed_hint">Tap an installed version to review removal.</string>
   <string name="acs_ui_path_details">Show full path</string>
+  <string name="acs_header_project_tools">Project and tools</string>
+  <string name="acs_header_drag_window">Drag to move the floating window</string>
+  <string name="acs_header_terminal_unavailable">The terminal could not be opened</string>
   <string name="acs_ui_assistant_no_project">No project selected</string>
   <string name="acs_ui_assistant_choose_project">Choose a project from the session drawer</string>
   <string name="acs_ui_assistant_build">Build</string>

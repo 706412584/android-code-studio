@@ -141,10 +141,9 @@ interface AssistantHost {
    * 用户点它时侧栏已经开着；但从真全屏宿主点进来时侧栏是关的。宿主自行决定
    * 「先开抽屉再切页」还是「只切页」，视图层不关心。
    *
-   * <p>默认空实现：主页 / 真全屏 / 应用外悬浮没有侧栏可切，点击静默忽略
-   * （与 [onOpenFileRequested] 同一套降级约定）。
+   * 没有侧栏的宿主不提供回调，顶栏也不显示对应入口。
    */
-  fun onOpenSidebarPage(pageId: String) {}
+  val onOpenSidebarPage: ((String) -> Unit)? get() = null
 
   /**
    * 拖动面板（顶栏空白区）。

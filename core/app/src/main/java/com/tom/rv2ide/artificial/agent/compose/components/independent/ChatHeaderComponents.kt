@@ -26,7 +26,10 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -36,6 +39,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -43,7 +47,11 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -51,23 +59,37 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.tom.rv2ide.artificial.agent.compose.compat.OnboardingStep
 import com.tom.rv2ide.artificial.agent.compose.compat.onboardingTarget
+import com.tom.rv2ide.R as AppR
 import com.tom.rv2ide.artificial.agent.compose.components.markdown.formatTokenCount
+import com.tom.rv2ide.artificial.agent.compose.components.tools.AdaptiveModalBottomSheet
 import com.tom.rv2ide.artificial.agent.compose.theme.Radius
 import com.tom.rv2ide.artificial.agent.compose.theme.Spacing
 import com.tom.rv2ide.resources.R
 import compose.icons.FeatherIcons
+import compose.icons.feathericons.ChevronDown
+import compose.icons.feathericons.Folder
 import compose.icons.feathericons.GitBranch
+import compose.icons.feathericons.MoreHorizontal
+import compose.icons.feathericons.X
 import compose.icons.feathericons.Maximize2
 import compose.icons.feathericons.Menu
 import compose.icons.feathericons.Minimize2
@@ -119,12 +141,12 @@ internal fun ChatHeader(
     sessionId: String? = null,
     onOpenDrawer: () -> Unit,
     onNewChat: () -> Unit,
-    onNavigateToTerminal: () -> Unit,
-    onNavigateToGit: () -> Unit,
+    onNavigateToTerminal: (() -> Unit)?,
+    onNavigateToGit: (() -> Unit)?,
+    workspaceTitle: String,
+    workspacePath: String?,
     connectionState: ConnectionState? = null,
     showMenuButton: Boolean = true,
-    terminalActive: Boolean = false,
-    gitActive: Boolean = false,
     /**
      * 右上角切换按钮的当前语义。
      *
@@ -146,96 +168,92 @@ internal fun ChatHeader(
      * ——拖动也不会产生任何效果。
      */
     onHeaderDrag: ((dx: Float, dy: Float) -> Unit)? = null,
-    workspaceTitle: String? = null,
-    workspaceSubtitle: String? = null,
 ) {
-    Surface(
-        color = MaterialTheme.colorScheme.background
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = Spacing.sm, vertical = Spacing.sm),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                // 大屏常驻侧栏时隐掉汉堡键：侧栏已经摆在左边，再给个开关反而困惑。
-                if (showMenuButton) {
-                    HeaderIconButton(
-                        icon = FeatherIcons.Menu,
-                        contentDescription = stringResource(R.string.chat_open_sidebar),
-                        onClick = onOpenDrawer,
-                        modifier = Modifier.onboardingTarget(OnboardingStep.OPEN_SIDEBAR)
-                    )
-                } else {
-                    Spacer(modifier = Modifier.width(Spacing.sm))
-                }
-                // 会话标题已从顶栏移除：侧边栏可重命名，顶栏把空间留给按钮。
-                // 模型切换在输入栏（ChatInputBar 的模型芯片），顶栏不再重复放一个。
-                //
-                // 这块空白同时是**拖动柄**（[onHeaderDrag] 非 null 时）：应用外悬浮窗的
-                // 面板只有在顶栏空白处才能拖——消息列表要滚、输入框要点、图标按钮要按，
-                // 把拖动装到它们身上都会抢走原本的手势。空白区没有任何交互语义，正合适。
-                Spacer(
-                    modifier =
-                        Modifier.weight(1f).then(
-                            if (onHeaderDrag != null) {
-                              Modifier.pointerInput(Unit) {
-                                detectDragGestures { change, dragAmount ->
-                                  change.consume()
-                                  onHeaderDrag(dragAmount.x, dragAmount.y)
+    var showPath by remember(workspacePath) { mutableStateOf(false) }
+    Surface(color = MaterialTheme.colorScheme.background) {
+        // 侧栏和系统悬浮窗的定位已由宿主处理；只有沉浸式 Activity 需要处理状态栏。
+        Column(if (toggleMode == HeaderToggleMode.EXIT_FULLSCREEN) Modifier.statusBarsPadding() else Modifier) {
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                // 看面板本身而非屏幕：平板上的窄侧栏也应收起工具。
+                val compact = maxWidth < 480.dp
+                var showTools by remember(compact, workspacePath) { mutableStateOf(false) }
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.xs),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (showMenuButton) {
+                        HeaderIconButton(FeatherIcons.Menu, stringResource(R.string.chat_open_sidebar),
+                            onOpenDrawer, Modifier.onboardingTarget(OnboardingStep.OPEN_SIDEBAR))
+                    }
+                    val pathAction = stringResource(if (showPath) R.string.common_collapse_action else AppR.string.acs_ui_path_details)
+                    Row(
+                        modifier = Modifier.weight(1f).heightIn(min = BUTTON_SIZE)
+                            .clip(RoundedCornerShape(Radius.sm))
+                            .then(if (workspacePath != null) Modifier.clickable(onClickLabel = pathAction) { showPath = !showPath } else Modifier)
+                            .padding(horizontal = Spacing.xs),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(workspaceTitle, modifier = Modifier.weight(1f, fill = false),
+                            style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (workspacePath != null) {
+                            Icon(FeatherIcons.ChevronDown, contentDescription = null,
+                                modifier = Modifier.padding(start = Spacing.xs).size(14.dp).rotate(if (showPath) 180f else 0f),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    if (onHeaderDrag != null) {
+                        // 独立的命中区，与项目名和按钮不重叠；长项目名也挤不掉拖动柄。
+                        val drag by rememberUpdatedState(onHeaderDrag)
+                        val dragLabel = stringResource(AppR.string.acs_header_drag_window)
+                        Box(Modifier.size(width = 36.dp, height = BUTTON_SIZE)
+                            .semantics { contentDescription = dragLabel }
+                            .pointerInput(Unit) {
+                                detectDragGestures { change, amount ->
+                                    change.consume()
+                                    drag(amount.x, amount.y)
                                 }
-                              }
-                            } else Modifier))
-                HeaderIconButton(
-                    icon = FeatherIcons.Plus,
-                    contentDescription = stringResource(R.string.chat_new_session),
-                    onClick = onNewChat,
-                )
-                HeaderIconButton(
-                    icon = FeatherIcons.GitBranch,
-                    contentDescription = stringResource(R.string.chat_open_git),
-                    active = gitActive,
-                    onClick = onNavigateToGit,
-                )
-                HeaderIconButton(
-                    icon = FeatherIcons.Terminal,
-                    contentDescription = stringResource(R.string.chat_open_terminal),
-                    active = terminalActive,
-                    onClick = onNavigateToTerminal,
-                )
-                // 切换按钮：图标与描述都表达「点击会做什么」，不表达「当前是什么形态」。
-                if (toggleMode != HeaderToggleMode.HIDDEN) {
-                    onToggle?.let { toggle ->
-                        val (icon, labelRes) =
-                            when (toggleMode) {
-                                HeaderToggleMode.EXIT_FULLSCREEN ->
-                                    FeatherIcons.Minimize2 to R.string.ai_assistant_minimize
-                                HeaderToggleMode.COLLAPSE_TO_FAB ->
-                                    FeatherIcons.Minimize2 to R.string.ai_assistant_collapse
-                                HeaderToggleMode.ENTER_FULLSCREEN, HeaderToggleMode.HIDDEN ->
-                                    FeatherIcons.Maximize2 to R.string.ai_assistant_fullscreen
-                            }
-                        HeaderIconButton(
-                            icon = icon,
-                            contentDescription = stringResource(labelRes),
-                            onClick = toggle,
-                        )
+                            }, contentAlignment = Alignment.Center) {
+                            Spacer(Modifier.size(width = 18.dp, height = 3.dp)
+                                .background(MaterialTheme.colorScheme.outlineVariant, CircleShape))
+                        }
+                    }
+                    HeaderIconButton(FeatherIcons.Plus, stringResource(R.string.chat_new_session), onNewChat, emphasized = true)
+                    if (compact) {
+                        if (onNavigateToGit != null || onNavigateToTerminal != null) {
+                            HeaderIconButton(FeatherIcons.MoreHorizontal, stringResource(R.string.ai_assistant_more), { showTools = true })
+                        }
+                    } else {
+                        onNavigateToGit?.let { HeaderIconButton(FeatherIcons.GitBranch, stringResource(R.string.chat_open_git), it) }
+                        onNavigateToTerminal?.let { HeaderIconButton(FeatherIcons.Terminal, stringResource(R.string.chat_open_terminal), it) }
+                    }
+                    if (toggleMode != HeaderToggleMode.HIDDEN && onToggle != null) {
+                        val label = when (toggleMode) {
+                            HeaderToggleMode.EXIT_FULLSCREEN -> R.string.ai_assistant_minimize
+                            HeaderToggleMode.COLLAPSE_TO_FAB -> R.string.ai_assistant_collapse
+                            else -> R.string.ai_assistant_fullscreen
+                        }
+                        HeaderIconButton(if (toggleMode == HeaderToggleMode.ENTER_FULLSCREEN) FeatherIcons.Maximize2 else FeatherIcons.Minimize2,
+                            stringResource(label), onToggle)
                     }
                 }
+                if (showTools) {
+                    HeaderToolsSheet(
+                        workspaceTitle = workspaceTitle,
+                        onShowPath = workspacePath?.let { { showPath = true } },
+                        onGit = onNavigateToGit,
+                        onTerminal = onNavigateToTerminal,
+                        onDismiss = { showTools = false },
+                    )
+                }
             }
-            workspaceTitle?.let { title ->
-                Column(Modifier.fillMaxWidth().padding(horizontal = Spacing.lg, vertical = Spacing.xs)) {
-                    Text(title, style = MaterialTheme.typography.titleSmall,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    workspaceSubtitle?.let { subtitle ->
-                        Text(subtitle, style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (showPath && workspacePath != null) {
+                Surface(Modifier.fillMaxWidth().padding(horizontal = Spacing.sm).padding(bottom = Spacing.xs),
+                    shape = RoundedCornerShape(Radius.sm), color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                    SelectionContainer {
+                        Text(workspacePath, modifier = Modifier.fillMaxWidth().heightIn(max = 96.dp)
+                            .verticalScroll(rememberScrollState()).padding(horizontal = Spacing.md, vertical = Spacing.sm),
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
@@ -262,57 +280,65 @@ internal fun ChatHeader(
     }
 }
 
-/**
- * 顶栏图标按钮。
- *
- * <p>尺寸收到 [BUTTON_SIZE]：侧栏只有约 300dp 宽，默认 48dp 触摸目标放不下
- * 「菜单 + 新建 + Git + 终端 + 全屏」五个——最后一个会被推到可视区外。
- * 这里同时把触摸目标收窄到 36dp，`contentDescription` 仍保证无障碍可读。
- *
- * @param active 工作台入口高亮：大屏右栏开着对应内容时，否则看不出点一下是开还是关
- */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun HeaderToolsSheet(
+    workspaceTitle: String,
+    onShowPath: (() -> Unit)?,
+    onGit: (() -> Unit)?,
+    onTerminal: (() -> Unit)?,
+    onDismiss: () -> Unit,
+) {
+    AdaptiveModalBottomSheet(onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+            .padding(horizontal = Spacing.md).padding(bottom = Spacing.md)) {
+            Row(Modifier.fillMaxWidth().padding(start = Spacing.md), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(AppR.string.acs_header_project_tools), style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold)
+                    Text(workspaceTitle, style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                HeaderIconButton(FeatherIcons.X, stringResource(R.string.common_close), onDismiss)
+            }
+            Spacer(Modifier.height(Spacing.sm))
+            HeaderToolItem(FeatherIcons.Folder, AppR.string.acs_ui_path_details, onShowPath, onDismiss)
+            HeaderToolItem(FeatherIcons.GitBranch, R.string.chat_open_git, onGit, onDismiss)
+            HeaderToolItem(FeatherIcons.Terminal, R.string.chat_open_terminal, onTerminal, onDismiss)
+        }
+    }
+}
+
+@Composable
+private fun HeaderToolItem(icon: ImageVector, label: Int, action: (() -> Unit)?, onDismiss: () -> Unit) {
+    if (action == null) return
+    DropdownMenuItem(
+        text = { Text(stringResource(label)) },
+        leadingIcon = { Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp)) },
+        onClick = { onDismiss(); action() },
+    )
+}
+
 @Composable
 private fun HeaderIconButton(
     icon: ImageVector,
     contentDescription: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    active: Boolean = false
+    emphasized: Boolean = false,
 ) {
     IconButton(onClick = onClick, modifier = modifier.size(BUTTON_SIZE)) {
-        Box(
-            modifier = Modifier
-                .size(BUTTON_GLYPH_SIZE)
-                .then(
-                    if (active) {
-                        Modifier
-                            .clip(RoundedCornerShape(Radius.sm))
-                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
-                    } else {
-                        Modifier
-                    }
-                ),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                icon,
-                contentDescription = contentDescription,
-                modifier = Modifier.size(18.dp),
-                tint = if (active) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                }
-            )
+        Box(modifier = if (emphasized) Modifier.size(32.dp)
+            .background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(Radius.md)) else Modifier,
+            contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription, modifier = Modifier.size(20.dp),
+                tint = if (emphasized) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
 
-/** 顶栏按钮的触摸目标边长。窄侧栏里 48dp 的默认值放不下 5 个按钮。 */
-private val BUTTON_SIZE = 36.dp
-
-/** 按钮内高亮底块（[active] 时可见）的边长。 */
-private val BUTTON_GLYPH_SIZE = 30.dp
+private val BUTTON_SIZE = 48.dp
 
 @Composable
 private fun ConnectionIndicator(

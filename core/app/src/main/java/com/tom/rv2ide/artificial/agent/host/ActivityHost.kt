@@ -82,7 +82,7 @@ class ActivityHost(
      * <p>可空——只有**编辑器**宿主有侧栏可切（`EditorSidebarActions`）。
      * 其余宿主传 null 时点击静默忽略（与 [onOpenFile] 同一套降级约定）。
      */
-    private val onOpenSidebarPage: ((String) -> Unit)? = null,
+    override val onOpenSidebarPage: ((String) -> Unit)? = null,
 ) : AssistantHost {
 
   override fun widthPx(): Int = container.resources.displayMetrics.widthPixels
@@ -99,10 +99,6 @@ class ActivityHost(
     } else {
       onOpenFile?.invoke(file)
     }
-  }
-
-  override fun onOpenSidebarPage(pageId: String) {
-    onOpenSidebarPage?.invoke(pageId)
   }
 
   override fun onPanelOpened() = applyYield(yield = true)

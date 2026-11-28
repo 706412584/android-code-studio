@@ -49,14 +49,7 @@
       android:orientation="vertical">
 
       <!--
-        顶栏（2026-10-09 接线）：整个标题栏由移植的 ChatHeader 承载——
-        左菜单开抽屉、右侧新建会话 + Git / 终端 + 全屏（全屏时变最小化图标）。
-        原 XML 的 assistantMenu/assistantTitle/assistantFullscreen/assistantMinimize/
-        assistantClose 五控件退役：字体/交互由 Compose 组件自管，宿主只注入回调。
-
-        Aharou 的顶栏没有标题位：会话名在抽屉里可改名，顶栏把空间留给按钮。
-        关闭键不再恢复——页面形态的收起语义由宿主返回键承载。
-        模型切换也不在顶栏，在输入栏芯片（与 Aharou 一致）。
+        顶栏由 ChatHeader 按面板宽度排列项目名与导航操作；工具入口由宿主提供。
       -->
       <androidx.compose.ui.platform.ComposeView
         android:id="@+id/assistantHeaderCompose"
