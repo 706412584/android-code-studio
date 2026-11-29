@@ -69,16 +69,33 @@
           android:layout_height="wrap_content"
           android:layout_marginTop="8dp"
           android:layout_marginBottom="8dp"
-          android:hint="@string/project_name">
+          android:hint="@string/atc_project_directory_name">
 
           <com.google.android.material.textfield.TextInputEditText
             android:id="@+id/projectNameInput"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="@string/default_project_name" />
+            android:inputType="text" />
         </com.google.android.material.textfield.TextInputLayout>
 
         <com.google.android.material.textfield.TextInputLayout
+          android:id="@+id/appDisplayNameLayout"
+          style="@style/acs_ui_input"
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:layout_marginTop="8dp"
+          android:layout_marginBottom="8dp"
+          android:hint="@string/atc_app_display_name">
+
+          <com.google.android.material.textfield.TextInputEditText
+            android:id="@+id/appDisplayNameInput"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:inputType="text" />
+        </com.google.android.material.textfield.TextInputLayout>
+
+        <com.google.android.material.textfield.TextInputLayout
+          android:id="@+id/packageNameLayout"
           style="@style/acs_ui_input"
           android:layout_width="match_parent"
           android:layout_height="wrap_content"
@@ -90,7 +107,7 @@
             android:id="@+id/packageNameInput"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="@string/default_package_name" />
+            android:inputType="text|textNoSuggestions" />
         </com.google.android.material.textfield.TextInputLayout>
 
         <com.google.android.material.textfield.TextInputLayout

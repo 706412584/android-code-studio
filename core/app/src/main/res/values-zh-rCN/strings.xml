@@ -28,6 +28,15 @@
     目录，不要混用。
   -->
 
+  <string name="atc_project_directory_name">工程目录名</string>
+  <string name="atc_app_display_name">应用显示名</string>
+  <string name="atc_invalid_directory_name">请以文字开头，只使用文字（可用中文）、数字或下划线，最多 255 个 UTF-8 字节。</string>
+  <string name="atc_directory_exists">此位置已存在同名文件或目录。</string>
+  <string name="atc_directory_create_failed">无法创建工程目录，请检查保存位置和写入权限。</string>
+  <string name="atc_invalid_display_name">请输入非空的单行应用显示名。</string>
+  <string name="atc_invalid_package_name">例如 com.example.myapp。至少两段，用点分隔；每段以英文字母开头，只能包含英文字母、数字和下划线（最多 255 字符）。</string>
+  <string name="atc_invalid_save_location">请输入绝对保存路径。</string>
+
   <!-- Asset Studio -->
   <string name="asset_studio_title">素材工作室</string>
   <string name="asset_studio_subtitle">图形与图标制作</string>

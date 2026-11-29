@@ -619,7 +619,7 @@ class NavigationDrawerActivity : Template {
           val stringsContent =
               """
                 <resources>
-                    <string name="app_name">${options.projectName}</string>
+                    <string name="app_name" formatted="false">${TemplateNames.androidString(options.appDisplayName)}</string>
                     <string name="navigation_drawer_open">Open navigation drawer</string>
                     <string name="navigation_drawer_close">Close navigation drawer</string>
                     <string name="nav_header_title">Android Studio</string>

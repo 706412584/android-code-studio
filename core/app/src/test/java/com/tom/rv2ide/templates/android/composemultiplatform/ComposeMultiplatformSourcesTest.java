@@ -112,6 +112,16 @@ public class ComposeMultiplatformSourcesTest {
     assertFalse("残留 @PROJECT_NAME@", g.contains("@PROJECT_NAME@"));
   }
 
+  @Test
+  public void chineseDirectory_usesPortableDistributionName() {
+    String g = ComposeMultiplatformSources.INSTANCE.desktopModuleGradle(PKG, "记事本项目");
+    assertTrue(g.contains("packageName = \"App\""));
+    assertFalse(g.contains("记事本项目"));
+    String w = ComposeMultiplatformSources.INSTANCE.ciWorkflow("记事本项目");
+    assertTrue(w.contains("name: App-android-debug"));
+    assertFalse(w.contains("记事本项目"));
+  }
+
   // ------------------------------------------------------------------ app 壳
 
   @Test

@@ -82,4 +82,5 @@ data class TemplateOptions(
     val minSdk: Int,
     val useKts: Boolean,
     val saveLocation: File,
+    val appDisplayName: String = projectName,
 )

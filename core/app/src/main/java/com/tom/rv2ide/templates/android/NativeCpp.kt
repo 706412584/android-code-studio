@@ -461,13 +461,7 @@ class NativeCpp : Template {
           activityWriter.createFile(manifestDir, "AndroidManifest", "xml", manifestContent)
 
           // Create strings.xml
-          val stringsContent =
-              """
-                <resources>
-                    <string name="app_name">${options.projectName}</string>
-                </resources>
-            """
-                  .trimIndent()
+          val stringsContent = TemplateNames.appNameXml(options.appDisplayName)
 
           // Native C++ files
           val nativeDir = File(projectRoot, "app/src/main/cpp")

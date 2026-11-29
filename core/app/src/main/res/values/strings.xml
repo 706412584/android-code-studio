@@ -19,7 +19,16 @@
   <!--  Required by F-Droid-->
   <!-- <string name="app_name" translatable="false">AndroidIDE</string> -->
   <string name="app_name" translatable="false">Android Code Studio</string>
-  
+
+  <string name="atc_project_directory_name">Project directory name</string>
+  <string name="atc_app_display_name">App display name</string>
+  <string name="atc_invalid_directory_name">Start with a letter. Use only letters (including Chinese), numbers, and underscores, up to 255 UTF-8 bytes.</string>
+  <string name="atc_directory_exists">A file or folder with this name already exists here.</string>
+  <string name="atc_directory_create_failed">Could not create the project directory. Check the save location and its permissions.</string>
+  <string name="atc_invalid_display_name">Enter a non-empty display name on a single line.</string>
+  <string name="atc_invalid_package_name">Use a name like com.example.myapp: at least two parts separated by dots, each starting with an English letter. Only English letters, numbers, and underscores are allowed (up to 255 characters).</string>
+  <string name="atc_invalid_save_location">Enter an absolute save path.</string>
+
   <!-- Asset Studio -->
   <string name="asset_studio_title">Asset Studio</string>
   <string name="asset_studio_subtitle">Drawable &amp; Icon Maker</string>

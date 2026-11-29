@@ -119,8 +119,8 @@ public class FlutterSourcesTest {
 
   @Test
   public void appManifest_hasFlutterEmbedding() {
-    String m = FlutterSources.INSTANCE.appManifest(PROJECT);
-    assertTrue(m.contains("android:label=\"" + PROJECT + "\""));
+    String m = FlutterSources.INSTANCE.appManifest();
+    assertTrue(m.contains("android:label=\"@string/app_name\""));
     assertTrue(m.contains("flutterEmbedding"));
     assertTrue(m.contains("io.flutter.embedding.android.NormalTheme"));
     assertTrue(m.contains("@style/LaunchTheme"));
@@ -185,6 +185,31 @@ public class FlutterSourcesTest {
     assertTrue(m.contains("Icon-192.png"));
     assertTrue(m.contains("maskable"));
     assertTrue(m.contains("standalone"));
+  }
+
+  @Test
+  public void chineseNames_keepDisplaySeparateFromBuildIdentifiers() {
+    String directory = "记事本项目";
+    String display = "记事本 ' & \" < > \\ $ @ %s %d";
+    String dartName = FlutterSources.dartPackageName(directory);
+    assertEquals("app", dartName);
+    assertTrue(FlutterSources.INSTANCE.pubspecYaml(dartName).contains("name: app"));
+    assertTrue(FlutterSources.INSTANCE.widgetTest(dartName).contains("package:app/main.dart"));
+    String dart = FlutterSources.INSTANCE.mainDart(display);
+    assertTrue(dart.contains("记事本 \\' & \" < > \\\\ \\$"));
+    assertFalse(dart.contains(directory));
+    String web = FlutterSources.INSTANCE.webIndexHtml(display);
+    assertTrue(web.contains("&amp;"));
+    assertTrue(web.contains("&lt;"));
+    assertFalse(web.contains("< >"));
+    com.google.gson.JsonObject manifest = com.google.gson.JsonParser.parseString(
+        FlutterSources.INSTANCE.webManifestJson(display)).getAsJsonObject();
+    assertEquals(display, manifest.get("name").getAsString());
+    assertEquals(display, manifest.get("short_name").getAsString());
+    String workflow = FlutterSources.INSTANCE.ciWorkflow(directory);
+    assertTrue(workflow.contains("flutter create --project-name app --platforms=ios ."));
+    assertTrue(workflow.contains("name: App-android-apk"));
+    assertFalse(workflow.contains(directory));
   }
 
   // ------------------------------------------------------------------ CI 与 README

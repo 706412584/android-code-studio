@@ -17,6 +17,8 @@
 
 package com.tom.rv2ide.templates.android.reactnative
 
+import com.tom.rv2ide.templates.TemplateNames
+
 /**
  * React Native 模板的文本生成器。
  *
@@ -477,7 +479,7 @@ object ReactNativeSources {
       """
           .trimIndent()
           .replace("@@PKG@@", packageId)
-          .replace("@@APPNAME@@", projectName) + "\n"
+          .replace("@@APPNAME@@", TemplateNames.asciiIdentifier(projectName)) + "\n"
 
   /**
    * AndroidManifest.xml。`${usesCleartextTraffic}` 占位符由 RN 插件注入
@@ -516,14 +518,7 @@ object ReactNativeSources {
           .trimIndent() + "\n"
 
   /** values/strings.xml。 */
-  fun stringsXml(projectName: String): String =
-      """
-      <resources>
-          <string name="app_name">@@APPNAME@@</string>
-      </resources>
-      """
-          .trimIndent()
-          .replace("@@APPNAME@@", projectName) + "\n"
+  fun stringsXml(displayName: String): String = TemplateNames.appNameXml(displayName)
 
   /**
    * values/styles.xml。RN 官方模板的 AppTheme 继承 `Theme.AppCompat.DayNight.NoActionBar`
@@ -597,7 +592,7 @@ object ReactNativeSources {
       }
       """
           .trimIndent()
-          .replace("@@APPNAME@@", projectName)
+          .replace("@@APPNAME@@", TemplateNames.asciiIdentifier(projectName).lowercase(java.util.Locale.ROOT))
           .replace("@@REACT@@", REACT_VERSION)
           .replace("@@RN@@", REACT_NATIVE_VERSION)
           .replace("@@TS@@", TYPESCRIPT_VERSION)
@@ -628,7 +623,7 @@ object ReactNativeSources {
   fun appTsx(projectName: String): String =
       """
       /**
-       * @@APPNAME@@ —— 由 AndroidCodeStudio 的 React Native 模板生成。
+       * 由 AndroidCodeStudio 的 React Native 模板生成。
        *
        * 计数器示例：验证 JS 逻辑、原生渲染与触摸事件链路。
        */
@@ -655,7 +650,7 @@ object ReactNativeSources {
                 Hello React Native
               </Text>
               <Text style={[styles.subtitle, isDarkMode && styles.textDark]}>
-                @@APPNAME@@
+                {${TemplateNames.jsonString(projectName)}}
               </Text>
               <Text style={[styles.counter, isDarkMode && styles.textDark]}>{count}</Text>
               <TouchableOpacity
@@ -716,19 +711,18 @@ object ReactNativeSources {
 
       export default App;
       """
-          .trimIndent()
-          .replace("@@APPNAME@@", projectName) + "\n"
+          .trimIndent() + "\n"
 
-  /** app.json——AppRegistry 注册名。 */
-  fun appJson(projectName: String): String =
+  /** app.json——AppRegistry 注册名与用户可见名称互不影响。 */
+  @JvmOverloads
+  fun appJson(projectName: String, displayName: String = projectName): String =
       """
       {
-        "name": "@@APPNAME@@",
-        "displayName": "@@APPNAME@@"
+        "name": ${TemplateNames.jsonString(TemplateNames.asciiIdentifier(projectName))},
+        "displayName": ${TemplateNames.jsonString(displayName)}
       }
       """
-          .trimIndent()
-          .replace("@@APPNAME@@", projectName) + "\n"
+          .trimIndent() + "\n"
 
   /** metro.config.js。 */
   fun metroConfigJs(): String =
@@ -796,8 +790,9 @@ object ReactNativeSources {
    * 单个上百 MB——仓库默认保留期 90 天时，几次构建就能把免费配额堆满，之后
    * workflow 直接跑不起来（用户实测踩过）。7 天足够取回产物。
    */
-  fun ciWorkflow(projectName: String): String =
-      """
+  fun ciWorkflow(directoryName: String): String {
+    val projectName = TemplateNames.asciiIdentifier(directoryName)
+    return """
       name: Build React Native App
 
       on:
@@ -911,6 +906,7 @@ object ReactNativeSources {
                 path: dist/**
       """
           .trimIndent() + "\n"
+  }
 
   // ---------------------------------------------------------------------------
   // Web 目标（react-native-web）脚手架
@@ -986,7 +982,7 @@ object ReactNativeSources {
         <head>
           <meta charset="utf-8" />
           <meta name="viewport" content="width=device-width, initial-scale=1" />
-          <title>$projectName</title>
+          <title>${TemplateNames.xmlText(projectName)}</title>
           <style>
             html, body, #root { height: 100%; margin: 0; }
           </style>
@@ -1018,7 +1014,7 @@ object ReactNativeSources {
       **构建前必须先安装 JS 依赖**。在 ACS 的终端里执行：
 
       ```bash
-      cd /sdcard/AndroidIDEProjects/$projectName
+      # 在工程根目录执行
       npm install --registry=https://registry.npmmirror.com
       ```
 

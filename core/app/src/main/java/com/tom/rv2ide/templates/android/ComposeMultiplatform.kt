@@ -265,7 +265,7 @@ class ComposeMultiplatform : Template {
               valuesDir,
               "strings",
               "xml",
-              "<resources><string name=\"app_name\">${options.projectName}</string></resources>")
+              TemplateNames.appNameXml(options.appDisplayName))
 
           // 图标等资源。assets 里 QuickDevelop 的 themes.xml 已在源里删除，
           // 拷贝后仍校验必需资源——缺失时 aapt 阶段才报错就是假成功（LibGdx 教训）。

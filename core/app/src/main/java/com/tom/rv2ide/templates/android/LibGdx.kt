@@ -488,13 +488,7 @@ class LibGdx : Template {
           activityWriter.createFile(manifestDir, "AndroidManifest", "xml", manifestContent)
 
           // Create strings.xml
-          val stringsContent =
-              """
-                <resources>
-                    <string name="app_name">${options.projectName}</string>
-                </resources>
-            """
-                  .trimIndent()
+          val stringsContent = TemplateNames.appNameXml(options.appDisplayName)
 
           val valuesDir = File(projectRoot, "app/src/main/res/values")
           activityWriter.createFile(valuesDir, "strings", "xml", stringsContent)

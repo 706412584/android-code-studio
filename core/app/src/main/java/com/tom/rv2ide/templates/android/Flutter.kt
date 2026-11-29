@@ -24,6 +24,7 @@ import com.tom.androidcodestudio.project.manager.PackageHelper
 import com.tom.androidcodestudio.project.manager.ProjectManager
 import com.tom.androidcodestudio.project.manager.SdkVersionHelper
 import com.tom.rv2ide.templates.AtcInterface
+import com.tom.rv2ide.templates.TemplateNames
 import com.tom.rv2ide.templates.android.flutter.FlutterSources
 import com.tom.rv2ide.templates.preferences.Options
 import java.io.File
@@ -121,10 +122,10 @@ class Flutter : Template {
           writeAndroidPlatform(context, projectRoot, packageHelper.getPackageId(), options)
 
           // ---- Web 平台目录 ----
-          writeWebPlatform(context, projectRoot, options.projectName)
+          writeWebPlatform(context, projectRoot, options.appDisplayName)
 
           // ---- Dart 侧 ----
-          writeDartFiles(projectRoot, options.projectName)
+          writeDartFiles(projectRoot, options.projectName, options.appDisplayName)
 
           // ---- 工程元数据 ----
           File(projectRoot, ".metadata").writeText(FlutterSources.metadata())
@@ -213,10 +214,12 @@ class Flutter : Template {
     File(kotlinDir, "MainActivity.kt").writeText(FlutterSources.mainActivityKt(packageId))
 
     File(appDir, "src/main/AndroidManifest.xml")
-        .writeText(FlutterSources.appManifest(options.projectName))
+        .writeText(FlutterSources.appManifest())
 
     // res 与 debug/profile manifest（从 assets 拷贝——二进制与多目录文件）
     copyResourceFiles(context, appDir)
+    File(appDir, "src/main/res/values/strings.xml")
+        .writeText(TemplateNames.appNameXml(options.appDisplayName))
 
     Log.d(TAG, "Android platform written at ${androidDir.absolutePath}")
   }
@@ -236,14 +239,14 @@ class Flutter : Template {
   }
 
   /** Dart 侧：lib/main.dart、pubspec.yaml、analysis_options、test。 */
-  private fun writeDartFiles(projectRoot: File, projectName: String) {
+  private fun writeDartFiles(projectRoot: File, projectName: String, displayName: String) {
     // pubspec 的 name 与自引用导入必须是合法 Dart 包名（小写）——
     // 项目名（如 MyFlutter）直接写进去会让 CI 的 flutter create 失败。
     val dartPackage = FlutterSources.dartPackageName(projectName)
 
     val libDir = File(projectRoot, "lib")
     libDir.mkdirs()
-    File(libDir, "main.dart").writeText(FlutterSources.mainDart(projectName))
+    File(libDir, "main.dart").writeText(FlutterSources.mainDart(displayName))
 
     val testDir = File(projectRoot, "test")
     testDir.mkdirs()

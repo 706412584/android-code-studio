@@ -53,6 +53,12 @@ private constructor(private val context: Context, private val projectId: String)
     fun createForProject(context: Context, projectId: String): PackageHelper {
       return PackageHelper(context.applicationContext, projectId)
     }
+
+    private val packagePattern = Regex("^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+$")
+
+    @JvmStatic
+    fun isValidPackageId(packageId: String): Boolean =
+        packageId.length in 3..255 && packagePattern.matches(packageId)
   }
 
   private val PACKAGE_ID_KEY = stringPreferencesKey("package_id_$projectId")
@@ -118,25 +124,6 @@ private constructor(private val context: Context, private val projectId: String)
    * when possible.
    */
   fun getStoredPackageIdBlocking(): String = runBlocking { getStoredPackageId() }
-
-  /**
-   * Validates if the given string is a valid package ID.
-   *
-   * @param packageId The package ID to validate
-   * @return true if the package ID is valid, false otherwise
-   */
-  fun isValidPackageId(packageId: String): Boolean {
-    if (packageId.isBlank()) return false
-
-    // Android package naming conventions:
-    // - At least two segments separated by dots
-    // - Each segment must start with a letter
-    // - Can contain letters, numbers, and underscores
-    // - No reserved keywords
-    val packagePattern = "^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+$".toRegex()
-
-    return packagePattern.matches(packageId) && packageId.length in 3..255
-  }
 
   /** Clears the stored package ID from DataStore. */
   suspend fun clearStoredPackageId() {

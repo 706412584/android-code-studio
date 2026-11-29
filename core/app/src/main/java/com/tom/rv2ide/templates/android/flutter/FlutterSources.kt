@@ -17,6 +17,8 @@
 
 package com.tom.rv2ide.templates.android.flutter
 
+import com.tom.rv2ide.templates.TemplateNames
+
 /**
  * Flutter 模板的文本生成器。
  *
@@ -220,12 +222,12 @@ object FlutterSources {
       """
           .trimIndent() + "\n"
 
-  /** `android/app/src/main/AndroidManifest.xml`（flutter create 产物，label 用项目名）。 */
-  fun appManifest(projectName: String): String =
+  /** `android/app/src/main/AndroidManifest.xml`，标签由独立的 app_name 资源提供。 */
+  fun appManifest(): String =
       """
       <manifest xmlns:android="http://schemas.android.com/apk/res/android">
           <application
-              android:label="$projectName"
+              android:label="@string/app_name"
               android:name="${'$'}{applicationName}"
               android:icon="@mipmap/ic_launcher">
               <activity
@@ -271,8 +273,9 @@ object FlutterSources {
    * 大量教学注释）；精简版保留「Material 主题 + setState 计数器」，
    * 验证 Dart 逻辑 → Flutter 框架 → 原生渲染整条链路。
    */
-  fun mainDart(projectName: String): String =
-      """
+  fun mainDart(displayName: String): String {
+    val title = displayName.replace("\\", "\\\\").replace("'", "\\'").replace("$", "\\$")
+    return """
       import 'package:flutter/material.dart';
 
       void main() {
@@ -285,7 +288,7 @@ object FlutterSources {
         @override
         Widget build(BuildContext context) {
           return MaterialApp(
-            title: '$projectName',
+            title: '$title',
             theme: ThemeData(
               colorScheme: ColorScheme.fromSeed(seedColor: Colors.blue),
             ),
@@ -315,7 +318,7 @@ object FlutterSources {
           return Scaffold(
             appBar: AppBar(
               backgroundColor: Theme.of(context).colorScheme.inversePrimary,
-              title: const Text('$projectName'),
+              title: const Text('$title'),
             ),
             body: Center(
               child: Column(
@@ -339,6 +342,7 @@ object FlutterSources {
       }
       """
           .trimIndent() + "\n"
+  }
 
   /**
    * `pubspec.yaml`。
@@ -465,16 +469,16 @@ object FlutterSources {
 
         <meta charset="UTF-8">
         <meta content="IE=Edge" http-equiv="X-UA-Compatible">
-        <meta name="description" content="$projectName - Flutter web app.">
+        <meta name="description" content="${TemplateNames.xmlText(projectName)} - Flutter web app.">
 
         <meta name="mobile-web-app-capable" content="yes">
         <meta name="apple-mobile-web-app-status-bar-style" content="black">
-        <meta name="apple-mobile-web-app-title" content="$projectName">
+        <meta name="apple-mobile-web-app-title" content="${TemplateNames.xmlText(projectName)}">
         <link rel="apple-touch-icon" href="icons/Icon-192.png">
 
         <link rel="icon" type="image/png" href="favicon.png"/>
 
-        <title>$projectName</title>
+        <title>${TemplateNames.xmlText(projectName)}</title>
         <link rel="manifest" href="manifest.json">
       </head>
       <body>
@@ -488,13 +492,13 @@ object FlutterSources {
   fun webManifestJson(projectName: String): String =
       """
       {
-          "name": "$projectName",
-          "short_name": "$projectName",
+          "name": ${TemplateNames.jsonString(projectName)},
+          "short_name": ${TemplateNames.jsonString(projectName)},
           "start_url": ".",
           "display": "standalone",
           "background_color": "#0175C2",
           "theme_color": "#0175C2",
-          "description": "$projectName - Flutter web app.",
+          "description": ${TemplateNames.jsonString("$projectName - Flutter web app.")},
           "orientation": "portrait-primary",
           "prefer_related_applications": false,
           "icons": [
@@ -684,8 +688,10 @@ object FlutterSources {
    * 单个上百 MB——仓库默认保留期 90 天时，几次构建就能把免费配额堆满，之后
    * workflow 直接跑不起来（用户实测踩过）。7 天足够取回产物。
    */
-  fun ciWorkflow(projectName: String): String =
-      """
+  fun ciWorkflow(directoryName: String): String {
+    val projectName = TemplateNames.asciiIdentifier(directoryName)
+    val dartName = dartPackageName(directoryName)
+    return """
       name: Build Flutter App
 
       on:
@@ -759,7 +765,7 @@ object FlutterSources {
             - run: flutter pub get
             # 模板只带 android/web 平台目录；iOS 脚手架在 CI 现场生成
             # （flutter create 不会覆盖已有文件，仅补缺失的平台目录）。
-            - run: flutter create --platforms=ios .
+            - run: flutter create --project-name $dartName --platforms=ios .
             - run: flutter build ios --${'$'}{{ github.event.inputs.build_mode || 'release' }} --no-codesign
             - name: Package .app
               run: |
@@ -782,7 +788,7 @@ object FlutterSources {
                 channel: 'stable'
                 cache: true
             - run: flutter pub get
-            - run: flutter create --platforms=windows .
+            - run: flutter create --project-name $dartName --platforms=windows .
             - run: flutter build windows --${'$'}{{ github.event.inputs.build_mode || 'release' }}
             - uses: actions/upload-artifact@v4
               with:
@@ -801,7 +807,7 @@ object FlutterSources {
                 channel: 'stable'
                 cache: true
             - run: flutter pub get
-            - run: flutter create --platforms=macos .
+            - run: flutter create --project-name $dartName --platforms=macos .
             - run: flutter build macos --${'$'}{{ github.event.inputs.build_mode || 'release' }}
             - uses: actions/upload-artifact@v4
               with:
@@ -824,7 +830,7 @@ object FlutterSources {
                 sudo apt-get update
                 sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev
             - run: flutter pub get
-            - run: flutter create --platforms=linux .
+            - run: flutter create --project-name $dartName --platforms=linux .
             - run: flutter build linux --${'$'}{{ github.event.inputs.build_mode || 'release' }}
             - uses: actions/upload-artifact@v4
               with:
@@ -833,6 +839,7 @@ object FlutterSources {
                 path: build/linux/x64/release/bundle/**
       """
           .trimIndent() + "\n"
+  }
 
   /**
    * README——必须显著说明「设备端不构建、云端出包」。
@@ -855,8 +862,8 @@ object FlutterSources {
 
       - **在 ACS 里编辑 `lib/main.dart`**
       - **推送到 GitHub**，`.github/workflows/flutter.yml` 自动构建
-      - **在 Actions 页面下载产物**：`$projectName-android-apk`（APK）与
-        `$projectName-web`（网页站点，可直接部署到任意静态托管）
+      - **在 Actions 页面下载产物**：`${TemplateNames.asciiIdentifier(projectName)}-android-apk`（APK）与
+        `${TemplateNames.asciiIdentifier(projectName)}-web`（网页站点，可直接部署到任意静态托管）
 
       > 在手机上点「构建」会报 `flutter.sdk not set in local.properties`
       > ——这是预期行为，不是配置错误。
@@ -923,7 +930,7 @@ object FlutterSources {
       - 公共仓库 Actions 免费（含 artifact 存储）
       - 首次构建约 5–10 分钟（含 Flutter SDK 下载缓存）；全平台约 20 分钟
       - iOS/桌面平台目录（`ios/`、`windows/` 等）由 CI 现场用
-        `flutter create --platforms=...` 生成——模板只带 android/web，
+        `flutter create --project-name ${dartPackageName(projectName)} --platforms=...` 生成——模板只带 android/web，
         设备端用不到其它平台目录
       - iOS 产物为**未签名** .app：真机分发需 Apple 开发者账号签名导出 ipa
 

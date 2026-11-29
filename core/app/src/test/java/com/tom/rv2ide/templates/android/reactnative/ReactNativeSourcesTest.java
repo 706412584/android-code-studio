@@ -306,6 +306,28 @@ public class ReactNativeSourcesTest {
   }
 
   @Test
+  public void chineseNames_keepComponentAndDisplayIndependent() {
+    String directory = "记事本项目";
+    String display = "记事本 ' & \" < > \\ $ {标题}";
+    com.google.gson.JsonObject app = com.google.gson.JsonParser.parseString(
+        ReactNativeSources.INSTANCE.appJson(directory, display)).getAsJsonObject();
+    assertEquals("App", app.get("name").getAsString());
+    assertEquals(display, app.get("displayName").getAsString());
+    assertTrue(ReactNativeSources.INSTANCE.mainActivity(PKG, directory)
+        .contains("getMainComponentName(): String = \"App\""));
+    com.google.gson.JsonObject npm = com.google.gson.JsonParser.parseString(
+        ReactNativeSources.INSTANCE.packageJson(directory)).getAsJsonObject();
+    assertEquals("app", npm.get("name").getAsString());
+    assertTrue(ReactNativeSources.INSTANCE.appTsx(display).contains("{\"记事本"));
+    assertTrue(ReactNativeSources.INSTANCE.webIndexHtml(display).contains("&lt;"));
+    assertTrue(ReactNativeSources.INSTANCE.stringsXml(display).contains("&amp;"));
+    String workflow = ReactNativeSources.INSTANCE.ciWorkflow(directory);
+    assertTrue(workflow.contains("cli init App --directory"));
+    assertTrue(workflow.contains("-workspace App.xcworkspace"));
+    assertFalse(workflow.contains(directory));
+  }
+
+  @Test
   public void indexJs_registersComponent() {
     String i = ReactNativeSources.INSTANCE.indexJs();
     assertTrue(i.contains("AppRegistry.registerComponent"));

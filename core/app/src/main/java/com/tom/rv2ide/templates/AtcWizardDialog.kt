@@ -25,6 +25,7 @@ import com.google.android.material.bottomsheet.BottomSheetDialogFragment
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.transition.MaterialSharedAxis
+import com.tom.androidcodestudio.project.manager.PackageHelper
 import com.tom.androidcodestudio.project.manager.builder.LanguageType
 import com.tom.rv2ide.R
 import com.tom.rv2ide.activities.FolderPickerActivity
@@ -135,17 +136,19 @@ class AtcWizardDialog : BottomSheetDialogFragment() {
 
   private fun setupInputs(ctx: Context) {
     val lastSaveLocation = WizardPreferences.getLastSaveLocation(ctx)
-    // 先注册监听再赋值：反过来的话这次 setText 不触发校验（见下方 forceValidate 注释）。
-    binding.projectNameInput.addTextChangedListener(
-        SimpleTextWatcher {
-          updatePackageNameFromProject(it)
-          validateProjectName()
-        }
-    )
-
-    binding.saveLocationInput.addTextChangedListener(SimpleTextWatcher { validateProjectName() })
-
+    val suffix = kotlin.random.Random.nextInt(100_000, 1_000_000).toString()
+    binding.projectNameInput.setText("MyProject$suffix")
+    binding.appDisplayNameInput.setText("MyProject$suffix")
+    binding.packageNameInput.setText("com.example.myapp$suffix")
     binding.saveLocationInput.setText(lastSaveLocation ?: Environment.PROJECTS_DIR.absolutePath)
+
+    listOf(
+        binding.projectNameInput,
+        binding.appDisplayNameInput,
+        binding.packageNameInput,
+        binding.saveLocationInput,
+    ).forEach { input -> input.addTextChangedListener(SimpleTextWatcher { validateInputs() }) }
+    validateInputs()
 
     binding.saveLocationLayout.setEndIconOnClickListener {
       (activity as? FragmentActivity)?.let { act ->
@@ -394,17 +397,8 @@ class AtcWizardDialog : BottomSheetDialogFragment() {
 
   private fun proceedToOptionsPage(ctx: Context) {
     binding.root.post {
-      val suffix = kotlin.random.Random.nextInt(100_000, 1_000_000).toString()
-      binding.projectNameInput.setText("MyProject$suffix")
-      binding.packageNameInput.setText("com.example.myapp$suffix")
-
-      // 强制跑一次校验。理由：上面两处 setText 虽然会触发监听器，但**不保证**一定
-      // 跑过 validate——`setText` 相同的文本时 TextWatcher 可能不回调；而
-      // `projectNameLayout.error` 与 `createButton.isEnabled` 是**视图级状态**，
-      // 向导（BottomSheet）复用时不自动清，会残留上一轮的错误标记：用户打开向导、
-      // 什么都不改就点创建，看到的是「项目已存在」这类陈旧报错、按钮还是灰的。
-      // 在这里显式重算，保证 UI 与本轮的实际目录状态一致。
-      validateProjectName()
+      // 返回重选模板时保留输入，只重算目录状态。
+      validateInputs()
 
       // Quick Develop 只生成 Java 源码，把语言下拉锁到 Java。
       // 不锁的话，下拉默认是 Kotlin，用户不动它就会显示「Kotlin」，
@@ -442,42 +436,39 @@ class AtcWizardDialog : BottomSheetDialogFragment() {
   }
 
   private fun createProject(ctx: Context) {
-    val proj =
-        binding.projectNameInput.text?.toString()?.trim().takeUnless { it.isNullOrBlank() }
-            ?: selectedTemplate?.displayName?.replace(" ", "")
-            ?: "MyProject"
-    val pkg =
-        binding.packageNameInput.text?.toString()?.trim().takeUnless { it.isNullOrBlank() }
-            ?: "com.example.${selectedTemplate?.displayName?.replace(" ", ".")?.lowercase() ?: "myproject"}"
+    if (!validateInputs()) return
+    val proj = binding.projectNameInput.text.toString()
+    val displayName = binding.appDisplayNameInput.text.toString()
+    val pkg = binding.packageNameInput.text.toString()
 
     var lang =
         if (binding.languageInput.text?.toString()?.lowercase()?.startsWith("java") == true)
             LanguageType.JAVA
         else LanguageType.KOTLIN
 
-    val sdkValues = Sdk.values()
-    val minSdkDisplay = sdkValues.map { it.displayName() }.toTypedArray()
-    val selectedIdx = minSdkDisplay.indexOf(binding.minSdkInput.text?.toString()).coerceAtLeast(0)
     val sdkApi = Options.OPT_MIN_SDK ?: 21
-    
-    val savePath =
-        binding.saveLocationInput.text?.toString()?.trim().takeUnless { it.isNullOrBlank() }
-            ?: Environment.PROJECTS_DIR.absolutePath
+    val savePath = binding.saveLocationInput.text.toString()
     val projectDir = File(savePath, proj)
-
-    if (projectDir.exists()) {
-      showAlert(
-          "Project Already Exists",
-          "A project named '$proj' already exists at this location.",
-      )
-      return
-    }
 
     if (
         Options.OPT_IS_NATIVE_GAME_ACTIVITY == true &&
             WizardPreferences.getLastSaveLocation(ctx) != Environment.AT_ACSHOME_PROJECTS.toString()
     ) {
       requireAcsHomeProjectsDir()
+      return
+    }
+
+    if (selectedTemplate == null) return
+    val created = try {
+      projectDir.mkdirs()
+    } catch (_: SecurityException) {
+      false
+    }
+    if (!created) {
+      validateInputs()
+      if (!projectDir.exists()) {
+        binding.projectNameLayout.error = getString(R.string.atc_directory_create_failed)
+      }
       return
     }
 
@@ -534,7 +525,8 @@ class AtcWizardDialog : BottomSheetDialogFragment() {
           t.create(
               ctx,
               bridge,
-              TemplateOptions(proj, pkg, lang, sdkApi, Options.OPT_USE_GRADLE_KTS, File(savePath)),
+              TemplateOptions(
+                  proj, pkg, lang, sdkApi, Options.OPT_USE_GRADLE_KTS, File(savePath), displayName),
           )
         } catch (e: Exception) {
           notifyResult(false, "Error: ${e.message}")
@@ -588,47 +580,30 @@ class AtcWizardDialog : BottomSheetDialogFragment() {
     }
   }
 
-  private fun validateProjectName() {
-    val projectName = binding.projectNameInput.text?.toString()?.trim().orEmpty()
-    val saveLocation = binding.saveLocationInput.text?.toString()?.trim().orEmpty()
-
-    if (projectName.isEmpty()) {
-      binding.projectNameLayout.error = null
-      return
+  private fun validateInputs(): Boolean {
+    val projectName = binding.projectNameInput.text?.toString().orEmpty()
+    val displayName = binding.appDisplayNameInput.text?.toString().orEmpty()
+    val packageName = binding.packageNameInput.text?.toString().orEmpty()
+    val saveLocation = binding.saveLocationInput.text?.toString().orEmpty()
+    val validLocation = saveLocation.isNotBlank() && File(saveLocation).isAbsolute
+    val directoryError = when {
+      !TemplateNames.isValidDirectoryName(projectName) -> R.string.atc_invalid_directory_name
+      validLocation && File(saveLocation, projectName).exists() -> R.string.atc_directory_exists
+      else -> null
     }
-
-    val projectDir = File(saveLocation, projectName)
-
-    when {
-      projectDir.exists() -> {
-        binding.projectNameLayout.error = "A project with this name already exists at this location"
-        binding.createButton.isEnabled = false
-      }
-      !projectName.matches(Regex("^[a-zA-Z][a-zA-Z0-9_]*$")) -> {
-        binding.projectNameLayout.error =
-            "Project name must start with a letter and contain only letters, numbers, and underscores"
-        binding.createButton.isEnabled = false
-      }
-      else -> {
-        binding.projectNameLayout.error = null
-        binding.createButton.isEnabled = true
-      }
-    }
-  }
-
-  private fun updatePackageNameFromProject(projectName: CharSequence?) {
-    val current = binding.packageNameInput.text?.toString()?.trim().orEmpty()
-    if (current.isNotEmpty() && current.contains('.')) {
-      val segs = current.split('.').toMutableList()
-      segs[segs.lastIndex] =
-          projectName
-              ?.toString()
-              ?.trim()
-              ?.lowercase()
-              ?.replace("[^a-zA-Z0-9_]".toRegex(), "")
-              ?.ifEmpty { "app" } ?: "app"
-      binding.packageNameInput.setText(segs.joinToString("."))
-    }
+    binding.projectNameLayout.error = directoryError?.let { getString(it) }
+    binding.appDisplayNameLayout.error =
+        if (TemplateNames.isValidDisplayName(displayName)) null
+        else getString(R.string.atc_invalid_display_name)
+    binding.packageNameLayout.error =
+        if (PackageHelper.isValidPackageId(packageName)) null
+        else getString(R.string.atc_invalid_package_name)
+    binding.saveLocationLayout.error =
+        if (validLocation) null else getString(R.string.atc_invalid_save_location)
+    val valid = directoryError == null && binding.appDisplayNameLayout.error == null &&
+        binding.packageNameLayout.error == null && validLocation
+    binding.createButton.isEnabled = valid
+    return valid
   }
 
   private fun showNdkVersionPicker(ctx: Context) {

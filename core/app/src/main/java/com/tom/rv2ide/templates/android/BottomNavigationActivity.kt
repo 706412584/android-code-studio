@@ -651,7 +651,7 @@ class BottomNavigationActivity : Template {
           val stringsContent =
               """
                 <resources>
-                    <string name="app_name">${options.projectName}</string>
+                    <string name="app_name" formatted="false">${TemplateNames.androidString(options.appDisplayName)}</string>
                     <string name="title_home">Home</string>
                     <string name="title_dashboard">Dashboard</string>
                     <string name="title_notifications">Notifications</string>

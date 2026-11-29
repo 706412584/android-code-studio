@@ -17,6 +17,8 @@
 
 package com.tom.rv2ide.templates.android.composemultiplatform
 
+import com.tom.rv2ide.templates.TemplateNames
+
 /**
  * Compose Multiplatform 模板的文本生成器。
  *
@@ -207,7 +209,7 @@ object ComposeMultiplatformSources {
       """
           .trimIndent()
           .replace("@PACKAGE_ID@", packageId)
-          .replace("@PROJECT_NAME@", projectName) + "\n"
+          .replace("@PROJECT_NAME@", TemplateNames.asciiIdentifier(projectName)) + "\n"
 
   // ---------------------------------------------------------------------------
   // 源码（commonMain / Android 壳 / Desktop 壳）
@@ -394,8 +396,9 @@ object ComposeMultiplatformSources {
    * workflow 直接跑不起来（用户实测踩过）。产物是「构建完就下载走」的一次性交付，
    * 7 天足够取回；需要长期留存的产物应发 Release（不计入 Actions 配额）。
    */
-  fun ciWorkflow(projectName: String): String =
-      """
+  fun ciWorkflow(directoryName: String): String {
+    val projectName = TemplateNames.asciiIdentifier(directoryName)
+    return """
       name: Build Multiplatform
 
       on:
@@ -504,6 +507,7 @@ object ComposeMultiplatformSources {
                 path: composeApp/build/bin/iosArm64/debugFramework/**
       """
           .trimIndent() + "\n"
+  }
 
   // ---------------------------------------------------------------------------
   // README

@@ -195,7 +195,9 @@ public class FlutterProjectGenTest {
     write(
         root,
         "android/app/src/main/AndroidManifest.xml",
-        FlutterSources.INSTANCE.appManifest(PROJECT_NAME));
+        FlutterSources.INSTANCE.appManifest());
+    write(root, "android/app/src/main/res/values/strings.xml",
+        com.tom.rv2ide.templates.TemplateNames.appNameXml(PROJECT_NAME));
 
     // 从 assets 拷贝二进制与静态资源（图标/wrapper jar/manifest/styles）
     File assetsAndroid = new File("src/main/assets/Flutter/android");

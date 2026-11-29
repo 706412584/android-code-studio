@@ -179,7 +179,7 @@ class ReactNative : Template {
           writeAndroidSources(context, projectRoot, packageHelper.getPackageId(), options)
 
           // ---- JS 侧文件 ----
-          writeJsFiles(projectRoot, options.projectName)
+          writeJsFiles(projectRoot, options.projectName, options.appDisplayName)
 
           // ---- .gitignore ----
           File(projectRoot, ".gitignore").writeText(ReactNativeSources.gitignore())
@@ -266,7 +266,7 @@ class ReactNative : Template {
     // values/strings.xml + styles.xml
     val valuesDir = File(appDir, "src/main/res/values")
     valuesDir.mkdirs()
-    File(valuesDir, "strings.xml").writeText(ReactNativeSources.stringsXml(options.projectName))
+    File(valuesDir, "strings.xml").writeText(ReactNativeSources.stringsXml(options.appDisplayName))
     File(valuesDir, "styles.xml").writeText(ReactNativeSources.stylesXml())
 
     // 图标等资源 + rn_edit_text_material.xml
@@ -277,11 +277,11 @@ class ReactNative : Template {
   }
 
   /** JS 侧文件（扁平化：全部放项目根，web/ 子目录只放 Web 目标脚手架）。 */
-  private fun writeJsFiles(projectRoot: File, projectName: String) {
+  private fun writeJsFiles(projectRoot: File, projectName: String, displayName: String) {
     File(projectRoot, "package.json").writeText(ReactNativeSources.packageJson(projectName))
     File(projectRoot, "index.js").writeText(ReactNativeSources.indexJs())
-    File(projectRoot, "App.tsx").writeText(ReactNativeSources.appTsx(projectName))
-    File(projectRoot, "app.json").writeText(ReactNativeSources.appJson(projectName))
+    File(projectRoot, "App.tsx").writeText(ReactNativeSources.appTsx(displayName))
+    File(projectRoot, "app.json").writeText(ReactNativeSources.appJson(projectName, displayName))
     File(projectRoot, "metro.config.js").writeText(ReactNativeSources.metroConfigJs())
     File(projectRoot, "babel.config.js").writeText(ReactNativeSources.babelConfigJs())
 
@@ -290,7 +290,7 @@ class ReactNative : Template {
     File(projectRoot, "webpack.config.js").writeText(ReactNativeSources.webpackConfigJs())
     val webDir = File(projectRoot, "web").also { it.mkdirs() }
     File(webDir, "index.js").writeText(ReactNativeSources.webIndexJs())
-    File(webDir, "index.html").writeText(ReactNativeSources.webIndexHtml(projectName))
+    File(webDir, "index.html").writeText(ReactNativeSources.webIndexHtml(displayName))
   }
 
   /**
