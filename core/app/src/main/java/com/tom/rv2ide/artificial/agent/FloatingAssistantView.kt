@@ -29,16 +29,11 @@ import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.view.isVisible
 import com.google.android.material.color.MaterialColors
 import androidx.lifecycle.LifecycleCoroutineScope
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import com.tom.rv2ide.artificial.agent.compose.components.independent.ModelSelector
 import com.tom.rv2ide.artificial.agent.compose.components.independent.ContextUsageButton
 import com.tom.rv2ide.artificial.agent.compose.components.independent.ProviderSelectionTarget
-import com.tom.rv2ide.artificial.agent.compose.theme.Spacing
 import androidx.compose.runtime.mutableStateOf
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.tom.rv2ide.activities.TerminalActivity
@@ -3937,22 +3932,20 @@ class FloatingAssistantView(
             workspacePath = path,
             modelConfiguration = {
               val bridge = inputBar
-              Row(Modifier.fillMaxWidth().padding(horizontal = Spacing.sm), verticalAlignment = Alignment.CenterVertically) {
-                ModelSelector(
-                    provider = bridge.currentProvider ?: bridge.modelName?.let {
-                      ProviderSelectionTarget(id = "", name = it, isEnabled = true, models = listOf(it), effectiveModel = it)
-                    },
-                    providers = bridge.providers,
-                    modelMetadata = emptyMap(),
-                    modifier = Modifier.weight(1f).onboardingTarget(OnboardingStep.SELECT_MODEL),
-                    onSelectModel = { providerId, model ->
-                      AssistantModelPicker.applySelection(context, providerId, model)
-                      refreshModelLabel()
-                    },
-                )
-                if (bridge.contextWindowSize > 0) {
-                  ContextUsageButton(bridge.tokenProgress, bridge.tokenEstimated, onClick = { showContextUsage() })
-                }
+              ModelSelector(
+                  provider = bridge.currentProvider ?: bridge.modelName?.let {
+                    ProviderSelectionTarget(id = "", name = it, isEnabled = true, models = listOf(it), effectiveModel = it)
+                  },
+                  providers = bridge.providers,
+                  modelMetadata = emptyMap(),
+                  modifier = Modifier.weight(1f).onboardingTarget(OnboardingStep.SELECT_MODEL),
+                  onSelectModel = { providerId, model ->
+                    AssistantModelPicker.applySelection(context, providerId, model)
+                    refreshModelLabel()
+                  },
+              )
+              if (bridge.contextWindowSize > 0) {
+                ContextUsageButton(bridge.tokenProgress, bridge.tokenEstimated, onClick = { showContextUsage() })
               }
             },
             onOpenDrawer = { toggleConversationPanel() },

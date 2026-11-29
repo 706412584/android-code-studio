@@ -91,7 +91,7 @@ internal fun ModelSelector(
     ) {
         ModelLogoIcon(modelName = model, size = 20.dp)
         Spacer(Modifier.width(Spacing.sm))
-        Text(label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelMedium,
+        Text(model.ifBlank { stringResource(R.string.common_model) }, modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Icon(FeatherIcons.ChevronDown, contentDescription = null,
             modifier = Modifier.padding(start = Spacing.xs).size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)

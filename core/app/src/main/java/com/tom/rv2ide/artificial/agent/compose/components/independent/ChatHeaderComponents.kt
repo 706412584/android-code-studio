@@ -26,7 +26,6 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -35,16 +34,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -66,7 +64,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
@@ -85,8 +82,6 @@ import com.tom.rv2ide.artificial.agent.compose.theme.Radius
 import com.tom.rv2ide.artificial.agent.compose.theme.Spacing
 import com.tom.rv2ide.resources.R
 import compose.icons.FeatherIcons
-import compose.icons.feathericons.ChevronDown
-import compose.icons.feathericons.Folder
 import compose.icons.feathericons.GitBranch
 import compose.icons.feathericons.MoreHorizontal
 import compose.icons.feathericons.X
@@ -145,7 +140,7 @@ internal fun ChatHeader(
     onNavigateToGit: (() -> Unit)?,
     workspaceTitle: String,
     workspacePath: String?,
-    modelConfiguration: @Composable () -> Unit,
+    modelConfiguration: @Composable RowScope.() -> Unit,
     connectionState: ConnectionState? = null,
     showMenuButton: Boolean = true,
     /**
@@ -170,13 +165,13 @@ internal fun ChatHeader(
      */
     onHeaderDrag: ((dx: Float, dy: Float) -> Unit)? = null,
 ) {
-    var showPath by remember(workspacePath) { mutableStateOf(false) }
     Surface(color = MaterialTheme.colorScheme.background) {
         // 侧栏和系统悬浮窗的定位已由宿主处理；只有沉浸式 Activity 需要处理状态栏。
         Column(if (toggleMode == HeaderToggleMode.EXIT_FULLSCREEN) Modifier.statusBarsPadding() else Modifier) {
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 // 看面板本身而非屏幕：平板上的窄侧栏也应收起工具。
                 val compact = maxWidth < 480.dp
+                val overflowNewChat = maxWidth < 360.dp || (onHeaderDrag != null && compact)
                 var showTools by remember(compact, workspacePath) { mutableStateOf(false) }
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.xs),
@@ -186,25 +181,9 @@ internal fun ChatHeader(
                         HeaderIconButton(FeatherIcons.Menu, stringResource(R.string.chat_open_sidebar),
                             onOpenDrawer, Modifier.onboardingTarget(OnboardingStep.OPEN_SIDEBAR))
                     }
-                    val pathAction = stringResource(if (showPath) R.string.common_collapse_action else AppR.string.acs_ui_path_details)
-                    Row(
-                        modifier = Modifier.weight(1f).heightIn(min = BUTTON_SIZE)
-                            .clip(RoundedCornerShape(Radius.sm))
-                            .then(if (workspacePath != null) Modifier.clickable(onClickLabel = pathAction) { showPath = !showPath } else Modifier)
-                            .padding(horizontal = Spacing.xs),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(workspaceTitle, modifier = Modifier.weight(1f, fill = false),
-                            style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (workspacePath != null) {
-                            Icon(FeatherIcons.ChevronDown, contentDescription = null,
-                                modifier = Modifier.padding(start = Spacing.xs).size(14.dp).rotate(if (showPath) 180f else 0f),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
+                    modelConfiguration()
                     if (onHeaderDrag != null) {
-                        // 独立的命中区，与项目名和按钮不重叠；长项目名也挤不掉拖动柄。
+                        // 独立的命中区，不与模型选择、用量和按钮抢手势。
                         val drag by rememberUpdatedState(onHeaderDrag)
                         val dragLabel = stringResource(AppR.string.acs_header_drag_window)
                         Box(Modifier.size(width = 36.dp, height = BUTTON_SIZE)
@@ -219,15 +198,14 @@ internal fun ChatHeader(
                                 .background(MaterialTheme.colorScheme.outlineVariant, CircleShape))
                         }
                     }
-                    HeaderIconButton(FeatherIcons.Plus, stringResource(R.string.chat_new_session), onNewChat, emphasized = true)
-                    if (compact) {
-                        if (onNavigateToGit != null || onNavigateToTerminal != null) {
-                            HeaderIconButton(FeatherIcons.MoreHorizontal, stringResource(R.string.ai_assistant_more), { showTools = true })
-                        }
-                    } else {
+                    if (!overflowNewChat) {
+                        HeaderIconButton(FeatherIcons.Plus, stringResource(R.string.chat_new_session), onNewChat, emphasized = true)
+                    }
+                    if (!compact) {
                         onNavigateToGit?.let { HeaderIconButton(FeatherIcons.GitBranch, stringResource(R.string.chat_open_git), it) }
                         onNavigateToTerminal?.let { HeaderIconButton(FeatherIcons.Terminal, stringResource(R.string.chat_open_terminal), it) }
                     }
+                    HeaderIconButton(FeatherIcons.MoreHorizontal, stringResource(R.string.ai_assistant_more), { showTools = true })
                     if (toggleMode != HeaderToggleMode.HIDDEN && onToggle != null) {
                         val label = when (toggleMode) {
                             HeaderToggleMode.EXIT_FULLSCREEN -> R.string.ai_assistant_minimize
@@ -241,24 +219,14 @@ internal fun ChatHeader(
                 if (showTools) {
                     HeaderToolsSheet(
                         workspaceTitle = workspaceTitle,
-                        onShowPath = workspacePath?.let { { showPath = true } },
-                        onGit = onNavigateToGit,
-                        onTerminal = onNavigateToTerminal,
+                        workspacePath = workspacePath,
+                        onNewChat = onNewChat.takeIf { overflowNewChat },
+                        onGit = onNavigateToGit.takeIf { compact },
+                        onTerminal = onNavigateToTerminal.takeIf { compact },
                         onDismiss = { showTools = false },
                     )
                 }
             }
-            if (showPath && workspacePath != null) {
-                Surface(Modifier.fillMaxWidth().padding(horizontal = Spacing.sm).padding(bottom = Spacing.xs),
-                    shape = RoundedCornerShape(Radius.sm), color = MaterialTheme.colorScheme.surfaceContainerLow) {
-                    SelectionContainer {
-                        Text(workspacePath, modifier = Modifier.fillMaxWidth().heightIn(max = 96.dp)
-                            .verticalScroll(rememberScrollState()).padding(horizontal = Spacing.md, vertical = Spacing.sm),
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-            }
-            modelConfiguration()
             // 远程模式：左边 SSH 连接状态，右边 token 累计统计
             if (connectionState != null) {
                 Row(
@@ -286,7 +254,8 @@ internal fun ChatHeader(
 @Composable
 private fun HeaderToolsSheet(
     workspaceTitle: String,
-    onShowPath: (() -> Unit)?,
+    workspacePath: String?,
+    onNewChat: (() -> Unit)?,
     onGit: (() -> Unit)?,
     onTerminal: (() -> Unit)?,
     onDismiss: () -> Unit,
@@ -296,16 +265,27 @@ private fun HeaderToolsSheet(
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
             .padding(horizontal = Spacing.md).padding(bottom = Spacing.md)) {
             Row(Modifier.fillMaxWidth().padding(start = Spacing.md), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(stringResource(AppR.string.acs_header_project_tools), style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold)
-                    Text(workspaceTitle, style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
+                Text(stringResource(AppR.string.acs_header_project_tools), modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 HeaderIconButton(FeatherIcons.X, stringResource(R.string.common_close), onDismiss)
             }
-            Spacer(Modifier.height(Spacing.sm))
-            HeaderToolItem(FeatherIcons.Folder, AppR.string.acs_ui_path_details, onShowPath, onDismiss)
+            Surface(Modifier.fillMaxWidth().padding(vertical = Spacing.sm),
+                shape = RoundedCornerShape(Radius.sm), color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                Column(Modifier.padding(Spacing.md)) {
+                    Text(stringResource(AppR.string.acs_header_current_project), style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    SelectionContainer {
+                        Column {
+                            Text(workspaceTitle, style = MaterialTheme.typography.titleSmall)
+                            workspacePath?.let { path ->
+                                Text(path, modifier = Modifier.padding(top = Spacing.xs),
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+            }
+            HeaderToolItem(FeatherIcons.Plus, R.string.chat_new_session, onNewChat, onDismiss)
             HeaderToolItem(FeatherIcons.GitBranch, R.string.chat_open_git, onGit, onDismiss)
             HeaderToolItem(FeatherIcons.Terminal, R.string.chat_open_terminal, onTerminal, onDismiss)
         }
