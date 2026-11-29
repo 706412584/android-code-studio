@@ -145,6 +145,7 @@ internal fun ChatHeader(
     onNavigateToGit: (() -> Unit)?,
     workspaceTitle: String,
     workspacePath: String?,
+    modelConfiguration: @Composable () -> Unit,
     connectionState: ConnectionState? = null,
     showMenuButton: Boolean = true,
     /**
@@ -257,6 +258,7 @@ internal fun ChatHeader(
                     }
                 }
             }
+            modelConfiguration()
             // 远程模式：左边 SSH 连接状态，右边 token 累计统计
             if (connectionState != null) {
                 Row(

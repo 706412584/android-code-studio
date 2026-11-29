@@ -1782,7 +1782,7 @@ override fun onApplySystemBarInsets(insets: Insets) {
     }
   }
 
-  /** 渲染项目标签条；只有一个项目时隐藏，保持单项目下的原有界面。 */
+  /** 标签数据持续更新；是否显示由编辑器「更多」里的入口控制。 */
   private fun observeProjectTabs() {
     if (projectTabsBound) {
       return
@@ -1792,7 +1792,7 @@ override fun onApplySystemBarInsets(insets: Insets) {
     lifecycleScope.launch {
       editorTabsViewModel.tabs.collect { tabs ->
         val container = _binding?.content ?: return@collect
-        renderProjectTabs(container.projectTabs, container.projectTabsScroll, tabs)
+        renderProjectTabs(container.projectTabs, tabs)
       }
     }
 
@@ -1804,9 +1804,13 @@ override fun onApplySystemBarInsets(insets: Insets) {
     }
   }
 
-  private fun renderProjectTabs(group: ChipGroup, scroll: View, tabs: List<ProjectTab>) {
-    // 始终显示：单项目时它也是「打开另一个项目」的唯一入口。
-    scroll.visibility = View.VISIBLE
+  protected fun toggleProjectTabs() {
+    val scroll = _binding?.content?.projectTabsScroll ?: return
+    scroll.visibility = if (scroll.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+    invalidateOptionsMenu()
+  }
+
+  private fun renderProjectTabs(group: ChipGroup, tabs: List<ProjectTab>) {
     group.removeAllViews()
 
     tabs.forEach { tab ->

@@ -29,12 +29,23 @@ import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.view.isVisible
 import com.google.android.material.color.MaterialColors
 import androidx.lifecycle.LifecycleCoroutineScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import com.tom.rv2ide.artificial.agent.compose.components.independent.ModelSelector
+import com.tom.rv2ide.artificial.agent.compose.components.independent.ContextUsageButton
+import com.tom.rv2ide.artificial.agent.compose.components.independent.ProviderSelectionTarget
+import com.tom.rv2ide.artificial.agent.compose.theme.Spacing
 import androidx.compose.runtime.mutableStateOf
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.tom.rv2ide.activities.TerminalActivity
 import com.tom.rv2ide.adapters.AssistantMessageAdapter
 import com.tom.rv2ide.adapters.ConversationListAdapter
+import com.tom.rv2ide.artificial.agent.compose.compat.OnboardingStep
+import com.tom.rv2ide.artificial.agent.compose.compat.onboardingTarget
 import com.tom.rv2ide.artificial.agent.compose.compat.toAnswerList
 import com.tom.rv2ide.artificial.agent.compose.compat.toPendingUserQuestion
 import com.tom.rv2ide.artificial.agent.compose.components.independent.HeaderToggleMode
@@ -1637,12 +1648,13 @@ class FloatingAssistantView(
     ownedRewrite = request
     // 未发过消息的新草稿没有会话 id；不能用 orchestrator 的上一个活跃会话兜底。
     val session = displayedConversationId
+    val reasoning = inputFeatures.reasoningEffort()
     fun notice(res: Int) = android.widget.Toast.makeText(context, res, android.widget.Toast.LENGTH_SHORT).show()
     lifecycleScope.launch {
       try {
         val answer = withContext(Dispatchers.IO) {
           val config = orchestrator.resolveCurrentModelConfig() ?: return@withContext null
-          DraftPromptOptimizer.optimize(config, orchestrator.conversationStore, session, request.projection.prompt, request.token)
+          DraftPromptOptimizer.optimize(config, orchestrator.conversationStore, session, request.projection.prompt, request.token, reasoning)
         }
         if (bridge.rewriting !== request) return@launch
         if (answer == null) {
@@ -3708,16 +3720,6 @@ class FloatingAssistantView(
               promptSuggestions
             } else emptyList(),
             canForceStop = bridge.canForceStop,
-            activeModelName = bridge.modelName,
-            currentProvider = bridge.currentProvider,
-            providers = bridge.providers,
-            // 选中即写入偏好（AssistantModelPicker.applySelection 与 XML 选择器同源），
-            // 再刷新标签——模型名、logo、面板选中态全都依赖它。
-            onSelectModel = { providerId, model ->
-              com.tom.rv2ide.artificial.agent.AssistantModelPicker.applySelection(
-                  context, providerId, model)
-              refreshModelLabel()
-            },
             currentMode = bridge.mode,
             onToggleMode = { next ->
               bridge.mode = next
@@ -3774,12 +3776,6 @@ class FloatingAssistantView(
             onInterjectQueued = { id ->
               interjectQueued(displayedConversationId ?: "", id)
             },
-            tokenProgress = bridge.tokenProgress,
-            tokenEstimated = bridge.tokenEstimated,
-            contextWindowSize = bridge.contextWindowSize,
-            // 上下文详情 + 手动压缩：入口原先挂在 XML 工具条的圆环上，圆环退役后
-            // 这两个功能（showContextUsage / compactConversation）就没有调用点了。
-            onContextUsageClick = { showContextUsage() },
             todoItems = bridge.todoItems,
             sessionId = displayedConversationId ?: "",
         )
@@ -3939,6 +3935,26 @@ class FloatingAssistantView(
             workspaceTitle = path?.let { cwd -> File(cwd).name.ifEmpty { cwd } }
                 ?: context.getString(com.tom.rv2ide.R.string.acs_ui_assistant_no_project),
             workspacePath = path,
+            modelConfiguration = {
+              val bridge = inputBar
+              Row(Modifier.fillMaxWidth().padding(horizontal = Spacing.sm), verticalAlignment = Alignment.CenterVertically) {
+                ModelSelector(
+                    provider = bridge.currentProvider ?: bridge.modelName?.let {
+                      ProviderSelectionTarget(id = "", name = it, isEnabled = true, models = listOf(it), effectiveModel = it)
+                    },
+                    providers = bridge.providers,
+                    modelMetadata = emptyMap(),
+                    modifier = Modifier.weight(1f).onboardingTarget(OnboardingStep.SELECT_MODEL),
+                    onSelectModel = { providerId, model ->
+                      AssistantModelPicker.applySelection(context, providerId, model)
+                      refreshModelLabel()
+                    },
+                )
+                if (bridge.contextWindowSize > 0) {
+                  ContextUsageButton(bridge.tokenProgress, bridge.tokenEstimated, onClick = { showContextUsage() })
+                }
+              }
+            },
             onOpenDrawer = { toggleConversationPanel() },
             onNewChat = { startNewConversation() },
             onNavigateToGit = host.onOpenSidebarPage?.let { openPage ->

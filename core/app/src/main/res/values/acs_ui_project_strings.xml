@@ -17,6 +17,9 @@
   <string name="acs_ui_assistant_plan">Plan</string>
   <string name="acs_ui_assistant_auto">Auto</string>
   <string name="acs_ui_assistant_reasoning">Thinking: %1$s</string>
+  <string name="acs_model_selector">Select provider and model: %1$s</string>
+  <string name="acs_ui_project_tabs">Project switcher</string>
+  <item name="action_project_tabs" type="id" />
   <string name="acs_prompt_optimize">Optimize prompt</string>
   <string name="acs_prompt_optimizing">Optimizing draft</string>
   <string name="acs_prompt_cancel">Cancel optimization</string>

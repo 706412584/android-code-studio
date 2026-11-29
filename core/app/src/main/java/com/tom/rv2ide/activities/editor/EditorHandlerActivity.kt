@@ -263,6 +263,10 @@ open class EditorHandlerActivity : ProjectHandlerActivity(), IEditorHandler {
 
     val data = createToolbarActionData()
     getInstance().fillMenu(FillMenuParams(data, EDITOR_TOOLBAR, menu))
+    menu.add(Menu.NONE, com.tom.rv2ide.R.id.action_project_tabs, Menu.NONE, com.tom.rv2ide.R.string.acs_ui_project_tabs)
+        .setCheckable(true)
+        .setOnMenuItemClickListener { toggleProjectTabs(); true }
+        .setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
     return true
   }
 
@@ -302,6 +306,8 @@ open class EditorHandlerActivity : ProjectHandlerActivity(), IEditorHandler {
         action.createActionView(data)?.let { item.actionView = it }
       }
     }
+    menu.findItem(com.tom.rv2ide.R.id.action_project_tabs)?.isChecked =
+        content.projectTabsScroll.visibility == android.view.View.VISIBLE
     content.editorToolbar.updateMenuDisplay()
   }
 

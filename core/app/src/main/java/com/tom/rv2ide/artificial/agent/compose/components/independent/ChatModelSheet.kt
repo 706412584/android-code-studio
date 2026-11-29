@@ -27,13 +27,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -59,13 +59,12 @@ import com.tom.rv2ide.artificial.agent.compose.theme.Radius
 import com.tom.rv2ide.artificial.agent.compose.theme.Spacing
 import compose.icons.FeatherIcons
 import compose.icons.feathericons.Check
+import compose.icons.feathericons.ChevronDown
 import compose.icons.feathericons.Zap
 
-/**
- * 输入区下行的模型切换图标按钮
- */
+/** 顶部配置行：服务商与当前模型共用一个选择入口。 */
 @Composable
-internal fun ModelIconButton(
+internal fun ModelSelector(
     provider: ProviderSelectionTarget?,
     providers: List<ProviderSelectionTarget>,
     modelMetadata: Map<String, ModelMetadata>,
@@ -78,8 +77,24 @@ internal fun ModelIconButton(
     var showSheet by remember { mutableStateOf(false) }
     val effectiveShowSheet = showSheet || forceOpenSheet
 
-    IconButton(onClick = { showSheet = true }, modifier = modifier.size(36.dp)) {
-        ModelLogoIcon(modelName = provider?.effectiveModel.orEmpty(), size = 20.dp)
+    val model = provider?.effectiveModel.orEmpty()
+    val label = listOfNotNull(provider?.name?.takeIf { it.isNotBlank() && it != model },
+        model.takeIf { it.isNotBlank() }).joinToString(" · ").ifBlank { stringResource(R.string.common_model) }
+    val description = stringResource(com.tom.rv2ide.R.string.acs_model_selector, label)
+    Row(
+        modifier = modifier.heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(Radius.sm))
+            .clickable(onClickLabel = stringResource(R.string.common_model)) { showSheet = true }
+            .semantics { contentDescription = description }
+            .padding(horizontal = Spacing.sm),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ModelLogoIcon(modelName = model, size = 20.dp)
+        Spacer(Modifier.width(Spacing.sm))
+        Text(label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Icon(FeatherIcons.ChevronDown, contentDescription = null,
+            modifier = Modifier.padding(start = Spacing.xs).size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 
     if (effectiveShowSheet) {
@@ -102,7 +117,7 @@ internal fun ModelIconButton(
 }
 
 /**
- * 思考强度选择器：独立图标按钮，点击弹出底部档位选择。
+ * 思考强度选择器：紧凑文本入口，点击弹出底部档位选择。
  * [availableEfforts] 由调用方按当前模型元数据生成，元数据未命中时给出全部档位。
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -118,26 +133,16 @@ internal fun ReasoningEffortSelector(
         val description = stringResource(com.tom.rv2ide.R.string.acs_ui_assistant_reasoning, stringResource(effort.labelRes()))
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
+            modifier = Modifier.heightIn(min = 48.dp)
                 .clip(RoundedCornerShape(Radius.sm))
                 .clickable(enabled = enabled) { showSheet = true }
                 .semantics { contentDescription = description }
-                .padding(horizontal = Spacing.xs, vertical = Spacing.sm)
+                .padding(horizontal = Spacing.sm)
         ) {
             val tint = if (enabled) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
-            Icon(
-                FeatherIcons.Zap,
-                contentDescription = null,
-                tint = tint,
-                modifier = Modifier.size(20.dp)
-            )
-            Spacer(Modifier.width(Spacing.xs))
-            Text(
-                text = effort.chipLabel,
-                style = MaterialTheme.typography.labelMedium,
-                color = tint,
-                maxLines = 1
-            )
+            Text(effort.chipLabel, style = MaterialTheme.typography.labelMedium, color = tint, maxLines = 1)
+            Icon(FeatherIcons.ChevronDown, contentDescription = null,
+                modifier = Modifier.padding(start = Spacing.xs).size(12.dp), tint = tint)
         }
     }
 

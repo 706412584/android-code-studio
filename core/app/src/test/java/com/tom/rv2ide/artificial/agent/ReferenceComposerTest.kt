@@ -84,6 +84,29 @@ class ReferenceComposerTest {
     assertEquals(count, store.read(active).size)
   }
 
+  @Test fun 优化上下文保留长回复中间的约束并按模型窗口控制预算() {
+    val store = com.tom.rv2ide.ai.agent.conversation.FileConversationStore(temp.newFolder())
+    val session = store.create("长上下文", "", "", "").id
+    val reply = "背景".repeat(700) + "关键限制：先不要改代码，只提交布局方案。" + "讨论".repeat(700)
+    store.append(session, com.tom.rv2ide.ai.agent.conversation.UserMessageEntry.create(null, 0, "帮我优化输入栏"))
+    store.append(session, com.tom.rv2ide.ai.agent.conversation.AssistantMessageEntry.create(null, 1, reply, "", emptyList()))
+    val messages = DraftPromptOptimizer.messages(store, session, "按刚才说的继续",
+        com.tom.rv2ide.ai.protocol.ModelCancellationToken(), 32768)
+    assertTrue(messages.last().content.contains("关键限制：先不要改代码，只提交布局方案。"))
+    val small = DraftPromptOptimizer.messages(store, session, "按刚才说的继续",
+        com.tom.rv2ide.ai.protocol.ModelCancellationToken(), 2048)
+    assertTrue(com.tom.rv2ide.ai.agent.context.TokenEstimator.estimate(small) < 2048)
+  }
+
+  @Test fun 优化结果可以结构化展开且只清理外层包装() {
+    val projection = RewriteProjection.from("按刚才讨论的多项要求整理", emptyList())!!
+    val structured = "## 目标\n" + "保留用户明确提出的限制。\n".repeat(500)
+    assertEquals(structured.trim(), projection.decode("<optimized_prompt>$structured</optimized_prompt>")?.text)
+    val code = "修改以下片段，不要改路径：\n```kotlin\nval a = 1\n```\n保留中文说明。"
+    assertEquals(code, projection.decode("优化后的提示词：\n$code")?.text)
+    assertEquals("请保留原要求", projection.decode("```text\n请保留原要求\n```")?.text)
+  }
+
   @Test fun 草稿按会话恢复并共享完整选区() {
     val bridge = AssistantInputBarBridge()
     bridge.switchSession("a")

@@ -34,8 +34,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -53,6 +51,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -65,7 +64,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -76,7 +74,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
@@ -104,14 +101,10 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 import com.tom.rv2ide.artificial.agent.compose.compat.AgentMode
-import com.tom.rv2ide.artificial.agent.compose.compat.ModelMetadata
-import com.tom.rv2ide.artificial.agent.compose.compat.OnboardingStep
 import com.tom.rv2ide.artificial.agent.compose.compat.PendingUploadAttachment
 import com.tom.rv2ide.artificial.agent.compose.compat.ReasoningEffort
-import com.tom.rv2ide.artificial.agent.compose.compat.onboardingTarget
 import com.tom.rv2ide.artificial.agent.compose.compat.OverlayAwareDialog
 import com.tom.rv2ide.artificial.agent.compose.compat.rememberImeBottomInset
-import com.tom.rv2ide.artificial.agent.compose.components.independent.ProviderSelectionTarget
 import com.tom.rv2ide.artificial.agent.compose.components.style.rememberBoundNestedScrollConnection
 import com.tom.rv2ide.artificial.agent.compose.components.tools.ParsedTodoItem
 import com.tom.rv2ide.artificial.agent.compose.theme.Radius
@@ -134,8 +127,7 @@ import compose.icons.feathericons.Square
  * - ProviderDashboardBar 调用分支移除——ACS 无 Runner 数据源（组件已移植但无生产者）；
  * - ToolPermissionPanel / PlanApprovalPanel 不搬——ACS 的授权走 host.dialogs 原生弹窗；
  * - slashCommands 形状改为 ACS 的 `SlashCommandCatalog.Definition`（Java，name/description）。
- * 其余（输入框/粘贴折叠/附件预览/模式胶囊/模型按钮/推理强度/发送停止环/全屏输入）
- * 逐字保留。
+ * 模型选择与上下文用量在顶部配置行；输入区保留正文、引用和固定操作行。
  */
 
 /** 输入框区域蒙版高度：盖住圆角容器，滚动内容滑入时被渐变遮罩；随键盘（IME）上移。 */
@@ -184,7 +176,6 @@ internal fun trailingAtToken(value: String): String? {
 internal fun skillAtInsertion(skillName: String): String =
     "使用技能 $skillName 处理："
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ChatInputBar(
     fieldValue: TextFieldValue,
@@ -206,16 +197,6 @@ internal fun ChatInputBar(
     isBusy: Boolean,
     /** 该会话是否还有 agent 协程在跑：软打断后 [isBusy] 已回到 false，但任务仍在后台跑当前这一步。 */
     canForceStop: Boolean = false,
-    /** 当前模型名；null 时芯片只显示通用图标（无模型名可识别）。 */
-    activeModelName: String?,
-    /** 当前服务商（含它的模型列表）。null 时退化为「只有模型名」的占位投影。 */
-    currentProvider: ProviderSelectionTarget? = null,
-    /** 全部可选服务商；供芯片弹出的选择面板渲染。**不可传空**——空面板会显示为空白卡片。 */
-    providers: List<ProviderSelectionTarget> = emptyList(),
-    /** 模型名 → 能力标签（视觉/工具/上下文）。缺省时标签一律不渲染。 */
-    modelMetadata: Map<String, ModelMetadata> = emptyMap(),
-    /** 选中某个服务商的某个模型。 */
-    onSelectModel: (String, String) -> Unit = { _, _ -> },
     currentMode: AgentMode,
     onToggleMode: (AgentMode) -> Unit,
     reasoningEffort: ReasoningEffort,
@@ -237,21 +218,6 @@ internal fun ChatInputBar(
     onMoveQueued: (Int, Int) -> Unit = { _, _ -> },
     onEditQueued: (QueuedRequest) -> Unit = {},
     onInterjectQueued: (String) -> Unit = {},
-    tokenProgress: Float = 0f,
-    tokenEstimated: Boolean = false,
-    /**
-     * 上下文窗口总大小（token）；0 = 模型未声明窗口。
-     *
-     * <p>是「上下文按钮该不该显示」的判据（见该按钮的调用点注释）。
-     */
-    contextWindowSize: Int = 0,
-    /**
-     * 点击上下文占用图标（工具行里的圆环）时打开详情 + 手动压缩入口。
-     *
-     * <p>为 null 时整个图标不渲染——宿主没有上下文信息可展示（例如模型未配置上下文
-     * 窗口）时，显示一个空环比不显示更让人困惑。
-     */
-    onContextUsageClick: (() -> Unit)? = null,
     todoItems: List<ParsedTodoItem> = emptyList(),
     sessionId: String = "",
     onTodoExpandedChange: (Boolean) -> Unit = {},
@@ -267,10 +233,6 @@ internal fun ChatInputBar(
     val hasContent = value.isNotBlank() || pendingAttachments.isNotEmpty()
     val canSend = hasContent
     var showAttachmentSheet by remember { mutableStateOf(false) }
-    // 使用面板自身的可用宽度而非屏幕宽度：侧栏和全屏可能在同一设备上显示。
-    var toolbarWidthPx by remember { mutableIntStateOf(0) }
-    val density = LocalDensity.current
-    val inlineOptimize = with(density) { toolbarWidthPx.toDp() >= 310.dp * fontScale.coerceAtLeast(1f) }
     var showFullScreenInput by remember { mutableStateOf(false) }
     var referenceKind by remember { mutableStateOf<String?>(null) }
     val focusRequester = remember { FocusRequester() }
@@ -559,111 +521,57 @@ internal fun ChatInputBar(
                     }
                 }
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = Spacing.xs, vertical = Spacing.xs)
-                        .onSizeChanged { toolbarWidthPx = it.width },
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    FlowRow(
-                        modifier = Modifier.weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
-                    ) {
-                        val modeColor = when (currentMode) {
-                            AgentMode.PLAN -> MaterialTheme.colorScheme.primaryContainer
-                            AgentMode.AUTO -> MaterialTheme.colorScheme.error
-                            AgentMode.BUILD -> MaterialTheme.semanticColors.success
-                        }
-                        val modeTextColor = when (currentMode) {
-                            AgentMode.PLAN -> MaterialTheme.colorScheme.onPrimaryContainer
-                            AgentMode.AUTO -> MaterialTheme.colorScheme.onError
-                            AgentMode.BUILD -> MaterialTheme.semanticColors.onSuccess
-                        }
-                        val modeDescription = stringResource(when (currentMode) {
-                            AgentMode.BUILD -> com.tom.rv2ide.R.string.acs_ui_assistant_build
-                            AgentMode.PLAN -> com.tom.rv2ide.R.string.acs_ui_assistant_plan
-                            AgentMode.AUTO -> com.tom.rv2ide.R.string.acs_ui_assistant_auto
-                        })
-                        Box(
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .clickable {
-                                    onToggleMode(when (currentMode) {
-                                        AgentMode.BUILD -> AgentMode.PLAN
-                                        AgentMode.PLAN -> AgentMode.AUTO
-                                        AgentMode.AUTO -> AgentMode.BUILD
-                                    })
-                                }
-                                .semantics { contentDescription = modeDescription },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = currentMode.chipLabel,
-                                maxLines = 1,
-                                color = modeTextColor,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.background(modeColor, CircleShape)
-                                    .padding(horizontal = Spacing.sm, vertical = Spacing.xs),
-                            )
-                        }
-
-                        // 模型芯片：服务商与模型列表由 [providers] 传入（宿主投影自 ACS 已配置的服务商）。
-                        // **必须传真实列表**：传空会让弹窗一片空白——那样用户只看到一张
-                        // 无内容的卡片，点空白还会穿透到底下的编辑器。
-                        ModelIconButton(
-                            provider =
-                                currentProvider
-                                    ?: activeModelName?.let {
-                                      ProviderSelectionTarget(
-                                          id = "",
-                                          name = it,
-                                          isEnabled = true,
-                                          models = listOf(it),
-                                          effectiveModel = it,
-                                      )
-                                    },
-                            providers = providers,
-                            modelMetadata = modelMetadata,
-                            onSelectModel = onSelectModel,
-                            modifier = Modifier.onboardingTarget(OnboardingStep.SELECT_MODEL)
-                        )
-
-                        // 档位一律全列：models.dev 的声明常缺档（例如只给 low/high/max），
-                        // 按声明过滤会让用户选不到「中」这类档位。
-                        ReasoningEffortSelector(
-                            effort = reasoningEffort,
-                            availableEfforts = ReasoningEffort.entries.filterNot { it == ReasoningEffort.XHIGH },
-                            onChange = onReasoningEffortChange,
-                            enabled = !isBusy
-                        )
-                    }
-                    // 上下文占用：圆环 + 点击详情/压缩入口。
-                    //
-                    // 显示条件是**窗口已配置**（contextWindowSize > 0）而不是「有用量」：
-                    // tokenProgress 是「已用量占比」，首次对话前必然是 0——用它判断会让
-                    // 按钮在用户最需要知道「窗口多大」的时候恰好不出现（实测反馈）。
-                    onContextUsageClick?.let { openUsage ->
-                        if (contextWindowSize > 0) {
-                            ContextUsageButton(
-                                progress = tokenProgress,
-                                windowConfigured = true,
-                                estimated = tokenEstimated,
-                                onClick = openUsage,
-                            )
-                        }
-                    }
-                    UploadIconButton(
+                // 两组作为整体排版：空间不足时明确分成两行，不把单个控件挤到下一行。
+                val controls: @Composable () -> Unit = {
+                    ModeSelector(currentMode, onToggleMode)
+                    ReasoningEffortSelector(
+                        effort = reasoningEffort,
+                        availableEfforts = ReasoningEffort.entries.filterNot { it == ReasoningEffort.XHIGH },
+                        onChange = onReasoningEffortChange,
                         enabled = !isBusy,
-                        icon = FeatherIcons.Plus,
-                        contentDescription = stringResource(R.string.chat_add_attachment),
-                        onClick = { showAttachmentSheet = true }
                     )
-                    if (inlineOptimize && onOptimizePrompt != null) {
-                        UploadIconButton(true, promptWandIcon(), stringResource(com.tom.rv2ide.R.string.acs_prompt_optimize), onOptimizePrompt)
+                }
+                val actions: @Composable () -> Unit = {
+                    UploadIconButton(!isBusy, FeatherIcons.Plus, stringResource(R.string.chat_add_attachment),
+                        onClick = { showAttachmentSheet = true })
+                    val optimizeLabel = stringResource(if (onCancelOptimize != null)
+                        com.tom.rv2ide.R.string.acs_prompt_cancel else com.tom.rv2ide.R.string.acs_prompt_optimize)
+                    IconButton(
+                        onClick = { (onCancelOptimize ?: onOptimizePrompt)?.invoke() },
+                        enabled = onOptimizePrompt != null || onCancelOptimize != null,
+                        modifier = Modifier.size(48.dp).semantics { contentDescription = optimizeLabel },
+                    ) {
+                        if (onCancelOptimize != null) {
+                            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(promptWandIcon(), contentDescription = null, modifier = Modifier.size(20.dp),
+                                tint = if (onOptimizePrompt != null) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f))
+                        }
                     }
-                    SendButton(canSend = canSend, hasContent = hasContent, isBusy = isBusy, canForceStop = canForceStop, onSend = onSend, onStop = onStop, onForceStop = onForceStop)
+                    SendButton(canSend, hasContent, isBusy, canForceStop, onSend, onStop, onForceStop)
+                }
+                val toolbarStyle = MaterialTheme.typography.labelMedium
+                val selectorTextWidth = with(LocalDensity.current) {
+                    (textMeasurer.measure(currentMode.chipLabel, toolbarStyle.copy(fontWeight = FontWeight.Bold)).size.width +
+                        textMeasurer.measure(reasoningEffort.chipLabel, toolbarStyle).size.width).toDp()
+                }
+                BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = Spacing.xs, vertical = Spacing.xs)) {
+                    // 48dp×3 个操作目标 + 胶囊内边距 + 箭头 + 组间留白。
+                    val splitRows = maxWidth < selectorTextWidth + 144.dp + Spacing.sm * 4 + 16.dp + Spacing.sm
+                    if (splitRows) {
+                        Column {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) { controls() }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically) { actions() }
+                        }
+                    } else {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            controls()
+                            Spacer(Modifier.weight(1f))
+                            actions()
+                        }
+                    }
                 }
             }
         }
@@ -687,9 +595,6 @@ internal fun ChatInputBar(
                 onTakePhoto()
             },
             onReference = { kind -> showAttachmentSheet = false; referenceKind = kind },
-            onOptimizePrompt = onOptimizePrompt?.takeUnless { inlineOptimize }?.let { optimize ->
-                { showAttachmentSheet = false; optimize() }
-            },
             onDismiss = { showAttachmentSheet = false }
         )
     }
@@ -832,8 +737,6 @@ private fun FullScreenInputDialog(
 @Composable
 internal fun ContextUsageButton(
     progress: Float,
-    /** 窗口是否已配置。未配置时不该走到这里（调用点已判），保留参数是为了自文档。 */
-    windowConfigured: Boolean,
     estimated: Boolean,
     onClick: () -> Unit,
 ) {
@@ -855,7 +758,7 @@ internal fun ContextUsageButton(
         )
     Box(
         modifier =
-            Modifier.size(36.dp)
+            Modifier.size(48.dp)
                 .clip(androidx.compose.foundation.shape.CircleShape)
                 .clickable(onClick = onClick)
                 .semantics { contentDescription = label },
@@ -899,6 +802,36 @@ internal fun ContextUsageButton(
 }
 
 @Composable
+private fun ModeSelector(mode: AgentMode, onChange: (AgentMode) -> Unit) {
+    val color = when (mode) {
+        AgentMode.PLAN -> MaterialTheme.colorScheme.primaryContainer
+        AgentMode.AUTO -> MaterialTheme.colorScheme.error
+        AgentMode.BUILD -> MaterialTheme.semanticColors.success
+    }
+    val textColor = when (mode) {
+        AgentMode.PLAN -> MaterialTheme.colorScheme.onPrimaryContainer
+        AgentMode.AUTO -> MaterialTheme.colorScheme.onError
+        AgentMode.BUILD -> MaterialTheme.semanticColors.onSuccess
+    }
+    val description = stringResource(when (mode) {
+        AgentMode.BUILD -> com.tom.rv2ide.R.string.acs_ui_assistant_build
+        AgentMode.PLAN -> com.tom.rv2ide.R.string.acs_ui_assistant_plan
+        AgentMode.AUTO -> com.tom.rv2ide.R.string.acs_ui_assistant_auto
+    })
+    Box(Modifier.heightIn(min = 48.dp).clickable {
+        onChange(when (mode) {
+            AgentMode.BUILD -> AgentMode.PLAN
+            AgentMode.PLAN -> AgentMode.AUTO
+            AgentMode.AUTO -> AgentMode.BUILD
+        })
+    }.semantics { contentDescription = description }, contentAlignment = Alignment.Center) {
+        Text(mode.chipLabel, maxLines = 1, color = textColor,
+            style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
+            modifier = Modifier.background(color, CircleShape).padding(horizontal = Spacing.sm, vertical = Spacing.xs))
+    }
+}
+
+@Composable
 internal fun promptWandIcon() = ImageVector.vectorResource(com.tom.rv2ide.R.drawable.ic_assistant_prompt_wand)
 
 @Composable
@@ -911,7 +844,7 @@ internal fun UploadIconButton(
     IconButton(
         onClick = onClick,
         enabled = enabled,
-        modifier = Modifier.size(36.dp)
+        modifier = Modifier.size(48.dp)
     ) {
         Icon(
             icon,
@@ -951,12 +884,8 @@ internal fun SendButton(
         canSend -> MaterialTheme.colorScheme.onPrimary
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
-    Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-        Box(
-            modifier = Modifier
-                .size(36.dp)
-                .clip(CircleShape)
-                .background(buttonColor)
+    Box(
+        modifier = Modifier.size(48.dp)
                 .combinedClickable(
                     enabled = clickable,
                     // 软打断后没有内容时按钮是“禁用”外观，点击不该发空消息。
@@ -973,8 +902,9 @@ internal fun SendButton(
                         }
                     } else null
                 ),
-            contentAlignment = Alignment.Center
-        ) {
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(Modifier.size(36.dp).clip(CircleShape).background(buttonColor), contentAlignment = Alignment.Center) {
             if (showStop) {
                 Icon(
                     FeatherIcons.Square,
