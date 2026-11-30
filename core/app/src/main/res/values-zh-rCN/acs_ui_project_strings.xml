@@ -18,6 +18,11 @@
   <string name="acs_ui_assistant_plan">规划模式</string>
   <string name="acs_ui_assistant_auto">自动模式</string>
   <string name="acs_ui_assistant_reasoning">思考：%1$s</string>
+  <string name="acs_composer_build">构建</string>
+  <string name="acs_composer_plan">规划</string>
+  <string name="acs_composer_auto">自动</string>
+  <string name="acs_composer_reasoning">思考·%1$s</string>
+  <string name="acs_composer_reasoning_off">关闭</string>
   <string name="acs_model_selector">选择服务商与模型：%1$s</string>
   <string name="acs_ui_project_tabs">项目切换栏</string>
   <string name="acs_prompt_optimize">优化提示词</string>

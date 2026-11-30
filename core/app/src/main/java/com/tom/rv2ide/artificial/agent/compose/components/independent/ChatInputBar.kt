@@ -218,6 +218,9 @@ internal fun ChatInputBar(
     onMoveQueued: (Int, Int) -> Unit = { _, _ -> },
     onEditQueued: (QueuedRequest) -> Unit = {},
     onInterjectQueued: (String) -> Unit = {},
+    tokenProgress: Float = 0f,
+    tokenEstimated: Boolean = false,
+    onContextUsageClick: (() -> Unit)? = null,
     todoItems: List<ParsedTodoItem> = emptyList(),
     sessionId: String = "",
     onTodoExpandedChange: (Boolean) -> Unit = {},
@@ -522,16 +525,23 @@ internal fun ChatInputBar(
                 }
 
                 // 两组作为整体排版：空间不足时明确分成两行，不把单个控件挤到下一行。
+                val modeLabel = stringResource(currentMode.labelRes())
+                val reasoningLabel = stringResource(com.tom.rv2ide.R.string.acs_composer_reasoning,
+                    stringResource(reasoningEffort.labelRes()))
                 val controls: @Composable () -> Unit = {
-                    ModeSelector(currentMode, onToggleMode)
+                    ModeSelector(currentMode, modeLabel, onToggleMode)
                     ReasoningEffortSelector(
                         effort = reasoningEffort,
+                        label = reasoningLabel,
                         availableEfforts = ReasoningEffort.entries.filterNot { it == ReasoningEffort.XHIGH },
                         onChange = onReasoningEffortChange,
                         enabled = !isBusy,
                     )
                 }
                 val actions: @Composable () -> Unit = {
+                    onContextUsageClick?.let { openUsage ->
+                        ContextUsageButton(tokenProgress, tokenEstimated, onClick = openUsage)
+                    }
                     UploadIconButton(!isBusy, FeatherIcons.Plus, stringResource(R.string.chat_add_attachment),
                         onClick = { showAttachmentSheet = true })
                     val optimizeLabel = stringResource(if (onCancelOptimize != null)
@@ -552,13 +562,16 @@ internal fun ChatInputBar(
                     SendButton(canSend, hasContent, isBusy, canForceStop, onSend, onStop, onForceStop)
                 }
                 val toolbarStyle = MaterialTheme.typography.labelMedium
-                val selectorTextWidth = with(LocalDensity.current) {
-                    (textMeasurer.measure(currentMode.chipLabel, toolbarStyle.copy(fontWeight = FontWeight.Bold)).size.width +
-                        textMeasurer.measure(reasoningEffort.chipLabel, toolbarStyle).size.width).toDp()
+                val selectorWidth = with(LocalDensity.current) {
+                    val modeWidth = textMeasurer.measure(modeLabel, toolbarStyle.copy(fontWeight = FontWeight.Bold)).size.width.toDp()
+                    val reasoningWidth = textMeasurer.measure(reasoningLabel, toolbarStyle).size.width.toDp()
+                    // 两个选择器各有水平内边距、下拉箭头和箭头前留白。
+                    (modeWidth + ComposerSelectorHorizontalPadding * 2 + Spacing.xs + 12.dp).coerceAtLeast(48.dp) +
+                        (reasoningWidth + ComposerSelectorHorizontalPadding * 2 + Spacing.xs + 12.dp).coerceAtLeast(48.dp)
                 }
                 BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = Spacing.xs, vertical = Spacing.xs)) {
-                    // 48dp×3 个操作目标 + 胶囊内边距 + 箭头 + 组间留白。
-                    val splitRows = maxWidth < selectorTextWidth + 144.dp + Spacing.sm * 4 + 16.dp + Spacing.sm
+                    val actionWidth = if (onContextUsageClick != null) 192.dp else 144.dp
+                    val splitRows = maxWidth < selectorWidth + actionWidth
                     if (splitRows) {
                         Column {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) { controls() }
@@ -798,36 +811,6 @@ internal fun ContextUsageButton(
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-    }
-}
-
-@Composable
-private fun ModeSelector(mode: AgentMode, onChange: (AgentMode) -> Unit) {
-    val color = when (mode) {
-        AgentMode.PLAN -> MaterialTheme.colorScheme.primaryContainer
-        AgentMode.AUTO -> MaterialTheme.colorScheme.error
-        AgentMode.BUILD -> MaterialTheme.semanticColors.success
-    }
-    val textColor = when (mode) {
-        AgentMode.PLAN -> MaterialTheme.colorScheme.onPrimaryContainer
-        AgentMode.AUTO -> MaterialTheme.colorScheme.onError
-        AgentMode.BUILD -> MaterialTheme.semanticColors.onSuccess
-    }
-    val description = stringResource(when (mode) {
-        AgentMode.BUILD -> com.tom.rv2ide.R.string.acs_ui_assistant_build
-        AgentMode.PLAN -> com.tom.rv2ide.R.string.acs_ui_assistant_plan
-        AgentMode.AUTO -> com.tom.rv2ide.R.string.acs_ui_assistant_auto
-    })
-    Box(Modifier.heightIn(min = 48.dp).clickable {
-        onChange(when (mode) {
-            AgentMode.BUILD -> AgentMode.PLAN
-            AgentMode.PLAN -> AgentMode.AUTO
-            AgentMode.AUTO -> AgentMode.BUILD
-        })
-    }.semantics { contentDescription = description }, contentAlignment = Alignment.Center) {
-        Text(mode.chipLabel, maxLines = 1, color = textColor,
-            style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
-            modifier = Modifier.background(color, CircleShape).padding(horizontal = Spacing.sm, vertical = Spacing.xs))
     }
 }
 

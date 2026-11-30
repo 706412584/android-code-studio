@@ -32,7 +32,6 @@ import androidx.lifecycle.LifecycleCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import com.tom.rv2ide.artificial.agent.compose.components.independent.ModelSelector
-import com.tom.rv2ide.artificial.agent.compose.components.independent.ContextUsageButton
 import com.tom.rv2ide.artificial.agent.compose.components.independent.ProviderSelectionTarget
 import androidx.compose.runtime.mutableStateOf
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -3771,6 +3770,9 @@ class FloatingAssistantView(
             onInterjectQueued = { id ->
               interjectQueued(displayedConversationId ?: "", id)
             },
+            tokenProgress = bridge.tokenProgress,
+            tokenEstimated = bridge.tokenEstimated,
+            onContextUsageClick = if (bridge.contextWindowSize > 0) ::showContextUsage else null,
             todoItems = bridge.todoItems,
             sessionId = displayedConversationId ?: "",
         )
@@ -3944,9 +3946,6 @@ class FloatingAssistantView(
                     refreshModelLabel()
                   },
               )
-              if (bridge.contextWindowSize > 0) {
-                ContextUsageButton(bridge.tokenProgress, bridge.tokenEstimated, onClick = { showContextUsage() })
-              }
             },
             onOpenDrawer = { toggleConversationPanel() },
             onNewChat = { startNewConversation() },

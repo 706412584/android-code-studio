@@ -21,9 +21,14 @@
 
 package com.tom.rv2ide.artificial.agent.compose.components.independent
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -31,9 +36,12 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -45,7 +53,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -53,14 +63,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.tom.rv2ide.resources.R
 import com.tom.rv2ide.artificial.agent.compose.components.tools.AdaptiveModalBottomSheet
+import com.tom.rv2ide.artificial.agent.compose.compat.AgentMode
 import com.tom.rv2ide.artificial.agent.compose.compat.ModelMetadata
 import com.tom.rv2ide.artificial.agent.compose.compat.ReasoningEffort
 import com.tom.rv2ide.artificial.agent.compose.theme.Radius
 import com.tom.rv2ide.artificial.agent.compose.theme.Spacing
+import com.tom.rv2ide.artificial.agent.compose.theme.semanticColors
 import compose.icons.FeatherIcons
 import compose.icons.feathericons.Check
 import compose.icons.feathericons.ChevronDown
 import compose.icons.feathericons.Zap
+import compose.icons.feathericons.X
 
 /** 顶部配置行：服务商与当前模型共用一个选择入口。 */
 @Composable
@@ -116,14 +129,63 @@ internal fun ModelSelector(
     }
 }
 
+internal val ComposerSelectorHorizontalPadding = 6.dp
+
+@Composable
+internal fun ModeSelector(mode: AgentMode, label: String, onChange: (AgentMode) -> Unit) {
+    var showSheet by remember { mutableStateOf(false) }
+    val color = when (mode) {
+        AgentMode.PLAN -> MaterialTheme.colorScheme.primaryContainer
+        AgentMode.AUTO -> MaterialTheme.colorScheme.error
+        AgentMode.BUILD -> MaterialTheme.semanticColors.success
+    }
+    val textColor = when (mode) {
+        AgentMode.PLAN -> MaterialTheme.colorScheme.onPrimaryContainer
+        AgentMode.AUTO -> MaterialTheme.colorScheme.onError
+        AgentMode.BUILD -> MaterialTheme.semanticColors.onSuccess
+    }
+    val description = stringResource(when (mode) {
+        AgentMode.BUILD -> com.tom.rv2ide.R.string.acs_ui_assistant_build
+        AgentMode.PLAN -> com.tom.rv2ide.R.string.acs_ui_assistant_plan
+        AgentMode.AUTO -> com.tom.rv2ide.R.string.acs_ui_assistant_auto
+    })
+    Box(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+        .clickable { showSheet = true }
+        .semantics { contentDescription = description }, contentAlignment = Alignment.Center) {
+        Row(Modifier.background(color, CircleShape).padding(horizontal = ComposerSelectorHorizontalPadding, vertical = Spacing.xs),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text(label, maxLines = 1, color = textColor,
+                style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+            Icon(FeatherIcons.ChevronDown, contentDescription = null, tint = textColor,
+                modifier = Modifier.padding(start = Spacing.xs).size(12.dp))
+        }
+    }
+    if (showSheet) {
+        ComposerChoiceSheet(stringResource(R.string.ai_agent_chat_mode_title), { showSheet = false }) {
+            AgentMode.entries.forEach { candidate ->
+                ComposerChoiceRow(stringResource(candidate.labelRes()), candidate == mode, onClick = {
+                    showSheet = false
+                    onChange(candidate)
+                })
+            }
+        }
+    }
+}
+
+internal fun AgentMode.labelRes(): Int = when (this) {
+    AgentMode.BUILD -> com.tom.rv2ide.R.string.acs_composer_build
+    AgentMode.PLAN -> com.tom.rv2ide.R.string.acs_composer_plan
+    AgentMode.AUTO -> com.tom.rv2ide.R.string.acs_composer_auto
+}
+
 /**
  * 思考强度选择器：紧凑文本入口，点击弹出底部档位选择。
  * [availableEfforts] 由调用方按当前模型元数据生成，元数据未命中时给出全部档位。
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ReasoningEffortSelector(
     effort: ReasoningEffort,
+    label: String,
     availableEfforts: List<ReasoningEffort>,
     onChange: (ReasoningEffort) -> Unit,
     enabled: Boolean
@@ -133,85 +195,73 @@ internal fun ReasoningEffortSelector(
         val description = stringResource(com.tom.rv2ide.R.string.acs_ui_assistant_reasoning, stringResource(effort.labelRes()))
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.heightIn(min = 48.dp)
+            modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                 .clip(RoundedCornerShape(Radius.sm))
                 .clickable(enabled = enabled) { showSheet = true }
                 .semantics { contentDescription = description }
-                .padding(horizontal = Spacing.sm)
+                .padding(horizontal = ComposerSelectorHorizontalPadding)
         ) {
             val tint = if (enabled) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
-            Text(effort.chipLabel, style = MaterialTheme.typography.labelMedium, color = tint, maxLines = 1)
+            Text(label, style = MaterialTheme.typography.labelMedium, color = tint, maxLines = 1)
             Icon(FeatherIcons.ChevronDown, contentDescription = null,
                 modifier = Modifier.padding(start = Spacing.xs).size(12.dp), tint = tint)
         }
     }
 
     if (showSheet) {
-        val sheetState = rememberModalBottomSheetState()
-        AdaptiveModalBottomSheet(
-            onDismissRequest = { showSheet = false },
-            sheetState = sheetState,
-            containerColor = MaterialTheme.colorScheme.surface
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = Spacing.lg)
-                    .padding(bottom = Spacing.xl)
-            ) {
-                Text(
-                    text = stringResource(R.string.chat_reasoning_effort),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(bottom = Spacing.sm)
-                )
-                availableEfforts.forEach { e ->
-                    val selected = e == effort
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(Radius.sm))
-                            .clickable {
-                                showSheet = false
-                                onChange(e)
-                            }
-                            .padding(horizontal = Spacing.md, vertical = Spacing.md),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            FeatherIcons.Zap,
-                            contentDescription = null,
-                            tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(Modifier.width(Spacing.md))
-                        Text(
-                            text = stringResource(e.labelRes()),
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.weight(1f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (selected) {
-                            Icon(
-                                FeatherIcons.Check,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
+        ComposerChoiceSheet(stringResource(R.string.chat_reasoning_effort), { showSheet = false }) {
+            availableEfforts.forEach { candidate ->
+                ComposerChoiceRow(stringResource(candidate.labelRes()), candidate == effort, FeatherIcons.Zap) {
+                    showSheet = false
+                    onChange(candidate)
                 }
             }
         }
     }
 }
 
-private fun ReasoningEffort.labelRes(): Int = when (this) {
-    ReasoningEffort.DEFAULT -> R.string.chat_reasoning_effort_default
-    ReasoningEffort.NONE -> R.string.chat_reasoning_effort_none
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ComposerChoiceSheet(title: String, onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    AdaptiveModalBottomSheet(onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+            .padding(horizontal = Spacing.lg).padding(bottom = Spacing.xl)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
+                    Icon(FeatherIcons.X, stringResource(R.string.common_close), modifier = Modifier.size(20.dp))
+                }
+            }
+            content()
+        }
+    }
+}
+
+@Composable
+private fun ComposerChoiceRow(label: String, selected: Boolean, icon: ImageVector? = null, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(Radius.sm))
+        .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+        .padding(horizontal = Spacing.md, vertical = Spacing.md), verticalAlignment = Alignment.CenterVertically) {
+        icon?.let {
+            Icon(it, contentDescription = null, modifier = Modifier.size(20.dp),
+                tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.width(Spacing.md))
+        }
+        Text(label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (selected) {
+            Icon(FeatherIcons.Check, contentDescription = null, modifier = Modifier.size(20.dp),
+                tint = MaterialTheme.colorScheme.primary)
+        }
+    }
+}
+
+internal fun ReasoningEffort.labelRes(): Int = when (this) {
+    ReasoningEffort.DEFAULT -> R.string.ai_assistant_reasoning_auto
+    ReasoningEffort.NONE -> com.tom.rv2ide.R.string.acs_composer_reasoning_off
     ReasoningEffort.LOW -> R.string.chat_reasoning_effort_low
     ReasoningEffort.MEDIUM -> R.string.chat_reasoning_effort_medium
     ReasoningEffort.HIGH -> R.string.chat_reasoning_effort_high
