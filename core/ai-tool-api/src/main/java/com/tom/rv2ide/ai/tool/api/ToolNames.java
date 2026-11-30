@@ -428,6 +428,10 @@ public final class ToolNames {
     public static final String APK_INFO = "apk_info";
     /** radare2 反汇编二进制（Android ELF / Windows PE / Linux ELF 等）。 */
     public static final String BINARY_DISASM = "binary_disasm";
+    /** 按内容 magic 识别文件真实类型（扩展名不可信）。 */
+    public static final String FILE_TYPE = "file_type";
+    /** 从二进制提取字符串（ASCII/UTF-8/UTF-16，带偏移与区段）。 */
+    public static final String BINARY_STRINGS = "binary_strings";
     /** frida 动态插桩（需 root）。 */
     public static final String FRIDA_HOOK = "frida_hook";
     /** 不解压浏览 APK（ZipFile 随机访问 + AXML 解析，MT 管理器式）。 */
@@ -438,7 +442,7 @@ public final class ToolNames {
     public static final String APK_BUILD = "apk_build";
     /** 编辑 APK 内的文件（ZipFile 重写 + 重签，MT 式不解压编辑）。 */
     public static final String APK_EDIT = "apk_edit";
-    /** 查看原生库（.so）的符号表/导出函数（nm/readelf）。 */
+    /** 离线读取小端 ELF 元数据：符号、区段、段与动态依赖。 */
     public static final String NATIVE_SYMBOLS = "native_symbols";
     /** 美化（反混淆）前端 JS（js-beautify）。 */
     public static final String JS_BEAUTIFY = "js_beautify";

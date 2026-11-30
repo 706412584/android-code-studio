@@ -1,0 +1,2 @@
+option('tests', type: 'boolean', value: false, description: 'Build native decompiler regression tests')
+option('tools', type: 'boolean', value: true, description: 'Build the sleighc executable (disable when cross compiling)')

@@ -29,6 +29,7 @@ kotlin-coroutines = "1.10.2"
 ksp = "2.3.13"
 logback = "1.5.3"
 markwon = "4.6.2"
+simplemagic = "1.17"
 # ML Kit 文字识别（bundled 中文：模型与推理库打进 APK，不依赖 GMS、运行时不下载）。
 mlkit-text-recognition = "16.0.1"
 okhttp = "4.12.0"
@@ -194,6 +195,7 @@ mlkit-text-recognition-chinese = { module = "com.google.mlkit:text-recognition-c
 nav-safe-args-gradle-plugin = { module = "androidx.navigation:navigation-safe-args-gradle-plugin", version.ref = "androidx-navigation" }
 okhttp = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }
 okhttp-logging = { module = "com.squareup.okhttp3:logging-interceptor", version.ref = "okhttp" }
+simplemagic = { module = "com.j256.simplemagic:simplemagic", version.ref = "simplemagic" }
 org-eclipse-lsp4j-jsonrpc = { module = "org.eclipse.lsp4j:org.eclipse.lsp4j.jsonrpc", version.ref = "org-eclipse-lsp4j" }
 # Kotlin Language Server dependencies
 org-eclipse-lsp4j-lsp4j = { module = "org.eclipse.lsp4j:org.eclipse.lsp4j", version.ref = "org-eclipse-lsp4j" }

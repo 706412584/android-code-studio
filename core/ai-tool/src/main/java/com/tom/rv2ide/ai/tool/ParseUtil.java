@@ -18,8 +18,12 @@
 package com.tom.rv2ide.ai.tool;
 
 import java.io.ByteArrayOutputStream;
+import java.io.EOFException;
+import java.io.File;
+import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InterruptedIOException;
 
 /**
  * 二进制解析用的小工具：小端整数、无符号 LEB128、十六进制、流读取。
@@ -112,6 +116,46 @@ final class ParseUtil {
       out.write(buf, 0, n);
     }
     return out.toByteArray();
+  }
+
+  /** 按打开后的文件大小分配，拒绝读取期间发生长度变化的文件。 */
+  static byte[] readFile(File file, int maxBytes, ToolContext.CancellationSignal cancellation)
+      throws IOException {
+    checkCancelled(cancellation);
+    try (FileInputStream in = new FileInputStream(file)) {
+      return readSized(in, in.getChannel().size(), maxBytes, cancellation);
+    }
+  }
+
+  /** 对已知大小的文件或 ZIP 条目，实际读取也不能超过声明大小。 */
+  static byte[] readSized(InputStream in, long length, int maxBytes,
+      ToolContext.CancellationSignal cancellation) throws IOException {
+    checkCancelled(cancellation);
+    if (length < 0 || length > maxBytes) {
+      throw new IOException("文件大小未知或超过 " + maxBytes + " 字节的离线读取上限");
+    }
+    byte[] data = new byte[(int) length];
+    for (int pos = 0; pos < data.length; ) {
+      checkCancelled(cancellation);
+      int count = in.read(data, pos, Math.min(8192, data.length - pos));
+      if (count < 0) {
+        throw new EOFException("文件内容短于声明大小");
+      }
+      pos += count;
+    }
+    if (in.read() != -1) {
+      throw new IOException("文件内容长于声明大小");
+    }
+    checkCancelled(cancellation);
+    return data;
+  }
+
+  static void checkCancelled(ToolContext.CancellationSignal cancellation)
+      throws InterruptedIOException {
+    if (Thread.currentThread().isInterrupted()
+        || (cancellation != null && cancellation.isCancelled())) {
+      throw new InterruptedIOException("操作已取消");
+    }
   }
 
   /**

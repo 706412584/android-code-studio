@@ -1,0 +1,12 @@
+option('r2_incdir', type: 'string', value: '',
+  description: 'Prepared radare2 include dir (contains r_core.h and sdb/). Empty: use pkg-config r_core.')
+option('r2_libdir', type: 'string', value: '',
+  description: 'Dir with the target libr_*.so to link the plugin against. Empty: use pkg-config r_core.')
+option('r2_link_libs', type: 'boolean', value: true,
+  description: 'Add DT_NEEDED entries for libr_*.so. false: leave the r2 symbols undefined so the dynamic linker resolves them from the already loaded radare2.')
+option('tools', type: 'boolean', value: true,
+  description: 'Build the pcode-xml-test and sleighc executables. Disable when cross compiling.')
+option('sleigh', type: 'boolean', value: true,
+  description: 'Compile SLEIGH specs with sleighc. Requires a host-runnable sleighc; disable when cross compiling and use the prebuilt r2ghidra_sleigh zip.')
+option('extra_link_args', type: 'string', value: '',
+  description: 'Space separated extra link arguments for the plugin, e.g. "-static-libstdc++ -Wl,-z,defs".')

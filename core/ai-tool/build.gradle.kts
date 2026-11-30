@@ -25,6 +25,10 @@ plugins {
 dependencies {
     api(projects.core.aiToolApi)
 
+    // 文件类型识别用 magic 表（ISC，Java 8，Android API16+ 实测可用）。
+    // 自研嗅探只覆盖少数格式，且 magic 规则会随上游更新；这里复用成熟实现。
+    implementation(libs.simplemagic)
+
     // org.json is provided by the Android framework at runtime; see core/ai-tool-api
     // for the rationale behind compileOnly.
     compileOnly(libs.org.json)

@@ -222,16 +222,71 @@ class ApkInspectToolsTest {
     File apk = makeZip(".apk", new String[][] {{"assets/a.txt", "x"}});
     ApkNativeTool tool = new ApkNativeTool();
 
-    ToolResult xref =
-        run(tool, new JSONObject().put("apk_path", apk.getAbsolutePath())
-            .put("action", "xref").put("symbol", "foo"));
+    ToolContext context = ToolContext.builder().homePath(apk.getParent()).build();
+    ToolResult xref = tool.execute(new JSONObject().put("apk_path", apk.getName())
+        .put("action", "xref").put("symbol", "foo"), context);
     assertFalse(xref.isError(), xref.getContent());
     assertTrue(xref.getContent().contains("未在"), xref.getContent());
 
-    ToolResult symbols =
-        run(tool, new JSONObject().put("apk_path", apk.getAbsolutePath())
-            .put("action", "symbols").put("lib", "lib/arm64-v8a/libx.so"));
+    ToolResult symbols = tool.execute(new JSONObject().put("apk_path", apk.getName())
+        .put("action", "symbols").put("lib", "lib/arm64-v8a/libx.so"), context);
     assertTrue(symbols.isError(), symbols.getContent());
+  }
+
+  @Test
+  void apkNativeReadsSymbolsAndReportsUnreadableLibraries() throws Exception {
+    String library = "lib/arm64-v8a/libsample.so";
+    File apk = Files.createTempFile("acs-test-", ".apk").toFile();
+    apk.deleteOnExit();
+    try (ZipOutputStream out = new ZipOutputStream(new FileOutputStream(apk))) {
+      out.putNextEntry(new ZipEntry(library));
+      out.write(new ElfFixture(true, true).build());
+      out.closeEntry();
+      out.putNextEntry(new ZipEntry("lib/arm64-v8a/libsectionless.so"));
+      out.write(new ElfFixture(true, false).build());
+      out.closeEntry();
+    }
+    ApkNativeTool tool = new ApkNativeTool();
+    ToolContext context = ToolContext.builder().homePath(apk.getParent()).build();
+    JSONObject input = new JSONObject().put("apk_path", apk.getName());
+    ToolResult listing = tool.execute(input.put("action", "symbols").put("lib", library), context);
+    assertFalse(listing.isError(), listing.getContent());
+    assertTrue(listing.getContent().contains("JNI_OnLoad"), listing.getContent());
+    ToolResult lookup = tool.execute(input.put("action", "xref").put("symbol", "JNI_OnLoad"), context);
+    assertFalse(lookup.isError(), lookup.getContent());
+    assertTrue(lookup.getContent().contains(library), lookup.getContent());
+    assertTrue(lookup.getContent().contains("1 个库未能完整读取"), lookup.getContent());
+
+    ToolContext cancelled = ToolContext.builder().homePath(apk.getParent())
+        .cancellation(() -> true).build();
+    ToolResult cancelledResult = tool.execute(input, cancelled);
+    assertTrue(cancelledResult.isError() && cancelledResult.getContent().contains("操作已取消"),
+        cancelledResult.getContent());
+    File otherWorkspace = Files.createTempDirectory("acs-workspace-").toFile();
+    otherWorkspace.deleteOnExit();
+    ToolResult outside = tool.execute(input.put("apk_path", apk.getAbsolutePath()),
+        ToolContext.builder().homePath(otherWorkspace.getAbsolutePath()).build());
+    assertTrue(outside.isError() && outside.getContent().contains("outside"), outside.getContent());
+  }
+
+  @Test
+  void apkNativeReportsWhenLibraryScanIsCapped() throws Exception {
+    File apk = Files.createTempFile("acs-test-", ".apk").toFile();
+    apk.deleteOnExit();
+    byte[] library = new ElfFixture(true, true).build();
+    try (ZipOutputStream out = new ZipOutputStream(new FileOutputStream(apk))) {
+      for (int i = 0; i < 257; i++) {
+        out.putNextEntry(new ZipEntry("lib/arm64-v8a/libsample" + i + ".so"));
+        out.write(library);
+        out.closeEntry();
+      }
+    }
+    ToolResult result = new ApkNativeTool().execute(
+        new JSONObject().put("apk_path", apk.getName()).put("symbol", "JNI_OnLoad"),
+        ToolContext.builder().homePath(apk.getParent()).build());
+    assertFalse(result.isError(), result.getContent());
+    assertTrue(result.getContent().contains("导出（定义）它的库 (256)"), result.getContent());
+    assertTrue(result.getContent().contains("已达到库数量或累计读取上限"), result.getContent());
   }
 
   // ---- 解析器：零表与垃圾数据 ----

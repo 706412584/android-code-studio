@@ -22,12 +22,17 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.tom.rv2ide.ai.tool.api.ToolResult;
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.json.JSONObject;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 /**
  * 逆向工具链（jadx/apktool/aapt/radare2/frida）的命令拼装、参数校验与错误诊断。
@@ -259,59 +264,114 @@ final class ReverseToolsTest {
     }
   }
 
-  // ---- radare2 反汇编 ----
+  // ---- radare2：内置引擎不可用时回退外部 r2（内置引擎路径见 BinaryDisasmToolTest） ----
+
+  @TempDir Path r2Workspace;
+
+  /** 建一个工作区，里面放一个带符号表的小 ELF（JNI_OnLoad @ 0x100e8）。 */
+  private Path r2Project() throws IOException {
+    Path home = Files.createDirectory(r2Workspace.resolve("proj"));
+    Files.write(home.resolve("lib foo.so"), new ElfFixture(true, true).build());
+    return home;
+  }
 
   @Test
-  void r2BuildsPdfCommandWithAnalysis() throws Exception {
-    FakeBackend b =
-        backend(
-            map(
-                "command -v r2", ok("/usr/bin/r2\n"),
-                "-c", ok("  push rbp\n  mov rbp,rsp")));
+  void externalR2DisassemblesOnlyTheRequestedFunction() throws Exception {
+    Path home = r2Project();
+    FakeBackend b = backend(
+        map("command -v r2", ok("/usr/bin/r2\n"), "-c", ok("0x100e8      ret")));
     ToolResult r =
         new BinaryDisasmTool(registry(b))
             .execute(
-                new JSONObject().put("file_path", "lib.so").put("action", "pdf").put("function", "main"),
-                ctx());
+                new JSONObject().put("file_path", "lib foo.so").put("action", "pdf")
+                    .put("function", "JNI_OnLoad"),
+                ToolContext.builder().homePath(home.toString()).build());
 
     assertFalse(r.isError(), r.getContent());
+    assertTrue(r.getContent().contains("ret"), r.getContent());
     String cmd = b.requests.get(1).getCommand();
-    assertTrue(cmd.contains("'/usr/bin/r2'"), cmd);
-    assertTrue(cmd.contains("-A -q"), "pdf 需要 -A 自动分析: " + cmd);
-    assertTrue(cmd.contains("'s main;pdf'"), cmd);
-    assertTrue(cmd.endsWith("'lib.so'"), cmd);
+    assertTrue(cmd.startsWith("'/usr/bin/r2' -N -e scr.color=0 "), cmd);
+    assertTrue(cmd.contains(" -q -c 's 0x100e8;af;pdf' "), "只分析这一个函数: " + cmd);
+    File lib = FileToolPathPolicy.resolve(ToolContext.builder().homePath(home.toString()).build(), "lib foo.so");
+    assertTrue(cmd.endsWith("-c 's 0x100e8;af;pdf' " + ReverseToolSupport.quote(lib.getAbsolutePath())), cmd);
   }
 
   @Test
-  void r2AflDoesNotRequireFunction() throws Exception {
-    FakeBackend b = backend(map("command -v r2", ok("/usr/bin/r2\n"), "-c", ok("0x1000 main")));
-    ToolResult r =
-        new BinaryDisasmTool(registry(b))
-            .execute(new JSONObject().put("file_path", "lib.so").put("action", "afl"), ctx());
-    assertFalse(r.isError(), r.getContent());
-    assertTrue(b.requests.get(1).getCommand().contains("'afl'"), b.requests.get(1).getCommand());
-  }
-
-  @Test
-  void r2RejectsIllegalFunctionChars() throws Exception {
+  void functionListFromSymbolsNeverNeedsTheShell() throws Exception {
+    Path home = r2Project();
     FakeBackend b = backend(map());
     ToolResult r =
         new BinaryDisasmTool(registry(b))
             .execute(
-                new JSONObject().put("file_path", "lib.so").put("action", "pdf").put("function", "main;rm -rf"),
-                ctx());
-    assertTrue(r.isError(), "含 r2 命令分隔符的 function 应被拒绝");
-    assertEquals(0, b.requests.size(), "非法 function 不应执行命令");
+                new JSONObject().put("file_path", "lib foo.so").put("action", "afl")
+                    .put("depth", "light"),
+                ToolContext.builder().homePath(home.toString()).build());
+    assertFalse(r.isError(), r.getContent());
+    assertTrue(r.getContent().contains("JNI_OnLoad"), r.getContent());
+    assertEquals(0, b.requests.size(), "符号表能回答的问题不该去探测或调用外部 r2");
   }
 
   @Test
-  void r2PdfRequiresFunction() throws Exception {
+  void externalR2ErrorsOnStderrFailTheCall() throws Exception {
+    Path home = r2Project();
+    FakeBackend b = backend(map(
+        "command -v r2", ok("/usr/bin/r2\n"),
+        "-c", new ShellRequest.ShellResult(
+            0, "entry0 garbage", "INFO: Analyzing\nERROR: Cannot seek to unknown address", false, false)));
+    ToolResult r =
+        new BinaryDisasmTool(registry(b))
+            .execute(
+                new JSONObject().put("file_path", "lib foo.so").put("action", "pdf")
+                    .put("address", "0x100e8"),
+                ToolContext.builder().homePath(home.toString()).build());
+    assertTrue(r.isError(), "退出码 0 但 stderr 有 ERROR 行：不能把 entry0 的内容当成结果");
+    assertTrue(r.getContent().contains("ERROR: Cannot seek to unknown address"), r.getContent());
+    assertFalse(r.getContent().contains("entry0 garbage"), r.getContent());
+  }
+
+  @Test
+  void unknownOrUnsafeFunctionNamesNeverReachTheShell() throws Exception {
+    Path home = r2Project();
+    FakeBackend b = backend(map("command -v r2", ok("/usr/bin/r2\n"), "-c", ok("x")));
+    ToolContext context = ToolContext.builder().homePath(home.toString()).build();
+    for (String name : new String[] {"main;rm -rf", "main@0", "nope"}) {
+      ToolResult r =
+          new BinaryDisasmTool(registry(b))
+              .execute(
+                  new JSONObject().put("file_path", "lib foo.so").put("action", "pdf")
+                      .put("function", name),
+                  context);
+      assertTrue(r.isError(), name);
+    }
+    assertEquals(0, b.requests.size(), "非法或不存在的 function 不应执行命令");
+  }
+
+  @Test
+  void disasmNeedsAFunctionOrAnAddress() throws Exception {
+    Path home = r2Project();
     FakeBackend b = backend(map());
     ToolResult r =
         new BinaryDisasmTool(registry(b))
-            .execute(new JSONObject().put("file_path", "lib.so").put("action", "pdf"), ctx());
+            .execute(new JSONObject().put("file_path", "lib foo.so").put("action", "pdf"),
+                ToolContext.builder().homePath(home.toString()).build());
     assertTrue(r.isError());
     assertEquals(0, b.requests.size());
+  }
+
+  @Test
+  void noR2AnywhereExplainsWhatStillWorks() throws Exception {
+    Path home = r2Project();
+    FakeBackend b = backend(
+        map("command -v r2", fail(1, ""), "command -v radare2", fail(1, "")));
+    ToolResult r =
+        new BinaryDisasmTool(registry(b))
+            .execute(
+                new JSONObject().put("file_path", "lib foo.so").put("action", "pdf")
+                    .put("address", "0x100e8"),
+                ToolContext.builder().homePath(home.toString()).build());
+    assertTrue(r.isError());
+    assertTrue(r.getContent().contains("未检测到外部 radare2"), r.getContent());
+    assertTrue(r.getContent().contains("native_symbols"), "应指出还能用纯 Java 做什么");
   }
 
   // ---- frida 动态插桩 ----

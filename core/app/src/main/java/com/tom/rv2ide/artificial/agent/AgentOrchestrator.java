@@ -2040,12 +2040,18 @@ public final class AgentOrchestrator {
     registry.register(new com.tom.rv2ide.ai.tool.ApkDecompileTool(shellBackends));
     registry.register(new com.tom.rv2ide.ai.tool.ApkResourcesTool(shellBackends));
     registry.register(new com.tom.rv2ide.ai.tool.ApkInfoTool(shellBackends));
-    registry.register(new com.tom.rv2ide.ai.tool.BinaryDisasmTool(shellBackends));
+    // 原生库分析：优先用 radare2 + r2ghidra——它不随 APK 打包，首次使用时才下载
+    // （没有对应组件包的设备上返回 null）。工具内部在它不可用时回退外部 r2，
+    // 再不行退到纯 Java 的 ELF 元数据。
+    registry.register(new com.tom.rv2ide.ai.tool.BinaryDisasmTool(
+        shellBackends, BundledRadare2.create(appContext)));
     registry.register(new com.tom.rv2ide.ai.tool.FridaHookTool(shellBackends));
     // MT 管理器式不解压浏览（纯 Java ZipFile，无需 backend）+ 重签名 + so 符号表 + JS 美化。
     registry.register(new com.tom.rv2ide.ai.tool.ApkBrowseTool());
     registry.register(new com.tom.rv2ide.ai.tool.ApkResignTool(shellBackends));
-    registry.register(new com.tom.rv2ide.ai.tool.NativeSymbolsTool(shellBackends));
+    registry.register(new com.tom.rv2ide.ai.tool.NativeSymbolsTool());
+    registry.register(new com.tom.rv2ide.ai.tool.FileTypeTool());
+    registry.register(new com.tom.rv2ide.ai.tool.BinaryStringsTool());
     registry.register(new com.tom.rv2ide.ai.tool.JsBeautifyTool(shellBackends));
     // 构建（apktool b 回编译 + 重签）与 MT 式不解压编辑（ZipFile 重写 + 重签）。
     registry.register(new com.tom.rv2ide.ai.tool.ApkBuildTool(shellBackends));

@@ -1,0 +1,170 @@
+project(
+  'r2ghidra',
+  ['c', 'cpp'],
+  license : 'LGPL3',
+  meson_version : '>=0.60.0',
+version : '6.2.6',
+  # android-cross: upstream also passes 'b_vscrt=md'. That option is only
+  # meaningful for MSVC hosts and makes meson activate the Visual Studio
+  # environment for every compiler on Windows, which is unwanted here.
+  default_options : ['c_std=c11', 'cpp_std=c++20']
+)
+
+
+r2ghidra_sources = [
+  'src/R2Architecture.cpp',
+  'src/R2LoadImage.cpp',
+  'src/R2Scope.cpp',
+  'src/R2TypeFactory.cpp',
+  'src/R2CommentDatabase.cpp',
+  'src/CodeXMLParse.cpp',
+  'src/ArchMap.cpp',
+  'src/R2PrintC.cpp',
+  'src/RCoreMutex.cpp',
+  'src/SleighAnalValue.cpp',
+  'src/SleighAsm.cpp',
+  'src/SleighInstruction.cpp',
+  'src/PcodeFixupPreprocessor.cpp',
+  'src/r2harvest.cpp',
+]
+
+incdirs = [
+  'src',
+]
+
+# android-cross: upstream calls run_command(['radare2', ...], check:false), but
+# meson aborts when the program does not exist at all, even with check:false.
+# There is no radare2 on the cross build host, so look it up explicitly. The
+# fallback (<prefix>/lib/radare2/plugins) is the same upstream uses.
+r2_plugdir = get_option('prefix') + '/lib/radare2/plugins'
+radare2_prog = find_program('radare2', required: false)
+if radare2_prog.found()
+  res = run_command(radare2_prog, '-HR2_LIBR_PLUGINS', capture:true, check:false)
+  if res.returncode() == 0
+    r2_plugdir = res.stdout().strip()
+  endif
+endif
+
+# ---------------------------------------------------------------------------
+# android-cross (added for the Android Code Studio build, see tools/r2-bundle/build.sh).
+# Upstream obtains radare2 through pkg-config only. When cross compiling there
+# is no pkg-config for the target, so allow passing the prepared r2 headers and
+# the target libr_*.so directly. With r2_incdir empty the upstream pkg-config
+# path is used unchanged.
+# ---------------------------------------------------------------------------
+r2_incdir_opt = get_option('r2_incdir')
+r2_libdir_opt = get_option('r2_libdir')
+have_r2_dirs = r2_incdir_opt != '' and r2_libdir_opt != ''
+extra_link_args_opt = get_option('extra_link_args').split()
+build_tools = get_option('tools')
+build_sleigh = get_option('sleigh')
+# ---------------------------------------------------------------------------
+
+cpp = meson.get_compiler('cpp')
+if cpp.get_id() == 'msvc'
+  incdirs += [
+    'radare2/include/libr',
+    'radare2/include/libr/sdb',
+  ]
+  add_global_arguments('-D_WINDOWS', language:'cpp')
+  add_global_arguments('-D_WIN32', language:'cpp')
+  add_global_arguments('-DZLIB_WINAPI', language:'cpp')
+  # BEGIN: r2-6.0.8 hacks
+  add_global_arguments('-DR_ARENA_H=1', language:'cpp')
+  add_global_arguments('-DRArena=int', language:'cpp')
+  add_global_arguments('-DRSlice=int', language:'cpp')
+  # END: r2-6.0.8 hacks
+  add_global_arguments('/wd4200', language:'cpp')  # Suppress C4200: zero-sized array in struct
+  r2libdir = [
+    meson.current_source_dir() + '\\radare2\\lib',
+    'C:\\radare2\\lib'
+  ]
+  r_core = [
+    cpp.find_library('r_core', dirs: r2libdir),
+    cpp.find_library('r_io', dirs: r2libdir),
+    cpp.find_library('r_bin', dirs: r2libdir),
+    cpp.find_library('r_cons', dirs: r2libdir),
+    cpp.find_library('r_asm', dirs: r2libdir),
+    cpp.find_library('r_esil', dirs: r2libdir),
+    cpp.find_library('r_arch', dirs: r2libdir),
+    cpp.find_library('r_flag', dirs: r2libdir),
+    cpp.find_library('r_reg', dirs: r2libdir),
+    cpp.find_library('r_util', dirs: r2libdir),
+    cpp.find_library('r_anal', dirs: r2libdir),
+    cpp.find_library('r_config', dirs: r2libdir),
+  ]
+elif have_r2_dirs
+  # android-cross: link against the exact libr_*.so the plugin will run with.
+  r2_link_args = []
+  if get_option('r2_link_libs')
+    # --as-needed keeps DT_NEEDED to the libraries whose symbols are really used.
+    r2_link_args += ['-Wl,--as-needed']
+    foreach lib : ['r_core', 'r_io', 'r_bin', 'r_cons', 'r_asm', 'r_esil', 'r_arch',
+                   'r_flag', 'r_reg', 'r_util', 'r_anal', 'r_config']
+      r2_link_args += ['-L' + r2_libdir_opt, '-l' + lib]
+    endforeach
+    r2_link_args += ['-Wl,--no-as-needed']
+  endif
+  r_core = declare_dependency(
+    compile_args: ['-I' + r2_incdir_opt],
+    link_args: r2_link_args)
+else
+  r_core = dependency('r_core', version : '>=6.1.4')
+endif
+
+r2ghidra_version = meson.project_version()
+versionconf = configuration_data()
+versionconf.set('R2GHIDRA_VERSION', r2ghidra_version)
+r_version_h = configure_file(
+  input: 'config.h.acr',
+  output: 'config.h',
+  configuration: versionconf
+)
+
+add_global_arguments('-DNDEBUG', language: ['c', 'cpp'])
+
+r2ghidra_incdirs = include_directories(incdirs)
+
+ghidra = subproject('ghidra-native', version: '>=0.7.2', default_options: ['default_library=static', 'werror=false', 'warning_level=0', 'tools=' + (build_tools ? 'true' : 'false')])
+
+r2ghidra_deps = [r_core, ghidra.get_variable('ghidra_dep').as_system()]
+r2ghidra_cpp_args = []
+
+r2ghidra_core_sources = [
+  r2ghidra_sources,
+  'src/anal_ghidra_plugin.c',
+  'src/anal_ghidra.cpp',
+  'src/core_ghidra_plugin.c',
+  'src/core_ghidra.cpp',
+]
+
+r2ghidra_core_plugin = shared_library('core_r2ghidra',
+  r2ghidra_core_sources,
+  dependencies: r2ghidra_deps,
+  cpp_args: r2ghidra_cpp_args,
+  override_options : ['c_std=c11', 'cpp_std=c++20'],
+  include_directories: r2ghidra_incdirs,
+  # android-cross: no 'lib' prefix (r2 loads the file as core_r2ghidra.so),
+  # plus the extra link flags from -Dextra_link_args.
+  name_prefix: '',
+  link_args: extra_link_args_opt,
+  install: true,
+  install_dir: r2_plugdir
+)
+
+# android-cross: the test executable and the SLEIGH compilation both need to
+# run target binaries; skip them when cross compiling.
+if build_tools
+  pcode_xml_test = executable('pcode-xml-test',
+    'test/pcode_xml.cpp',
+    dependencies: ghidra.get_variable('ghidra_dep').as_system(),
+    include_directories: r2ghidra_incdirs,
+    install: false
+  )
+  test('pcode-xml', pcode_xml_test)
+endif
+
+sleighc_exe = ghidra.get_variable('sleighc_exe')
+if build_sleigh
+  subdir('ghidra')
+endif
