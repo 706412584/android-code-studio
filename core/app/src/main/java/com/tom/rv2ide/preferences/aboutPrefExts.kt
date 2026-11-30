@@ -17,22 +17,26 @@
 
 package com.tom.rv2ide.preferences
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.widget.Button
-import androidx.preference.Preference
-import androidx.preference.PreferenceViewHolder
+import android.net.Uri
+import android.widget.Toast
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import com.orange.update.HotUpdateHelper
 import com.tom.rv2ide.activities.AboutActivity
 import com.tom.rv2ide.activities.TomIDEUpdater
 import com.tom.rv2ide.resources.R
-import kotlinx.parcelize.Parcelize
 
 private const val KEY_CHANGELOG = "idepref_changelog"
 private const val KEY_ABOUT = "idepref_about"
 private const val KEY_CHECK_UPDATE = "idepref_check_update"
-private const val KEY_PATCH_STATUS = "idepref_patch_status"
+private const val KEY_JOIN_GROUP = "idepref_join_group"
+
+private const val QQ_PACKAGE = "com.tencent.mobileqq"
+private const val QQ_GROUP_NUMBER = "1136080872"
+private const val QQ_GROUP_LINK =
+    "https://qun.qq.com/universal-share/share?ac=1&authKey=YULq9FAnYCNgkwc8RPlQnX6A75BKQJpNJ57e92lvEZE8WBbRaFeFOvLRoxXbKplw&busi_data=eyJncm91cENvZGUiOiIxMTM2MDgwODcyIiwidG9rZW4iOiJMTGViZlUwd2ZCU1cwLzlRYWRWdCtYR0FyU2J2eHp5NTluOHZPaGpuRUpScFRzTGpwYkhVanIzUTk5UGF1alEzIiwidWluIjoiNzA2NDEyNTg0In0%3D&data=Las2pOxjrAMX6G_7AsN2w3RiePtIe0gBdyk9QhMhlw1vqrYBHLRWhEvR6W00SVyAdJsY5OnzbhSIWX3aDh4b3Q&svctype=4&tempid=h5_group_info"
 
 val changelog =
     SimpleClickablePreference(
@@ -60,6 +64,17 @@ val checkUpdate =
       TomIDEUpdater(preference.context).checkForUpdatesManually()
       true
     }
+
+/** 「加入交流群」：装了 QQ 直接拉起群卡片，否则弹窗给复制群号/浏览器打开的指引。 */
+val joinGroup =
+    SimpleClickablePreference(
+        key = KEY_JOIN_GROUP,
+        title = R.string.idepref_join_group_title,
+        summary = R.string.idepref_join_group_summary,
+    ) { preference ->
+      openQqGroup(preference.context)
+      true
+    }
 val about =
     SimpleClickablePreference(
         key = KEY_ABOUT,
@@ -71,129 +86,79 @@ val about =
     }
 
 /**
- * 热更新补丁：状态 + 回退，合并为一行。
+ * 打开 QQ 交流群。
  *
- * <p>原先拆成两行（只读的补丁状态 + 单独的回退入口），占位多且回退那行没有独立信息。
- * 现在状态作为本行 summary（「已应用补丁 rNN」/「未应用补丁」），回退收成右侧一个按钮
- * （[pref_patch_widget]），未装补丁时按钮禁用。
- *
- * <p>保留回退能力的理由不变：补丁是 DEX 注入 + 资源替换，出问题时用户此前**没有任何
- * 自救手段**——只能卸载重装（丢掉设备上的项目数据）。
+ * <p>优先用 QQ 的群卡片 scheme 直接打开群资料页，其次用 QQ 打开官方邀请链接；
+ * QQ 未安装或两个入口都不可用时，弹窗给出加群指引（复制群号 / 浏览器打开），
+ * 避免点击后毫无反应。
  */
-@Parcelize
-class PatchStatusPreference(
-    override val key: String = KEY_PATCH_STATUS,
-    override val title: Int = R.string.pref_patch_status,
-) : SimplePreference() {
-
-  // 动态 summary（补丁版本号），必须在 onCreatePreference 里设：
-  // 静态 summary 会被 BasePreference.onCreateView 覆盖掉。
-  override val summary: Int? = null
-
-  override fun onCreatePreference(context: Context): Preference {
-    // 用自定义 Preference 子类：只有它能在 onBindViewHolder 里拿到 widget 视图，
-    // 把右侧「回退」按钮的状态与点击挂上（IPreference 接口没有绑定钩子）。
-    return object : Preference(context) {
-      override fun onBindViewHolder(holder: PreferenceViewHolder) {
-        super.onBindViewHolder(holder)
-        val button = holder.itemView.findViewById<Button>(R.id.patch_revert_button) ?: return
-        val ctx = holder.itemView.context
-        val applied = hotUpdateHelper(ctx)?.hasAppliedPatch() == true
-        button.isEnabled = applied
-        // 未装补丁时禁用并压暗：点它没有意义，但仍要占位（避免整行左右跳动）。
-        button.alpha = if (applied) 1f else 0.4f
-        button.setOnClickListener { confirmRevert(ctx) }
-      }
-    }.apply {
-      widgetLayoutResource = R.layout.pref_patch_widget
-      summary = describe(context)
-    }
-  }
-
-  /**
-   * 整行点击只刷新状态（回退动作只由右侧按钮触发）。
-   *
-   * <p>注意必须覆写这里而不是在 [onCreatePreference] 里 setOnPreferenceClickListener：
-   * [BasePreference.onCreateView] 在本方法返回后会**再设一次**点击监听来调用本方法，
-   * 在里面设的监听会被覆盖。
-   */
-  override fun onPreferenceClick(preference: Preference): Boolean {
-    preference.summary = describe(preference.context)
-    return true
-  }
-
-  private fun describe(context: Context): String {
-    return try {
-      val helper = HotUpdateHelper.getInstance(context)
-      if (!helper.hasAppliedPatch()) {
-        context.getString(R.string.idepref_patch_none)
-      } else {
-        val info = helper.appliedPatchInfo
-        val version = info?.patchVersion?.takeIf { it.isNotBlank() } ?: "?"
-        context.getString(R.string.idepref_patch_applied, version)
-      }
-    } catch (e: Throwable) {
-      // SDK 未初始化或补丁状态损坏时不能把设置页搞崩。
-      context.getString(R.string.idepref_patch_none)
-    }
-  }
-
-  private fun hotUpdateHelper(context: Context): HotUpdateHelper? {
-    return try {
-      HotUpdateHelper.getInstance(context)
-    } catch (e: Throwable) {
-      null
-    }
-  }
-
-  private fun confirmRevert(context: Context) {
-    val helper = hotUpdateHelper(context)
-    if (helper == null || !helper.hasAppliedPatch()) {
-      MaterialAlertDialogBuilder(context)
-          .setTitle(R.string.idepref_patch_revert_title)
-          .setMessage(R.string.idepref_patch_none)
-          .setPositiveButton(android.R.string.ok, null)
-          .show()
+private fun openQqGroup(context: Context) {
+  val qqInstalled = isQqInstalled(context)
+  if (qqInstalled) {
+    val direct =
+        Intent(
+                Intent.ACTION_VIEW,
+                Uri.parse(
+                    "mqqapi://card/show_pslcard?src_type=internal&version=1&uin=$QQ_GROUP_NUMBER&card_type=group&source=qrcode"))
+            .setPackage(QQ_PACKAGE)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    if (tryStartActivity(context, direct)) {
       return
     }
 
-    MaterialAlertDialogBuilder(context)
-        .setTitle(R.string.idepref_patch_revert_title)
-        .setMessage(R.string.idepref_patch_revert_message)
-        .setPositiveButton(android.R.string.ok) { _, _ ->
-          val cleared =
-              try {
-                helper.clearPatch()
-              } catch (e: Throwable) {
-                false
-              }
-          if (cleared) {
-            android.widget.Toast.makeText(
-                    context, R.string.idepref_patch_revert_ok, android.widget.Toast.LENGTH_SHORT)
-                .show()
-            restartApp(context)
-          } else {
-            android.widget.Toast.makeText(
-                    context, R.string.idepref_patch_revert_failed, android.widget.Toast.LENGTH_LONG)
-                .show()
-          }
-        }
-        .setNegativeButton(android.R.string.cancel, null)
-        .show()
+    val invite =
+        Intent(Intent.ACTION_VIEW, Uri.parse(QQ_GROUP_LINK))
+            .setPackage(QQ_PACKAGE)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    if (tryStartActivity(context, invite)) {
+      return
+    }
   }
 
-  /**
-   * 重启应用。
-   *
-   * <p>用 `killProcess` 而不是 `System.exit`：补丁是 DEX 注入，只清状态不重启的话
-   * 当前进程里已注入的类仍在内存中，界面不会恢复。
-   */
-  private fun restartApp(context: Context) {
-    val intent = context.packageManager.getLaunchIntentForPackage(context.packageName)
-    if (intent != null) {
-      intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK)
-      context.startActivity(intent)
-    }
-    android.os.Process.killProcess(android.os.Process.myPid())
+  showJoinGroupGuide(context, qqInstalled)
+}
+
+private fun isQqInstalled(context: Context): Boolean {
+  return try {
+    context.packageManager.getPackageInfo(QQ_PACKAGE, 0)
+    true
+  } catch (e: Exception) {
+    false
   }
+}
+
+private fun tryStartActivity(context: Context, intent: Intent): Boolean {
+  return try {
+    context.startActivity(intent)
+    true
+  } catch (e: Exception) {
+    // QQ 未注册对应入口（ActivityNotFoundException）或权限受限（SecurityException）。
+    false
+  }
+}
+
+/** QQ 不可用时的加群指引：可复制群号，也可用浏览器打开邀请链接。 */
+private fun showJoinGroupGuide(context: Context, qqInstalled: Boolean) {
+  val message =
+      if (qqInstalled) R.string.idepref_join_group_open_failed else R.string.idepref_join_group_no_qq
+  MaterialAlertDialogBuilder(context)
+      .setTitle(R.string.idepref_join_group_title)
+      .setMessage(context.getString(message, QQ_GROUP_NUMBER))
+      .setPositiveButton(R.string.idepref_join_group_copy_number) { _, _ ->
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        clipboard?.setPrimaryClip(
+            ClipData.newPlainText(
+                context.getString(R.string.idepref_join_group_title), QQ_GROUP_NUMBER))
+        Toast.makeText(context, R.string.idepref_join_group_copied, Toast.LENGTH_SHORT).show()
+      }
+      .setNeutralButton(R.string.idepref_join_group_open_browser) { _, _ ->
+        val intent =
+            Intent(Intent.ACTION_VIEW, Uri.parse(QQ_GROUP_LINK))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (!tryStartActivity(context, intent)) {
+          Toast.makeText(context, R.string.idepref_join_group_no_browser, Toast.LENGTH_SHORT).show()
+        }
+      }
+      .setNegativeButton(android.R.string.cancel, null)
+      .show()
 }

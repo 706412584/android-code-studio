@@ -996,6 +996,10 @@
 
   <!-- Code Editor -->
   <string name="open_with">打开为…</string>
+  <string name="view_arm64_assembly">查看 ARM64 汇编</string>
+  <string name="arm64_assembly_compile_message">正在本机编译已保存的源码。预览不使用项目的构建配置。</string>
+  <string name="arm64_assembly_choose_function">选择要查看的函数</string>
+  <string name="arm64_assembly_failed">无法预览 ARM64 汇编</string>
   <string name="undo">撤销</string>
   <string name="redo">重做</string>
 
@@ -1205,6 +1209,14 @@
   <string name="idepref_patch_revert_ok">补丁已移除，正在重启…</string>
   <string name="idepref_patch_revert_failed">移除补丁失败。</string>
   <string name="idepref_check_update_summary">检查是否有新版本可用。</string>
+  <string name="idepref_join_group_title">加入交流群</string>
+  <string name="idepref_join_group_summary">点击加入 QQ 交流群（1136080872）</string>
+  <string name="idepref_join_group_no_qq">未检测到 QQ 客户端。请先安装 QQ，或复制群号 %1$s 在 QQ 中搜索加入，也可用浏览器打开邀请链接。</string>
+  <string name="idepref_join_group_open_failed">无法直接打开 QQ。请复制群号 %1$s 在 QQ 中搜索加入，也可用浏览器打开邀请链接。</string>
+  <string name="idepref_join_group_copy_number">复制群号</string>
+  <string name="idepref_join_group_open_browser">浏览器打开</string>
+  <string name="idepref_join_group_copied">群号已复制</string>
+  <string name="idepref_join_group_no_browser">没有可用的浏览器</string>
   <string name="idepref_general_summary">常规 IDE 配置。</string>
   <string name="idepref_editor_summary">配置编辑器。</string>
   <string name="idepref_xml_trimFinalNewLine_title">删除末尾新行</string>

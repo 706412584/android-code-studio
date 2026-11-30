@@ -1039,6 +1039,10 @@
 
   <!-- Code Editor -->
   <string name="open_with">Open with...</string>
+  <string name="view_arm64_assembly">View ARM64 assembly</string>
+  <string name="arm64_assembly_compile_message">Compiling the saved source file on this device. This preview does not use the project build settings.</string>
+  <string name="arm64_assembly_choose_function">Choose a function</string>
+  <string name="arm64_assembly_failed">Could not preview ARM64 assembly</string>
 
   <string name="undo">Undo</string>
   <string name="redo">Redo</string>
@@ -1254,6 +1258,14 @@
   <string name="idepref_patch_revert_ok">Patch removed. Restarting…</string>
   <string name="idepref_patch_revert_failed">Failed to remove the patch.</string>
   <string name="idepref_check_update_summary">Check whether a newer version is available.</string>
+  <string name="idepref_join_group_title">Join QQ group</string>
+  <string name="idepref_join_group_summary">Tap to join the QQ group: 1136080872</string>
+  <string name="idepref_join_group_no_qq">QQ was not found. Install QQ first, or copy the group number %1$s and search for it in QQ, or open the invite link in a browser.</string>
+  <string name="idepref_join_group_open_failed">Could not open QQ. Copy the group number %1$s and search for it in QQ, or open the invite link in a browser.</string>
+  <string name="idepref_join_group_copy_number">Copy group number</string>
+  <string name="idepref_join_group_open_browser">Open in browser</string>
+  <string name="idepref_join_group_copied">Group number copied</string>
+  <string name="idepref_join_group_no_browser">No browser available</string>
   <string name="idepref_general_summary">General IDE configuration.</string>
   <string name="idepref_editor_summary">Configure the editor.</string>
   <string
