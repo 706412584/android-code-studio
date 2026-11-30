@@ -37,7 +37,7 @@ import org.slf4j.LoggerFactory;
 /**
  * uiautomator2 server 的生命周期管理 + JSON-RPC 客户端。
  *
- * <p>生命周期：提取 jar（{@link U2JarInstaller}）→ 经 Shizuku 启动
+ * <p>生命周期：准备 jar（{@link U2JarInstaller}；首次使用时下载）→ 经 Shizuku 启动
  * （{@code CLASSPATH=<ext>/u2/u2.jar nohup app_process / com.wetest.uia2.Main -p 9008}）
  * → 轮询 {@code GET /ping} 直到 {@code pong} → 之后所有调用走
  * {@code POST http://127.0.0.1:9008/jsonrpc/0}。
@@ -447,11 +447,11 @@ public final class U2ServerManager {
   // shell 侧（启动/停止/探活）
   // ---------------------------------------------------------------------
 
-  /** 提取 jar；返回 null=成功，非 null=失败原因。 */
+  /** 准备 jar（已在且校验通过就复用，否则下载）；返回 null=成功，非 null=失败原因。 */
   private String installJar() {
     File jar = U2JarInstaller.install(appContext);
     if (jar == null) {
-      return "u2.jar 提取失败：" + U2JarInstaller.lastError();
+      return "u2.jar 准备失败：" + U2JarInstaller.lastError();
     }
     return null;
   }

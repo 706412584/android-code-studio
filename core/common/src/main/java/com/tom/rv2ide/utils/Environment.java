@@ -81,7 +81,9 @@ public final class Environment {
         LIB_DIR = mkdirIfNotExits(new File(PREFIX, "lib"));
         PROJECTS_DIR = mkdirIfNotExits(new File(FileUtil.getExternalStorageDir(), PROJECTS_FOLDER));
         AT_ACSHOME_PROJECTS = mkdirIfNotExits(new File(HOME, "ACSProjects"));
-        ANDROID_JAR = mkdirIfNotExits(new File(ANDROIDIDE_HOME, "android.jar"));
+        // 这是一个 jar 文件，由 ToolsManager.extractAndroidJar 从 assets 解出来。
+        // 不能对它 mkdir：那样会先建出一个同名空目录，解包时的「文件不存在」判断就永远不成立。
+        ANDROID_JAR = new File(ANDROIDIDE_HOME, "android.jar");
         TOOLING_API_JAR = new File(mkdirIfNotExits(new File(ANDROIDIDE_HOME, "tooling-api")),
         "tooling-api-all.jar");
         AAPT2 = new File(ANDROIDIDE_HOME, "aapt2");

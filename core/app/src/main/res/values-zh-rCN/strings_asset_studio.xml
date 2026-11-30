@@ -46,6 +46,8 @@
 
   <!-- M3 图标浏览器 -->
   <string name="asset_studio_search_icons">搜索图标…</string>
+  <string name="asset_studio_icons_downloading">正在下载图标库（约 2.5 MB）…</string>
+  <string name="asset_studio_icons_download_failed">图标库下载失败：%1$s</string>
 
   <!-- 颜色选择对话框 -->
   <string name="asset_studio_current_color">当前颜色</string>

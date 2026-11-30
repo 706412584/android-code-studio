@@ -54,7 +54,7 @@ object IconBinder {
             val result = withContext(Dispatchers.IO) {
                 try {
                     val context = binding.root.context
-                    val zipInputStream = ZipInputStream(context.assets.open("icons.zip"))
+                    val zipInputStream = ZipInputStream(M3IconCatalog.open(context))
                     var xmlContent: String? = null
 
                     var entry = zipInputStream.nextEntry

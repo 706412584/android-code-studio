@@ -47,6 +47,8 @@
 
   <!-- M3 Icons browser -->
   <string name="asset_studio_search_icons">Search icons...</string>
+  <string name="asset_studio_icons_downloading">Downloading the icon library (about 2.5 MB)…</string>
+  <string name="asset_studio_icons_download_failed">Could not download the icon library: %1$s</string>
 
   <!-- Color picker dialogs -->
   <string name="asset_studio_current_color">Current Color</string>

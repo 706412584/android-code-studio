@@ -34,6 +34,7 @@ import org.slf4j.LoggerFactory;
 import java.io.File;
 import java.io.FileReader;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.Reader;
 import java.nio.charset.StandardCharsets;
@@ -161,9 +162,27 @@ public class ToolsManager {
   }
 
   private static void extractAndroidJar() {
-    if (!Environment.ANDROID_JAR.exists()) {
-      ResourceUtils.copyFileFromAssets(getCommonAsset("android.jar"),
-          Environment.ANDROID_JAR.getAbsolutePath());
+    // 包里的 android.jar 只有类文件。从旧版升级上来的设备上可能还留着带框架资源的全量包
+    // （41 MiB），所以不只看文件在不在：大小与包里那份对不上也重拷。
+    final long assetLength = assetLength(getCommonAsset("android.jar"));
+    if (Environment.ANDROID_JAR.exists()
+        && (assetLength <= 0 || Environment.ANDROID_JAR.length() == assetLength)) {
+      return;
+    }
+    if (Environment.ANDROID_JAR.exists() && !Environment.ANDROID_JAR.delete()) {
+      LOG.warn("Unable to delete outdated android.jar: {}", Environment.ANDROID_JAR);
+    }
+    ResourceUtils.copyFileFromAssets(getCommonAsset("android.jar"),
+        Environment.ANDROID_JAR.getAbsolutePath());
+  }
+
+  /** assets 里一个文件的长度；读不到时返回 -1。 */
+  private static long assetLength(String assetPath) {
+    try (InputStream in = BaseApplication.getBaseInstance().getAssets().open(assetPath)) {
+      // AssetInputStream 的 available() 返回的是整个文件的长度，不是估计值。
+      return in.available();
+    } catch (IOException e) {
+      return -1;
     }
   }
 
