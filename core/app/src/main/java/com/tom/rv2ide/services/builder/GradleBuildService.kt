@@ -197,14 +197,20 @@ class GradleBuildService :
     return conn.initializeProject(params)
   }
 
-  override fun executeTasks(vararg tasks: String): CompletableFuture<TaskExecutionResult> {
+  override fun executeTasks(vararg tasks: String): CompletableFuture<TaskExecutionResult> =
+    executeTasks(tasks.toList(), emptyList())
+
+  override fun executeTasks(
+      tasks: List<String>,
+      arguments: List<String>,
+  ): CompletableFuture<TaskExecutionResult> {
     val conn = requireConnection()
     // init script 路径原先只在 `getBuildArguments()` 里设置——而那个方法在 Service 上
     // 永远不会被调用（RPC 打到连接自己的 client），于是编辑器内构建从未带上
     // `--init-script`，logwire_read 静默失效。这里在每次构建前同步一次，
     // 顺带覆盖「构建前才打开 logsender」的情况。
     syncInitScripts(conn)
-    return conn.executeTasks(*tasks)
+    return conn.executeTasks(tasks, arguments)
   }
 
   /**

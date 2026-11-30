@@ -38,6 +38,9 @@ import com.tom.rv2ide.preferences.internal.BuildPreferences.GRADLE_COMMANDS
 import com.tom.rv2ide.preferences.internal.BuildPreferences.INSTALL_VIA_SHIZUKU
 import com.tom.rv2ide.preferences.internal.BuildPreferences.LAUNCH_APP_AFTER_INSTALL
 import com.tom.rv2ide.preferences.internal.BuildPreferences.PREF_JAVA_HOME
+import com.tom.rv2ide.preferences.internal.BuildPreferences.SLIM_BUILD_ENABLED
+import com.tom.rv2ide.preferences.internal.BuildPreferences.SLIM_BUILD_MODE
+import com.tom.rv2ide.preferences.internal.BuildPreferences.SLIM_TEMPLATE_EXPORT
 import com.tom.rv2ide.preferences.internal.BuildPreferences.gradleInstallationDir
 import com.tom.rv2ide.preferences.internal.BuildPreferences.installViaShizuku
 import com.tom.rv2ide.preferences.internal.BuildPreferences.isBuildCacheEnabled
@@ -52,6 +55,9 @@ import com.tom.rv2ide.preferences.internal.BuildPreferences.isStacktraceEnabled
 import com.tom.rv2ide.preferences.internal.BuildPreferences.isWarningModeAllEnabled
 import com.tom.rv2ide.preferences.internal.BuildPreferences.javaHome
 import com.tom.rv2ide.preferences.internal.BuildPreferences.launchAppAfterInstall
+import com.tom.rv2ide.preferences.internal.BuildPreferences.slimBuildEnabled
+import com.tom.rv2ide.preferences.internal.BuildPreferences.slimBuildMode
+import com.tom.rv2ide.preferences.internal.BuildPreferences.slimTemplateExport
 import com.tom.rv2ide.preferences.internal.BuildPreferences
 import com.tom.rv2ide.resources.R.drawable
 import com.tom.rv2ide.resources.R.string
@@ -80,6 +86,7 @@ class BuildAndRunPreferences(
 
   init {
     addPreference(GradleOptions())
+    addPreference(SlimBuildOptions())
     addPreference(RunOptions())
   }
 }
@@ -353,5 +360,98 @@ private class GradleMirrorPreference(
             // 空串 = 自动；未知 id（比如镜像被移除）也按自动显示，不吓唬用户。
             ?: preference.context.getString(string.idepref_gradle_mirror_auto)
     preference.summary = preference.context.getString(string.idepref_gradle_mirror_summary, label)
+  }
+}
+
+/**
+ * 「精简打包」设置。
+ *
+ * <p>这里的开关和模式**只被工具栏的「精简打包」读取**。普通调试构建走的是另一条参数
+ * 通道，从不读取它们，所以默认选「仅压缩」也不会改变普通构建。
+ */
+@Parcelize
+private class SlimBuildOptions(
+    override val key: String = "idepref_slim_build",
+    override val title: Int = string.idepref_slim_title,
+    override val children: List<IPreference> = mutableListOf(),
+) : IPreferenceGroup() {
+
+  init {
+    addPreference(SlimBuildSwitch())
+    addPreference(SlimBuildModePreference())
+    addPreference(SlimTemplateExport())
+  }
+}
+
+@Parcelize
+private class SlimBuildSwitch(
+    override val key: String = SLIM_BUILD_ENABLED,
+    override val title: Int = string.idepref_slim_enabled_title,
+    override val summary: Int? = string.idepref_slim_enabled_summary,
+    override val icon: Int? = drawable.ic_package,
+) : SwitchPreference(setValue = ::slimBuildEnabled::set, getValue = ::slimBuildEnabled::get)
+
+@Parcelize
+private class SlimTemplateExport(
+    override val key: String = SLIM_TEMPLATE_EXPORT,
+    override val title: Int = string.idepref_slim_template_export_title,
+    override val summary: Int? = string.idepref_slim_template_export_summary,
+    override val icon: Int? = drawable.ic_package,
+) : SwitchPreference(setValue = ::slimTemplateExport::set, getValue = ::slimTemplateExport::get)
+
+@Parcelize
+private class SlimBuildModePreference(
+    override val key: String = SLIM_BUILD_MODE,
+    override val title: Int = string.idepref_slim_mode_title,
+    override val icon: Int? = drawable.ic_run_tasks,
+) : SingleChoicePreference() {
+
+  override fun getEntries(preference: Preference): Array<PreferenceChoices.Entry> {
+    val current = BuildPreferences.slimBuildMode
+    val context = preference.context
+    return arrayOf(
+        modeEntry(context, BuildPreferences.SLIM_MODE_SHRINK, current),
+        modeEntry(context, BuildPreferences.SLIM_MODE_OBFUSCATE, current),
+    )
+  }
+
+  override fun onChoiceConfirmed(
+      preference: Preference,
+      entry: PreferenceChoices.Entry?,
+      position: Int,
+  ) {
+    super.onChoiceConfirmed(preference, entry, position)
+    BuildPreferences.slimBuildMode = (entry?.data as? String) ?: BuildPreferences.SLIM_MODE_SHRINK
+    updatePreference(preference)
+  }
+
+  override fun onCreatePreference(context: Context): Preference {
+    return super.onCreatePreference(context).also { preference -> updatePreference(preference) }
+  }
+
+  /** 列表里每一项带上说明，摘要里只留名称。 */
+  private fun modeEntry(context: Context, mode: String, current: String): PreferenceChoices.Entry {
+    val obfuscate = mode == BuildPreferences.SLIM_MODE_OBFUSCATE
+    val description =
+        context.getString(
+            if (obfuscate) string.idepref_slim_mode_obfuscate_desc
+            else string.idepref_slim_mode_shrink_desc
+        )
+    return PreferenceChoices.Entry(
+        label = "${modeName(context, obfuscate)} — $description",
+        _isChecked = current == mode,
+        data = mode,
+    )
+  }
+
+  private fun modeName(context: Context, obfuscate: Boolean): String =
+      context.getString(
+          if (obfuscate) string.idepref_slim_mode_obfuscate else string.idepref_slim_mode_shrink
+      )
+
+  private fun updatePreference(preference: Preference) {
+    val obfuscate = BuildPreferences.slimBuildMode == BuildPreferences.SLIM_MODE_OBFUSCATE
+    preference.summary =
+        preference.context.getString(string.idepref_slim_mode_summary, modeName(preference.context, obfuscate))
   }
 }

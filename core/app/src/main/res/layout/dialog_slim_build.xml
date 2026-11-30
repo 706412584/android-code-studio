@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 精简打包表单：变体 + 模式。由 SlimBuildAction 通过 MaterialAlertDialogBuilder 的 setView 装入。
+     外层 ScrollView：横屏时对话框高度不够，表单要能滚动。 -->
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+  xmlns:app="http://schemas.android.com/apk/res-auto"
+  android:layout_width="match_parent"
+  android:layout_height="wrap_content">
+
+  <LinearLayout
+    android:id="@+id/slim_form"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:paddingTop="8dp">
+
+    <!-- R8 开关未开启时才显示 -->
+    <TextView
+      android:id="@+id/slim_notice"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:layout_marginBottom="12dp"
+      android:accessibilityHeading="true"
+      android:text="@string/slim_build_disabled_notice"
+      android:textAppearance="@style/acs_ui_text_body"
+      android:visibility="gone" />
+
+    <com.google.android.material.textfield.TextInputLayout
+      style="@style/acs_ui_input_dropdown"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:layout_marginTop="8dp"
+      android:layout_marginBottom="8dp"
+      android:hint="@string/slim_build_variant_hint">
+
+      <com.google.android.material.textfield.MaterialAutoCompleteTextView
+        android:id="@+id/slim_variant"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:focusable="false"
+        android:inputType="none" />
+    </com.google.android.material.textfield.TextInputLayout>
+
+    <RadioGroup
+      android:id="@+id/slim_mode"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:layout_marginTop="8dp"
+      android:orientation="vertical">
+
+      <com.google.android.material.radiobutton.MaterialRadioButton
+        android:id="@+id/slim_mode_shrink"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="@string/slim_build_mode_shrink" />
+
+      <com.google.android.material.radiobutton.MaterialRadioButton
+        android:id="@+id/slim_mode_obfuscate"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="@string/slim_build_mode_obfuscate" />
+    </RadioGroup>
+
+    <TextView
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:layout_marginTop="12dp"
+      android:text="@string/slim_build_hint"
+      android:textAppearance="@style/acs_ui_text_caption" />
+  </LinearLayout>
+</ScrollView>

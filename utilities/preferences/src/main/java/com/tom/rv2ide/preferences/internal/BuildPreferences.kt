@@ -42,6 +42,12 @@ object BuildPreferences {
   const val DEPENDENCIES_UPDATER = "ide.build.enableDependenciesUpdater"
   const val KT_INDEXING_NOTIFICATION = "ide.build.enableKotlinIndexingNotification"
 
+  const val SLIM_BUILD_ENABLED = "idepref_slimBuild_enabled"
+  const val SLIM_BUILD_MODE = "idepref_slimBuild_mode"
+  const val SLIM_TEMPLATE_EXPORT = "idepref_slimBuild_templateExport"
+  const val SLIM_MODE_SHRINK = "shrink"
+  const val SLIM_MODE_OBFUSCATE = "obfuscate"
+
   var isKtIndexingNotificationEnabled: Boolean
     get() = prefManager.getBoolean(KT_INDEXING_NOTIFICATION, true)
     set(value) = prefManager.putBoolean(KT_INDEXING_NOTIFICATION, value)
@@ -153,6 +159,35 @@ object BuildPreferences {
     get() = prefManager.getBoolean(INSTALL_VIA_SHIZUKU, false)
     set(value) {
       prefManager.putBoolean(INSTALL_VIA_SHIZUKU, value)
+    }
+
+  /**
+   * 精简打包（R8）的总开关，默认关闭。
+   *
+   * <p>只作用于「精简打包」这一个入口：普通调试构建从不读取它，所以默认值不会改变
+   * 普通构建的行为。
+   */
+  var slimBuildEnabled: Boolean
+    get() = prefManager.getBoolean(SLIM_BUILD_ENABLED, false)
+    set(value) {
+      prefManager.putBoolean(SLIM_BUILD_ENABLED, value)
+    }
+
+  /** 精简打包的默认模式：[SLIM_MODE_SHRINK]（仅压缩不混淆）或 [SLIM_MODE_OBFUSCATE]。 */
+  var slimBuildMode: String
+    get() =
+        prefManager.getString(SLIM_BUILD_MODE, SLIM_MODE_SHRINK).let {
+          if (it == SLIM_MODE_OBFUSCATE) it else SLIM_MODE_SHRINK
+        }
+    set(value) {
+      prefManager.putString(SLIM_BUILD_MODE, value)
+    }
+
+  /** 新建原生 Android 工程时是否导出精简打包配置，默认关闭。 */
+  var slimTemplateExport: Boolean
+    get() = prefManager.getBoolean(SLIM_TEMPLATE_EXPORT, false)
+    set(value) {
+      prefManager.putBoolean(SLIM_TEMPLATE_EXPORT, value)
     }
 
   /** The selected Java installation. */

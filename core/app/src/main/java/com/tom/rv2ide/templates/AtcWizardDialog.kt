@@ -2,6 +2,7 @@ package com.tom.rv2ide.templates
 
 import android.app.Dialog
 import android.content.Context
+import android.content.res.AssetManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -33,6 +34,7 @@ import com.tom.rv2ide.activities.IDEConfigurations
 import com.tom.rv2ide.databinding.DialogAtcWizardBinding
 import com.tom.rv2ide.handlers.system.installer.SdkManagerInstaller
 import com.tom.rv2ide.preferences.internal.BuildPreferences
+import com.tom.rv2ide.services.builder.SlimBuildFiles
 import com.tom.rv2ide.templates.android.Template
 import com.tom.rv2ide.templates.android.TemplateOptions
 import com.tom.rv2ide.templates.android.TemplateRegistry
@@ -511,8 +513,15 @@ class AtcWizardDialog : BottomSheetDialogFragment() {
             ) {
               // 先完成 wrapper 换源再打开项目，避免初始化抢在改写前使用原地址。
               if (success && projectDir != null) {
-                applyGradleMirror(projectDir) {
-                  notifyResult(success, message, projectDir)
+                // 精简打包配置与 wrapper 换源都做完才打开项目。
+                // 对话框在开始创建时就 dismiss 了，回调到达时 fragment 已经脱离、
+                // context 为 null，所以 AssetManager 要在点击时先取好。
+                val assets = ctx.assets
+                CoroutineScope(Dispatchers.IO).launch {
+                  exportSlimConfig(projectDir, assets)
+                  withContext(Dispatchers.Main) {
+                    applyGradleMirror(projectDir) { notifyResult(success, message, projectDir) }
+                  }
                 }
               } else {
                 notifyResult(success, message, projectDir)
@@ -535,6 +544,24 @@ class AtcWizardDialog : BottomSheetDialogFragment() {
     } ?: listener?.onCreationCancelled()
 
     dismiss()
+  }
+
+  /**
+   * 按设置为原生 Android 模板导出精简打包配置。失败只记日志：工程已经建好，不该因为一个
+   * 可选配置把创建判成失败。
+   */
+  private fun exportSlimConfig(projectDir: File, assets: AssetManager) {
+    if (!BuildPreferences.slimTemplateExport || selectedTemplate?.isCrossPlatform != false) {
+      return
+    }
+    try {
+      SlimTemplateExport.write(projectDir) { name ->
+        assets.open("${SlimBuildFiles.ASSET_DIR}/$name")
+      }
+      Log.i(TAG, "已为 ${projectDir.name} 导出精简打包配置")
+    } catch (e: Exception) {
+      Log.w(TAG, "导出精简打包配置失败：${projectDir.name}", e)
+    }
   }
 
   /** 后台换源结束后才回调打开项目；探测或改写失败也照常回调。 */

@@ -76,6 +76,19 @@ interface BuildService {
   fun executeTasks(vararg tasks: String): CompletableFuture<TaskExecutionResult>
 
   /**
+   * Execute the given tasks with Gradle [arguments] that apply **only to this build**.
+   *
+   * Unlike connection-wide build arguments, these never affect synchronization or any other
+   * task execution, so a feature that needs a one-off init script or `-P` property can use it
+   * without changing the behaviour of regular builds.
+   *
+   * The default implementation ignores [arguments]; implementations that support per-build
+   * arguments must override it.
+   */
+  fun executeTasks(tasks: List<String>, arguments: List<String>): CompletableFuture<TaskExecutionResult> =
+    executeTasks(*tasks.toTypedArray())
+
+  /**
    * 最近一次构建的输出缓冲。
    *
    * <p>供 AI agent 在 [executeTasks] 失败后读取真实错误。`TaskExecutionResult` 只带

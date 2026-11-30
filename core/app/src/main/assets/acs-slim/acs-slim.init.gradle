@@ -1,0 +1,236 @@
+/*
+ * ACS 精简打包（按次启用，不改工程文件）。
+ *
+ * 作用：对指定模块的指定变体临时开启 R8 代码裁剪与资源裁剪，并把构建目录迁到
+ *       <原 build 目录>/acs-slim/<mode>/，不覆盖普通构建的产物。
+ *
+ * 离开 ACS 后的用法（工程根目录）：
+ *   仅压缩，不混淆：
+ *     gradlew --init-script gradle/acs-slim.init.gradle -Pacs.slim.module=:app -Pacs.slim.variant=release -Pacs.slim.mode=shrink assembleRelease
+ *   压缩并混淆：
+ *     gradlew --init-script gradle/acs-slim.init.gradle -Pacs.slim.module=:app -Pacs.slim.variant=release -Pacs.slim.mode=obfuscate assembleRelease
+ *
+ * 属性：
+ *   acs.slim.module    目标应用模块路径（必填，如 :app）
+ *   acs.slim.variant   变体名（必填，如 debug / release）
+ *   acs.slim.mode      shrink（缺省）= 仅压缩不混淆；obfuscate = 压缩并混淆
+ *   acs.slim.home      acs-slim-shrink.pro 所在目录（缺省 <工程根>/gradle）
+ *   acs.slim.report    可选：把产物信息写到这个文件（Properties 格式）
+ *   acs.slim.request   可选：原样写入报告的请求号
+ *
+ * 保留规则：工程自己的规则写在模块目录或工程根目录的 acs-slim-rules.pro（只追加，不替换）。
+ * 需要 Android Gradle Plugin 7.0 及以上。
+ */
+
+import org.gradle.api.DefaultTask
+import org.gradle.api.GradleException
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.file.RegularFile
+import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.provider.ListProperty
+import org.gradle.api.provider.MapProperty
+import org.gradle.api.provider.Property
+import org.gradle.api.tasks.InputDirectory
+import org.gradle.api.tasks.InputFiles
+import org.gradle.api.tasks.Internal
+import org.gradle.api.tasks.OutputFile
+import org.gradle.api.tasks.PathSensitive
+import org.gradle.api.tasks.PathSensitivity
+import org.gradle.api.tasks.TaskAction
+
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+
+/** 把本次精简构建的产物位置写成 Properties 文件：先写临时文件，再原子替换。 */
+abstract class AcsSlimReportTask extends DefaultTask {
+    @InputDirectory
+    @PathSensitive(PathSensitivity.NONE)
+    abstract DirectoryProperty getApkDir()
+
+    @InputFiles
+    @PathSensitive(PathSensitivity.NONE)
+    abstract ListProperty<RegularFile> getProguardFiles()
+
+    @Internal
+    abstract RegularFileProperty getMappingFile()
+
+    @Internal
+    abstract Property<Boolean> getWarnDontObfuscate()
+
+    @OutputFile
+    abstract RegularFileProperty getReportFile()
+
+    @Internal
+    abstract MapProperty<String, String> getFields()
+
+    @TaskAction
+    void write() {
+        def target = reportFile.get().asFile
+        target.parentFile.mkdirs()
+
+        def props = new Properties()
+        props.putAll(fields.get())
+        props.setProperty('apkDir', apkDir.get().asFile.absolutePath)
+        def mapping = mappingFile.isPresent() ? mappingFile.get().asFile : null
+        if (mapping != null && mapping.isFile()) {
+            props.setProperty('mapping', mapping.absolutePath)
+        }
+        // 提示码由调用方换成 localized 文案
+        if (warnDontObfuscate.get() && hasDontObfuscate()) {
+            props.setProperty('notice', 'dontobfuscate')
+        }
+
+        def tmp = new File(target.parentFile, target.name + '.tmp')
+        tmp.withWriter('UTF-8') { props.store(it, null) }
+        try {
+            Files.move(tmp.toPath(), target.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        } catch (AtomicMoveNotSupportedException ignored) {
+            Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        }
+    }
+
+    /** 工程规则里是否已有 -dontobfuscate（R8 没有反向开关，混淆模式下无法撤销）。 */
+    private boolean hasDontObfuscate() {
+        return proguardFiles.get().any { file ->
+            file.asFile.readLines('UTF-8').any { it.trim().startsWith('-dontobfuscate') }
+        }
+    }
+}
+
+// Gradle 会把 init script 一并应用到 includeBuild 进来的每个构建，却不会带上 -P 属性。
+// 精简打包只针对根构建里的目标模块；被包含的构建原样参与，不做任何改动。
+if (gradle.parent != null) {
+    return
+}
+
+def slimProps = gradle.startParameter.projectProperties
+def slimModule = slimProps['acs.slim.module']
+def slimVariant = slimProps['acs.slim.variant']
+def slimMode = slimProps['acs.slim.mode'] ?: 'shrink'
+def slimHome = slimProps['acs.slim.home']
+def slimReport = slimProps['acs.slim.report']
+def slimRequest = slimProps['acs.slim.request'] ?: ''
+
+if (!slimModule || !slimVariant) {
+    throw new GradleException(
+            'ACS 精简打包缺少参数：需要 -Pacs.slim.module=<模块路径> 与 -Pacs.slim.variant=<变体名>')
+}
+if (!(slimMode in ['shrink', 'obfuscate'])) {
+    throw new GradleException(
+            "ACS 精简打包模式无效：acs.slim.mode=${slimMode}（应为 shrink 或 obfuscate）")
+}
+
+def slimTarget = null
+def slimBuildDir = null
+def slimApplied = false
+
+gradle.beforeProject { project ->
+    if (project.path != slimModule) {
+        return
+    }
+    slimTarget = project
+
+    // 产物隔离必须最先做：AGP 在插件应用、脚本求值时就会读取构建目录。
+    def originalBuildDir = project.layout.buildDirectory.get().asFile
+    slimBuildDir = new File(originalBuildDir, "acs-slim/${slimMode}")
+    project.layout.buildDirectory.set(slimBuildDir)
+
+    project.plugins.withId('com.android.application') {
+        slimApplied = true
+        def components = project.extensions.findByName('androidComponents')
+        if (components == null) {
+            throw new GradleException('ACS 精简打包需要 Android Gradle Plugin 7.0 及以上')
+        }
+        def pluginClass = project.plugins.findPlugin('com.android.application').class
+        def apkArtifact = pluginClass.classLoader
+                .loadClass('com.android.build.api.artifact.SingleArtifact$APK').INSTANCE
+        def mappingArtifact = pluginClass.classLoader
+                .loadClass('com.android.build.api.artifact.SingleArtifact$OBFUSCATION_MAPPING_FILE').INSTANCE
+        def selector = components.selector().withName(slimVariant)
+
+        // 可调试构建会让 R8 进入 debug 模式：不混淆、也少做优化（实测同一工程 debug 变体
+        // 941KB、release 变体 595KB）。精简包是用来分发的，所以本次构建强制不可调试。
+        // 变体构建器没有 debuggable 开关，只能改它所属的 buildType；本次构建只装配目标变体，
+        // 不会波及别的变体。
+        components.finalizeDsl { android ->
+            // 变体名是各 flavor 与 buildType 名的拼接：先按名字精确匹配，否则取最长的后缀
+            // （同时存在 debug 与 testDebug 时，最长的那个才是对的）。
+            def buildTypeName =
+                    android.buildTypes.names.findAll { name ->
+                        slimVariant == name || slimVariant.endsWith(name.capitalize())
+                    }.max { a, b -> a.length() <=> b.length() }
+            if (buildTypeName != null) {
+                def buildType = android.buildTypes.getByName(buildTypeName)
+                if (buildType.debuggable) {
+                    // 本来是可调试的构建类型：它的普通构建不跑发布前 lint 检查。改成不可调试后
+                    // AGP 会补跑 lintVital（实机多花约 70 秒，还可能让精简包因 lint 致命问题
+                    // 而失败）。精简包不该多一道用户没有选过的检查；release 变体保持原样。
+                    android.lint.checkReleaseBuilds = false
+                }
+                buildType.debuggable = false
+            }
+        }
+
+        components.beforeVariants(selector, { builder ->
+            builder.minifyEnabled = true
+            builder.shrinkResources = true
+        } as org.gradle.api.Action)
+
+        components.onVariants(selector, { variant ->
+            def android = project.extensions.getByName('android')
+            // 只追加，不替换：工程已有的 default / flavor / buildType / 依赖自带规则全部保留。
+            // getDefaultProguardFile 返回的是 java.io.File，要包成 RegularFile 才能进 ListProperty。
+            def optimize = android.getDefaultProguardFile('proguard-android-optimize.txt')
+            variant.proguardFiles.add(project.layout.projectDirectory.file(optimize.path))
+
+            if (slimMode == 'shrink') {
+                def home = slimHome ? new File(slimHome) : new File(project.rootDir, 'gradle')
+                variant.proguardFiles.add(
+                        project.layout.projectDirectory.file(new File(home, 'acs-slim-shrink.pro').path))
+            }
+
+            // 工程自己的保留规则：模块目录优先，其次工程根目录。
+            [project.projectDir, project.rootDir].each { dir ->
+                def rules = new File(dir, 'acs-slim-rules.pro')
+                if (rules.isFile()) {
+                    variant.proguardFiles.add(project.layout.projectDirectory.file(rules.path))
+                }
+            }
+
+            if (slimReport) {
+                project.tasks.register('acsSlimReport', AcsSlimReportTask) { t ->
+                    t.apkDir.set(variant.artifacts.get(apkArtifact))
+                    t.proguardFiles.set(variant.proguardFiles)
+                    t.mappingFile.set(variant.artifacts.get(mappingArtifact))
+                    t.warnDontObfuscate.set(slimMode == 'obfuscate')
+                    t.reportFile.set(project.layout.projectDirectory.file(slimReport))
+                    t.fields.set([
+                            request: slimRequest,
+                            module : slimModule,
+                            variant: slimVariant,
+                            mode   : slimMode,
+                    ])
+                    // 报告必须每次重写：调用方会先删掉旧报告，再按请求号核对。
+                    t.outputs.upToDateWhen { false }
+                }
+            }
+        } as org.gradle.api.Action)
+    }
+}
+
+// 放在全部工程求值成功之后：工程脚本自己出错时不再叠加一条容易误导的提示。
+gradle.projectsEvaluated {
+    if (slimTarget == null) {
+        throw new GradleException("ACS 精简打包：找不到模块 ${slimModule}")
+    }
+    if (!slimApplied) {
+        throw new GradleException("ACS 精简打包：模块 ${slimModule} 不是 Android 应用模块")
+    }
+    def actualBuildDir = slimTarget.layout.buildDirectory.get().asFile
+    if (actualBuildDir != slimBuildDir) {
+        throw new GradleException(
+                "ACS 精简打包：模块 ${slimModule} 的构建脚本重设了构建目录（${actualBuildDir}），无法隔离产物")
+    }
+}

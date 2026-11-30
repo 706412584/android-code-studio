@@ -20,8 +20,13 @@ package com.tom.rv2ide.tooling.api.messages
 /**
  * Message sent by client to execute given tasks using the Tooling API.
  *
+ * @property tasks The tasks to execute.
+ * @property arguments Gradle arguments that apply **only to this build** (e.g. `--init-script`,
+ *   `-P` properties). They are appended after the connection-wide arguments and leave no state
+ *   behind: a failed or cancelled build cannot leak them into the next one.
  * @author Akash Yadav
  */
 data class TaskExecutionMessage(
     val tasks: List<String>,
+    val arguments: List<String> = emptyList(),
 )

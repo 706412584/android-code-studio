@@ -333,7 +333,13 @@ internal class ToolingConnection(
     return performBuildTasks(server!!.initialize(params))
   }
 
-  override fun executeTasks(vararg tasks: String): CompletableFuture<TaskExecutionResult> {
+  override fun executeTasks(vararg tasks: String): CompletableFuture<TaskExecutionResult> =
+    executeTasks(tasks.toList(), emptyList())
+
+  override fun executeTasks(
+      tasks: List<String>,
+      arguments: List<String>,
+  ): CompletableFuture<TaskExecutionResult> {
     checkServerStarted()
 
     // 全局并发闸门：多个项目同时构建会起多套 JVM + Gradle daemon，
@@ -347,7 +353,7 @@ internal class ToolingConnection(
           IllegalStateException("另一个项目的构建正在进行，请稍后重试。"))
     }
 
-    val message = TaskExecutionMessage(listOf(*tasks))
+    val message = TaskExecutionMessage(tasks, arguments)
     val startedAt = System.currentTimeMillis()
     return performBuildTasks(server!!.executeTasks(message))
         .whenComplete { result, error ->

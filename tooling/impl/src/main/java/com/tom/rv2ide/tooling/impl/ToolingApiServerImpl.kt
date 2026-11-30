@@ -363,6 +363,8 @@ internal class ToolingApiServerImpl(private val project: ProjectImpl) : ITooling
       builder.setStandardOutput(out)
       builder.forTasks(*message.tasks.filter { it.isNotBlank() }.toTypedArray())
       Main.finalizeLauncher(builder)
+      // 本次构建专用参数放在连接级参数之后：两者可以并存（例如多份 --init-script）。
+      builder.addArguments(message.arguments.filter { it.isNotBlank() })
 
       this.buildCancellationToken = GradleConnector.newCancellationTokenSource()
       builder.withCancellationToken(this.buildCancellationToken!!.token())

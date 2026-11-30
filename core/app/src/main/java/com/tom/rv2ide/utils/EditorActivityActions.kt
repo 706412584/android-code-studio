@@ -24,6 +24,7 @@ import com.tom.rv2ide.actions.ActionsRegistry
 import com.tom.rv2ide.actions.build.CloudBuildAction
 import com.tom.rv2ide.actions.build.ProjectSyncAction
 import com.tom.rv2ide.actions.build.QuickRunWithCancellationAction
+import com.tom.rv2ide.actions.build.SlimBuildAction
 import com.tom.rv2ide.actions.build.RunTasksAction
 import com.tom.rv2ide.actions.editor.CopyAction
 import com.tom.rv2ide.actions.editor.CutAction
@@ -83,6 +84,8 @@ class EditorActivityActions {
       registry.registerAction(ProjectSyncAction(context, order++))
       // 云编译（GitHub Actions）——与上面几个构建动作同类，用户找「打包」时的第一落点。
       registry.registerAction(CloudBuildAction(context, order++))
+      // 精简打包紧跟云编译：同属「打包」动作，区别是它在本地按次启用 R8。
+      registry.registerAction(SlimBuildAction(context, order++))
       
       // registry.registerAction(ReloadColorSchemesAction(context, order++))
       registry.registerAction(DisconnectLogSendersAction(context, order++))
