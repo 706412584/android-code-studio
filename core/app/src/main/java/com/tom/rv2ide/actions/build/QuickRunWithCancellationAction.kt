@@ -22,6 +22,9 @@ import android.graphics.ColorFilter
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.withStateAtLeast
 import com.tom.rv2ide.R.string
 import com.tom.rv2ide.actions.ActionData
 import com.tom.rv2ide.actions.BaseBuildAction
@@ -47,7 +50,9 @@ import com.tom.rv2ide.utils.flashError
 import com.tom.rv2ide.utils.resolveAttr
 import io.github.miyazkaori.silentinstaller.SilentInstaller
 import java.io.File
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.slf4j.LoggerFactory
@@ -204,10 +209,12 @@ class QuickRunWithCancellationAction(context: Context, override val order: Int) 
       variant: BasicAndroidVariantMetadata,
       taskName: String,
   ) {
-    actionScope
+    // 挂在编辑器的 lifecycleScope 而不是 actionScope：编辑器每次被暂停（切到别的应用、系统
+    // 对话框盖住、熄屏）都会销毁并重新注册全部动作，actionScope 随之被取消——构建照常完成，
+    // 安装和启动却不会发生。
+    activity.lifecycleScope
         .launch(Dispatchers.Default) {
-          // 整个构建链都必须兜住异常：actionScope 是普通 CoroutineScope（无
-          // SupervisorJob），未捕获异常会走到线程的默认 handler，直接 FATAL 杀进程。
+          // 整个构建链都必须兜住异常：未捕获异常会走到线程的默认 handler，直接 FATAL 杀进程。
           // 之前只包了 executeTasks，saveAllResult() / handleResult() 抛异常同样致命。
           try {
             activity.saveAllResult()
@@ -223,6 +230,8 @@ class QuickRunWithCancellationAction(context: Context, override val order: Int) 
 
             handleResult(data, result, module, variant)
           } catch (e: Throwable) {
+            // lifecycleScope 被取消（编辑器销毁）时照常向上传播，不要当成构建失败弹提示。
+            coroutineContext.ensureActive()
             log.error("Failed to execute task '{}'", taskName, e)
             activity.runOnUiThread {
               activity.flashError(
@@ -231,7 +240,7 @@ class QuickRunWithCancellationAction(context: Context, override val order: Int) 
           }
         }
         .invokeOnCompletion { error ->
-          if (error != null) {
+          if (error != null && error !is CancellationException) {
             log.error("Failed to run '{}'", taskName, error)
           }
         }
@@ -332,7 +341,7 @@ class QuickRunWithCancellationAction(context: Context, override val order: Int) 
                 installingDialog?.dismiss()
                 flashError("Permission denied")
                 // fallback
-                activity.runOnUiThread {
+                whenEditorResumed(activity) {
                   ApkInstaller.installApk(
                       activity,
                       InstallationResultHandler.createEditorActivitySender(activity),
@@ -368,7 +377,9 @@ class QuickRunWithCancellationAction(context: Context, override val order: Int) 
 
                 log.info("Launching application: {}", applicationId)
 
-                IntentUtils.launchApp(data.requireActivity(), applicationId, logError = false)
+                whenEditorResumed(activity) {
+                  IntentUtils.launchApp(data.requireActivity(), applicationId, logError = false)
+                }
               }
             }
 
@@ -385,13 +396,25 @@ class QuickRunWithCancellationAction(context: Context, override val order: Int) 
       return
     }
 
-    activity.runOnUiThread {
+    whenEditorResumed(activity) {
       ApkInstaller.installApk(
           activity,
           InstallationResultHandler.createEditorActivitySender(activity),
           apk,
           activity.installationSessionCallback(),
       )
+    }
+  }
+
+  /**
+   * 等编辑器回到前台再执行 [action]。
+   *
+   * Android 10 起后台应用不能拉起界面：构建期间用户切走或熄屏的话，系统安装器和被测应用都
+   * 起不来，而且不会报错。编辑器已在前台时立即执行，与原先的 `runOnUiThread` 行为一致。
+   */
+  private fun whenEditorResumed(activity: EditorHandlerActivity, action: () -> Unit) {
+    activity.lifecycleScope.launch {
+      activity.withStateAtLeast(Lifecycle.State.RESUMED) { action() }
     }
   }
 
