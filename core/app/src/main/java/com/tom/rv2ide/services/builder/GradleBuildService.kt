@@ -40,6 +40,7 @@ import com.tom.rv2ide.projects.builder.BuildService
 import com.tom.rv2ide.projects.internal.ProjectManagerImpl
 import com.tom.rv2ide.resources.R
 import com.tom.rv2ide.services.builder.ToolingServerRunner.OnServerStartListener
+import com.tom.rv2ide.services.cleanupOnTaskRemoved
 import com.tom.rv2ide.tasks.runOnUiThread
 import com.tom.rv2ide.tooling.api.Aapt2Config
 import com.tom.rv2ide.tooling.api.IToolingApiClient
@@ -309,6 +310,18 @@ class GradleBuildService :
     }
     connection?.close()
     connection = null
+  }
+
+  /**
+   * 用户从最近任务划掉 ACS：摘掉构建的前台通知并清空本应用所有通知。
+   *
+   * <p>本服务是 `BIND_AUTO_CREATE` 的绑定服务，正常路径下 Activity 销毁即解绑；
+   * 但后台构建的连接由应用级对象持有，进程可能带着通知继续存活——所以划掉任务时
+   * 主动收尾一次，避免通知栏留下一条不会自己消失的构建通知。
+   */
+  override fun onTaskRemoved(rootIntent: Intent?) {
+    cleanupOnTaskRemoved()
+    super.onTaskRemoved(rootIntent)
   }
 
   override fun onBind(intent: Intent): IBinder? {

@@ -964,6 +964,20 @@ class AssistantOverlayService :
   }
 
   /**
+   * 用户从最近任务划掉 ACS：视为完全退出——摘掉悬浮窗并清空本应用所有通知。
+   *
+   * <p>不做的话 `START_STICKY` + `stopWithTask=false` 会让悬浮窗与 ongoing 通知
+   * 在任务消失后继续留着。持久化开关不动：下次进 APP 仍按用户意愿恢复悬浮窗。
+   */
+  override fun onTaskRemoved(rootIntent: Intent?) {
+    // 立即摘窗而不是等 stopSelf 触发的 onDestroy：系统窗口不会随任务消失，
+    // 等回收的间隙里它会悬在屏幕上。
+    detachOverlay()
+    cleanupOnTaskRemoved()
+    super.onTaskRemoved(rootIntent)
+  }
+
+  /**
    * 当前工作区。
    *
    * <p>悬浮形态下没有 Activity 提供项目上下文，只能从「最近打开的项目」推得——与

@@ -104,6 +104,25 @@ class AgentRunService : Service() {
     super.onDestroy()
   }
 
+  /**
+   * 用户从最近任务划掉 ACS：与通知里的「停止」同义——先终止 agent 运行与后台 shell
+   * 任务，再摘掉前台通知、清空全部通知并停服务。
+   *
+   * <p>只摘通知不停服务会留下「应用任务已消失，AI 仍在后台无通知地跑」的幽灵状态；
+   * 而 wakelock 会随 [onDestroy] 释放，长任务最终也只会被冻结。
+   */
+  override fun onTaskRemoved(rootIntent: Intent?) {
+    try {
+      val orchestrator = AssistantOrchestratorProvider.get()
+      orchestrator.cancelAll()
+      orchestrator.stopAllBackgroundTasks()
+    } catch (t: Throwable) {
+      com.tom.rv2ide.ai.tool.api.ErrorLog.record("agent", "任务移除时停止运行失败", t, null)
+    }
+    cleanupOnTaskRemoved()
+    super.onTaskRemoved(rootIntent)
+  }
+
   override fun onBind(intent: Intent?): IBinder? = null
 
   private fun acquireWakeLock() {
