@@ -94,7 +94,7 @@ class NoActivity : Template {
                       else com.tom.androidcodestudio.project.manager.builder.ProjectType.JAVA,
                   packageId = packageHelper.getPackageId(),
                   baseDir = projectRoot,
-                  hasLayout = true,
+                  hasLayout = false,
               )
 
           if (!structResult.success) {
@@ -125,38 +125,7 @@ class NoActivity : Template {
                     version(KOTLIN_VERSION)
                   }
               )
-              add(
-                  catalogVersion {
-                    name("coreKtx")
-                    version(ANDROIDX_CORE_KTEXT_VERSION)
-                  }
-              )
-            } else {
-              add(
-                  catalogVersion {
-                    name("core")
-                    version(ANDROIDX_CORE_VERSION)
-                  }
-              )
             }
-            add(
-                catalogVersion {
-                  name("appcompat")
-                  version(ANDROIDX_APPCOMPAT_VERSION)
-                }
-            )
-            add(
-                catalogVersion {
-                  name("material")
-                  version(GOOGLE_MATERIAL_COMPONENTS_VERSION)
-                }
-            )
-            add(
-                catalogVersion {
-                  name("constraintlayout")
-                  version(ANDROIDX_CONSTRAINTLAYOUT_VERSION)
-                }
-            )
           }
 
           val plugins = buildList {
@@ -185,55 +154,9 @@ class NoActivity : Template {
             }
           }
 
-          val libraries = buildList {
-            if (options.languageType == LanguageType.KOTLIN) {
-              add(
-                  catalogLibrary {
-                    alias("androidx-core-ktx")
-                    group("androidx.core")
-                    name("core-ktx")
-                    versionRef("coreKtx")
-                  }
-              )
-            } else {
-              add(
-                  catalogLibrary {
-                    alias("androidx-core")
-                    group("androidx.core")
-                    name("core")
-                    versionRef("core")
-                  }
-              )
-            }
-            add(
-                catalogLibrary {
-                  alias("androidx-appcompat")
-                  group("androidx.appcompat")
-                  name("appcompat")
-                  versionRef("appcompat")
-                }
-            )
-            add(
-                catalogLibrary {
-                  alias("material")
-                  group("com.google.android.material")
-                  name("material")
-                  versionRef("material")
-                }
-            )
-            add(
-                catalogLibrary {
-                  alias("androidx-constraintlayout")
-                  group("androidx.constraintlayout")
-                  name("constraintlayout")
-                  versionRef("constraintlayout")
-                }
-            )
-          }
-
           val gradleDir = File(projectRoot, "gradle")
           gradleDir.mkdirs()
-          versionCatalogWriter.writeToFile(gradleDir, versions, plugins, libraries)
+          versionCatalogWriter.writeToFile(gradleDir, versions, plugins)
 
           // Create top-level build.gradle.kts
           val topLevelPlugins = buildList {
@@ -336,16 +259,7 @@ class NoActivity : Template {
                     versionName = "1.0",
                 )
             )
-            addBuildFeature(BuildFeature.VIEW_BINDING)
             javaVersion(JavaVersion.VERSION_17)
-            if (options.languageType == LanguageType.KOTLIN) {
-              addDependency(GradleDependency("implementation(libs.androidx.core.ktx)"))
-            } else {
-              addDependency(GradleDependency("implementation(libs.androidx.core)"))
-            }
-            addDependency(GradleDependency("implementation(libs.androidx.appcompat)"))
-            addDependency(GradleDependency("implementation(libs.material)"))
-            addDependency(GradleDependency("implementation(libs.androidx.constraintlayout)"))
           }
 
           val appDir = File(projectRoot, "app")

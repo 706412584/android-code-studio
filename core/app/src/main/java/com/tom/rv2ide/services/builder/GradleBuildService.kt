@@ -534,6 +534,12 @@ class GradleBuildService :
 
                       dependencies {
                           implementation files('${getLoggerRuntimeAar().absolutePath}')
+                          // 本地 AAR 不带传递依赖；纯 Java 项目需补运行库，Kotlin 项目由插件管理版本。
+                          if (!project.plugins.hasPlugin('org.jetbrains.kotlin.android') &&
+                              !project.plugins.hasPlugin('org.jetbrains.kotlin.multiplatform') &&
+                              !project.plugins.hasPlugin('com.android.built-in-kotlin')) {
+                              runtimeOnly 'org.jetbrains.kotlin:kotlin-stdlib:2.1.0'
+                          }
                           coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.0.4'
                       }
                   }
