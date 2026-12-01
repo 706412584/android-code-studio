@@ -56,11 +56,26 @@ public final class ReleaseAssets {
   public static final class Asset {
     public final String fileName;
     public final String sha256;
+    /**
+     * 多片资产：按顺序下载这些分片、拼接后与 {@link #sha256} 比对。
+     *
+     * <p>只用于超过镜像站单附件上限的文件（Gitee 100 MB），单文件组件为空。
+     */
+    public final String[] partFileNames;
 
     // 包内可见：同包的测试要自带哈希。
     Asset(String fileName, String sha256) {
+      this(fileName, sha256, null);
+    }
+
+    Asset(String fileName, String sha256, String[] partFileNames) {
       this.fileName = fileName;
       this.sha256 = sha256;
+      this.partFileNames = partFileNames == null ? new String[0] : partFileNames.clone();
+    }
+
+    public boolean isMultipart() {
+      return partFileNames.length > 0;
     }
   }
 
@@ -91,6 +106,24 @@ public final class ReleaseAssets {
   /** Material 图标库，图标选择器用。 */
   public static final Asset M3_ICONS =
       new Asset("icons.zip", "6bd67e8d5c470cc838ea31ded41c17fbd614c1f0cc0d9f5523d23879ac3c385c");
+
+  /**
+   * jadx 1.5.1 的 fat jar（反编译 Java 源码，apk_decompile 用）。
+   *
+   * <p>整体 127 MB，超过 Gitee 单附件 100 MB 的上限，所以拆成两片发布；下载后拼接再校验整体
+   * sha256。文件名带版本：升级时换文件名，旧版本目录随安装清理。
+   */
+  public static final Asset JADX =
+      new Asset(
+          "jadx-1.5.1-all.jar",
+          "dc717e51c08d31a66357933c8d4896755d7c4939745e03aefd02427041f9aa53",
+          new String[] {"jadx-1.5.1-all.jar.part1", "jadx-1.5.1-all.jar.part2"});
+
+  /** apktool 2.9.3（解包/回编译，apk_resources 与 apk_build 用）。 */
+  public static final Asset APKTOOL =
+      new Asset(
+          "apktool-2.9.3.jar",
+          "7956eb04194300ce0d0a84ad18771eebc94b89fb8d1ddcce8ea4c056818646f4");
 
   /**
    * aapt2 36.0.0（AArch64）：“内置 aapt2”里的按需下载版本。
@@ -206,7 +239,11 @@ public final class ReleaseAssets {
     for (String base : bases) {
       File part = new File(workDir, asset.fileName + ".part");
       try {
-        copy(new URL(base + "/" + asset.fileName), part, progress, cancelled);
+        if (asset.isMultipart()) {
+          copyParts(base, asset, part, progress, cancelled);
+        } else {
+          copy(new URL(base + "/" + asset.fileName), part, progress, cancelled);
+        }
         String actual = sha256(part);
         if (!asset.sha256.equalsIgnoreCase(actual)) {
           throw new IOException(
@@ -226,6 +263,47 @@ public final class ReleaseAssets {
       }
     }
     throw last != null ? last : new IOException(asset.fileName + " 没有可用的下载地址");
+  }
+
+  /**
+   * 多片资产：逐片下载并拼接到 {@code target}，进度按整体字节数报告。
+   *
+   * <p>每片先落到临时文件，下载完再追加进目标：中途失败只需删目标与临时文件，
+   * 不会把半片当成完整片。
+   */
+  private static void copyParts(
+      String base, Asset asset, File target, Progress progress, BooleanSupplier cancelled)
+      throws IOException {
+    long received = 0;
+    try (OutputStream out =
+        new java.io.BufferedOutputStream(new FileOutputStream(target))) {
+      for (String partName : asset.partFileNames) {
+        File piece = File.createTempFile("acs-part-", ".bin", target.getParentFile());
+        try {
+          long baseOffset = received;
+          copy(
+              new URL(base + "/" + partName),
+              piece,
+              progress == null
+                  ? null
+                  : (read, total) ->
+                      progress.onProgress(
+                          baseOffset + read, total > 0 ? baseOffset + total : -1),
+              cancelled);
+          received += piece.length();
+          try (InputStream in = new FileInputStream(piece)) {
+            byte[] buffer = new byte[64 * 1024];
+            int read;
+            while ((read = in.read(buffer)) != -1) {
+              out.write(buffer, 0, read);
+            }
+          }
+        } finally {
+          //noinspection ResultOfMethodCallIgnored
+          piece.delete();
+        }
+      }
+    }
   }
 
   private static void copy(

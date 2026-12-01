@@ -53,6 +53,8 @@ class SigningToolTest {
     String appliedId;
     String appliedProject;
     String listProject;
+    String materialProject;
+    SigningPort.ResignMaterial material;
     Failure failure;
 
     @Override
@@ -89,6 +91,18 @@ class SigningToolTest {
         }
       }
       throw new Failure("没有这个密钥库");
+    }
+
+    @Override
+    public SigningPort.ResignMaterial resignMaterial(String projectPath) throws Failure {
+      if (failure != null) {
+        throw failure;
+      }
+      materialProject = projectPath;
+      if (material == null) {
+        throw new Failure("没有可用的签名");
+      }
+      return material;
     }
   }
 

@@ -2040,8 +2040,13 @@ public final class AgentOrchestrator {
     // apk_info 改用 Android 原生 PackageManager 解析（aapt 是桌面工具，设备上跑不了）。
     com.tom.rv2ide.ai.tool.ApkInfoTool.setProvider(
         new com.tom.rv2ide.artificial.agent.tool.ApkPackageInfoProvider(appContext));
-    registry.register(new com.tom.rv2ide.ai.tool.ApkDecompileTool(shellBackends));
-    registry.register(new com.tom.rv2ide.ai.tool.ApkResourcesTool(shellBackends));
+    // jadx / apktool 的 jar 不随 APK 打包，首次使用时自动下载（与内置 r2 同一套组件分发）。
+    registry.register(
+        new com.tom.rv2ide.ai.tool.ApkDecompileTool(
+            shellBackends, BundledJarTools.jadx(appContext)));
+    registry.register(
+        new com.tom.rv2ide.ai.tool.ApkResourcesTool(
+            shellBackends, BundledJarTools.apktool(appContext)));
     registry.register(new com.tom.rv2ide.ai.tool.ApkInfoTool(shellBackends));
     // 原生库分析：优先用 radare2 + r2ghidra——它不随 APK 打包，首次使用时才下载
     // （没有对应组件包的设备上返回 null）。工具内部在它不可用时回退外部 r2，
@@ -2057,7 +2062,9 @@ public final class AgentOrchestrator {
     registry.register(new com.tom.rv2ide.ai.tool.BinaryStringsTool());
     registry.register(new com.tom.rv2ide.ai.tool.JsBeautifyTool(shellBackends));
     // 构建（apktool b 回编译 + 重签）与 MT 式不解压编辑（ZipFile 重写 + 重签）。
-    registry.register(new com.tom.rv2ide.ai.tool.ApkBuildTool(shellBackends));
+    registry.register(
+        new com.tom.rv2ide.ai.tool.ApkBuildTool(
+            shellBackends, BundledJarTools.apktool(appContext)));
     registry.register(new com.tom.rv2ide.ai.tool.ApkEditTool(shellBackends));
     // 纯 Java 的 APK 内省：包内搜索 / DEX 随机访问 / 离线签名证书 / resources.arsc 读取。
     registry.register(new com.tom.rv2ide.ai.tool.ApkSearchTool());

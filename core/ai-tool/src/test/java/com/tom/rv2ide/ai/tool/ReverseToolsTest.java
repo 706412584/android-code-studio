@@ -27,6 +27,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -117,6 +118,55 @@ final class ReverseToolsTest {
     return m;
   }
 
+  /** 假 jar 运行时：记录 prepare 次数；prepare 后视为已安装。 */
+  private static final class FakeJarRuntime implements JarToolRuntime {
+    final File jar;
+    boolean installed;
+    int prepareCalls;
+    String reason = "";
+
+    FakeJarRuntime(File jar, boolean installed) {
+      this.jar = jar;
+      this.installed = installed;
+    }
+
+    @Override
+    public String displayName() {
+      return "假 jar";
+    }
+
+    @Override
+    public boolean isInstalled() {
+      return installed;
+    }
+
+    @Override
+    public String unavailableReason() {
+      return reason;
+    }
+
+    @Override
+    public boolean prepare(ToolContext context) {
+      prepareCalls++;
+      installed = true;
+      return true;
+    }
+
+    @Override
+    public File jar() {
+      return jar;
+    }
+  }
+
+  /** 找一条包含关键词的请求；找不到时失败并列出全部命令。 */
+  private static ShellRequest find(FakeBackend backend, String keyword) {
+    return backend.requests.stream()
+        .filter(request -> request.getCommand().contains(keyword))
+        .findFirst()
+        .orElseThrow(
+            () -> new AssertionError("没有找到包含 " + keyword + " 的命令：" + backend.requests));
+  }
+
   // ---- jadx 反编译 ----
 
   @Test
@@ -190,6 +240,87 @@ final class ReverseToolsTest {
         .execute(new JSONObject().put("apk_path", "it's.apk"), ctx());
     // 单引号必须被转义，否则提前闭合引号造成注入。
     assertTrue(b.requests.get(1).getCommand().contains("it'\\''s.apk"), b.requests.get(1).getCommand());
+  }
+
+  @Test
+  void jadxUsesBundledJarWhenAlreadyInstalled(@TempDir Path temp) throws Exception {
+    File jar = temp.resolve("jadx-1.5.1-all.jar").toFile();
+    Files.write(jar.toPath(), new byte[] {1});
+    FakeJarRuntime runtime = new FakeJarRuntime(jar, true);
+    FakeBackend b =
+        backend(
+            map(
+                "command -v java", ok("/usr/bin/java\n"),
+                "jadx.cli.JadxCLI", ok(""),
+                "find", ok("")));
+
+    ToolResult r =
+        new ApkDecompileTool(registry(b), runtime)
+            .execute(new JSONObject().put("apk_path", "app.apk"), ctx());
+
+    assertFalse(r.isError(), r.getContent());
+    assertEquals(0, runtime.prepareCalls, "已安装时不应再下载");
+    String cmd = find(b, "jadx.cli.JadxCLI").getCommand();
+    assertTrue(
+        cmd.startsWith(
+            "'/usr/bin/java' -cp '" + jar.getAbsolutePath() + "' jadx.cli.JadxCLI -d "),
+        "jadx-all.jar 的 Main-Class 是 GUI，必须显式指定 CLI 主类：" + cmd);
+  }
+
+  @Test
+  void jadxDownloadsBundledJarOnFirstUse(@TempDir Path temp) throws Exception {
+    File jar = temp.resolve("jadx-1.5.1-all.jar").toFile();
+    FakeJarRuntime runtime = new FakeJarRuntime(jar, false);
+    FakeBackend b =
+        backend(
+            map(
+                "command -v java", ok("/usr/bin/java\n"),
+                "jadx.cli.JadxCLI", ok(""),
+                "find", ok("")));
+
+    ToolResult r =
+        new ApkDecompileTool(registry(b), runtime)
+            .execute(new JSONObject().put("apk_path", "app.apk"), ctx());
+
+    assertFalse(r.isError(), r.getContent());
+    assertEquals(1, runtime.prepareCalls, "首次使用要先下载");
+    assertTrue(find(b, "jadx.cli.JadxCLI").getCommand().contains(jar.getAbsolutePath()));
+  }
+
+  @Test
+  void jadxTimeoutSecIsClampedToBounds() throws Exception {
+    FakeBackend tooSmall =
+        backend(
+            map(
+                "command -v jadx", ok("/usr/bin/jadx\n"),
+                "-d", ok(""),
+                "find", ok("")));
+    new ApkDecompileTool(registry(tooSmall))
+        .execute(new JSONObject().put("apk_path", "app.apk").put("timeout_sec", 5), ctx());
+    assertEquals(30_000L, find(tooSmall, " -d ").getTimeoutMs(), "小于下限时按 30 秒");
+
+    FakeBackend tooLarge =
+        backend(
+            map(
+                "command -v jadx", ok("/usr/bin/jadx\n"),
+                "-d", ok(""),
+                "find", ok("")));
+    new ApkDecompileTool(registry(tooLarge))
+        .execute(new JSONObject().put("apk_path", "app.apk").put("timeout_sec", 99_999), ctx());
+    assertEquals(1_800_000L, find(tooLarge, " -d ").getTimeoutMs(), "大于上限时按 30 分钟");
+  }
+
+  @Test
+  void jadxCustomTimeoutIsUsed() throws Exception {
+    FakeBackend b =
+        backend(
+            map(
+                "command -v jadx", ok("/usr/bin/jadx\n"),
+                "-d", ok(""),
+                "find", ok("")));
+    new ApkDecompileTool(registry(b))
+        .execute(new JSONObject().put("apk_path", "app.apk").put("timeout_sec", 900), ctx());
+    assertEquals(900_000L, find(b, " -d ").getTimeoutMs());
   }
 
   // ---- apktool 解包 ----
@@ -372,6 +503,148 @@ final class ReverseToolsTest {
     assertTrue(r.isError());
     assertTrue(r.getContent().contains("未检测到外部 radare2"), r.getContent());
     assertTrue(r.getContent().contains("native_symbols"), "应指出还能用纯 Java 做什么");
+  }
+
+  // ---- 重签接签名管理器 ----
+
+  private static SigningPort signingWith(SigningPort.ResignMaterial material) {
+    return new SigningPort() {
+      @Override
+      public Library list(String projectPath) {
+        return new Library(Collections.emptyList(), "", projectPath, "");
+      }
+
+      @Override
+      public Outcome generate(GenerateRequest request) {
+        return null;
+      }
+
+      @Override
+      public Outcome apply(String keyId, String projectPath) {
+        return null;
+      }
+
+      @Override
+      public ResignMaterial resignMaterial(String projectPath) {
+        return material;
+      }
+    };
+  }
+
+  @Test
+  void resignUsesSigningManagerWhenKeystoreOmitted(@TempDir Path temp) throws Exception {
+    File storePass = temp.resolve("store.pass").toFile();
+    File keyPass = temp.resolve("key.pass").toFile();
+    Files.write(storePass.toPath(), "store-secret".getBytes());
+    Files.write(keyPass.toPath(), "key-secret".getBytes());
+    SigningPort.ResignMaterial material =
+        new SigningPort.ResignMaterial(
+            "/signing/release.p12", "release", storePass.getAbsolutePath(), keyPass.getAbsolutePath());
+    FakeBackend b =
+        backend(
+            map(
+                "command -v java", ok("/usr/bin/java\n"),
+                "apksigner.jar", ok("/sdk/build-tools/36.0.0/lib/apksigner.jar\n"),
+                " sign", ok("")));
+    ToolContext context =
+        ToolContext.builder()
+            .homePath("/proj")
+            .openProjectPath("/proj")
+            .signing(signingWith(material))
+            .build();
+
+    ToolResult r =
+        new ApkResignTool(registry(b))
+            .execute(new JSONObject().put("apk_path", "app.apk"), context);
+
+    assertFalse(r.isError(), r.getContent());
+    String cmd = find(b, " sign").getCommand();
+    assertTrue(cmd.contains("--ks '/signing/release.p12'"), cmd);
+    assertTrue(cmd.contains("--ks-pass 'file:" + storePass.getAbsolutePath() + "'"), cmd);
+    assertTrue(cmd.contains("--ks-key-alias 'release'"), cmd);
+    assertTrue(r.getContent().contains("签名管理器"), r.getContent());
+    assertFalse(storePass.exists() || keyPass.exists(), "临时密码文件用完要删");
+  }
+
+  @Test
+  void resignKeepsExplicitKeystoreWhenProvided() throws Exception {
+    FakeBackend b =
+        backend(
+            map(
+                "command -v java", ok("/usr/bin/java\n"),
+                "apksigner.jar", ok("/sdk/build-tools/36.0.0/lib/apksigner.jar\n"),
+                " sign", ok("")));
+    ToolContext context =
+        ToolContext.builder().homePath("/proj").signing(signingWith(null)).build();
+
+    ToolResult r =
+        new ApkResignTool(registry(b))
+            .execute(
+                new JSONObject()
+                    .put("apk_path", "app.apk")
+                    .put("keystore", "/my.jks")
+                    .put("ks_pass", "secret"),
+                context);
+
+    assertFalse(r.isError(), r.getContent());
+    String cmd = find(b, " sign").getCommand();
+    assertTrue(cmd.contains("--ks '/my.jks'"), cmd);
+    assertTrue(cmd.contains("--ks-pass 'pass:secret'"), cmd);
+  }
+
+  @Test
+  void resignExplainsWhenNeitherKeystoreNorSigningManager() throws Exception {
+    FakeBackend b =
+        backend(
+            map(
+                "command -v java", ok("/usr/bin/java\n"),
+                "apksigner.jar", ok("/sdk/build-tools/36.0.0/lib/apksigner.jar\n")));
+    ToolResult r =
+        new ApkResignTool(registry(b))
+            .execute(new JSONObject().put("apk_path", "app.apk"), ctx());
+
+    assertTrue(r.isError());
+    assertTrue(r.getContent().contains("签名管理器"), r.getContent());
+    assertEquals(0, b.requests.stream().filter(x -> x.getCommand().contains(" sign")).count());
+  }
+
+  @Test
+  void resignReportsWhenSigningManagerHasNoActiveKey() throws Exception {
+    SigningPort port =
+        new SigningPort() {
+          @Override
+          public Library list(String projectPath) {
+            return new Library(Collections.emptyList(), "", projectPath, "");
+          }
+
+          @Override
+          public Outcome generate(GenerateRequest request) {
+            return null;
+          }
+
+          @Override
+          public Outcome apply(String keyId, String projectPath) {
+            return null;
+          }
+
+          @Override
+          public ResignMaterial resignMaterial(String projectPath) throws Failure {
+            throw new Failure("还没有签名");
+          }
+        };
+    FakeBackend b =
+        backend(
+            map(
+                "command -v java", ok("/usr/bin/java\n"),
+                "apksigner.jar", ok("/sdk/build-tools/36.0.0/lib/apksigner.jar\n")));
+    ToolContext context = ToolContext.builder().homePath("/proj").signing(port).build();
+
+    ToolResult r =
+        new ApkResignTool(registry(b))
+            .execute(new JSONObject().put("apk_path", "app.apk"), context);
+
+    assertTrue(r.isError());
+    assertTrue(r.getContent().contains("还没有签名"), r.getContent());
   }
 
   // ---- frida 动态插桩 ----

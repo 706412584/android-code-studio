@@ -34,16 +34,30 @@ import org.json.JSONObject;
  */
 public final class ApkDecompileTool extends BaseTool {
 
-  /** 反编译可能很慢（大 APK），上限 5 分钟。 */
+  /** 反编译可能很慢（大 APK），默认 5 分钟；可用 timeout_sec 调大。 */
   private static final long TIMEOUT_MS = 300_000L;
 
   /** 结构清单最多列多少行，避免刷屏。 */
   private static final int MAX_STRUCTURE_LINES = 40;
 
+  /** timeout_sec 的上下限。 */
+  private static final long MIN_TIMEOUT_SEC = 30L;
+
+  private static final long MAX_TIMEOUT_SEC = 1800L;
+
   private final ShellBackendRegistry registry;
+  private final JarToolRuntime jadxRuntime;
 
   public ApkDecompileTool(ShellBackendRegistry registry) {
+    this(registry, null);
+  }
+
+  /**
+   * @param jadxRuntime 可自动下载的内置 jadx；为 null 时只探测外部安装（JVM 测试用）
+   */
+  public ApkDecompileTool(ShellBackendRegistry registry, JarToolRuntime jadxRuntime) {
     this.registry = registry;
+    this.jadxRuntime = jadxRuntime;
   }
 
   @Override
@@ -54,9 +68,10 @@ public final class ApkDecompileTool extends BaseTool {
   @Override
   public String getDescription() {
     return "用 jadx 把 APK 反编译成 Java 源码，用于分析应用的实现（类结构、逻辑、字符串、依赖库）。"
-        + "参数 apk_path 为 APK 文件路径；output_dir 可选，默认 <apk>.jadx。"
+        + "参数 apk_path 为 APK 文件路径；output_dir 可选，默认 <apk>.jadx；"
+        + "timeout_sec 可选，默认 300 秒，大 APK 可调大到 1800。"
         + "成功后返回反编译产物目录与源码结构，之后用 file_read/grep 读具体类。"
-        + "jadx 未安装时会给出安装提示。";
+        + "内置 jadx 首次使用时自动下载，无需手动安装。";
   }
 
   @Override
@@ -96,7 +111,12 @@ public final class ApkDecompileTool extends BaseTool {
                     "output_dir",
                     new JSONObject()
                         .put("type", "string")
-                        .put("description", "反编译产物输出目录；可选，默认 <apk_path>.jadx")))
+                        .put("description", "反编译产物输出目录；可选，默认 <apk_path>.jadx"))
+                .put(
+                    "timeout_sec",
+                    new JSONObject()
+                        .put("type", "integer")
+                        .put("description", "反编译超时秒数；可选，默认 300，范围 30–1800")))
         .put("required", new org.json.JSONArray().put("apk_path"));
   }
 
@@ -113,22 +133,22 @@ public final class ApkDecompileTool extends BaseTool {
     }
     ShellBackend backend = resolution.getBackend();
 
-    String jadx = ReverseToolSupport.probeExecutable(backend, "jadx", cwd);
-    String cliPrefix = null;
-    if (jadx == null) {
-      // jadx 以 fat jar 分发（lib/jadx-<ver>-all.jar），无 jadx 命令时回退到 java -jar。
-      cliPrefix = ReverseToolSupport.probeJarTool(backend, "jadx.jar", null, cwd);
-    }
-    if (jadx == null && cliPrefix == null) {
+    long timeoutMs = resolveTimeoutMs(input);
+    String execPrefix = resolveJadx(backend, cwd, context);
+    if (execPrefix == null) {
+      String downloadFailure =
+          jadxRuntime == null || jadxRuntime.unavailableReason().isEmpty()
+              ? ""
+              : "\n自动下载失败：" + jadxRuntime.unavailableReason();
       return error(
           ReverseToolSupport.notInstalled(
-              "jadx",
-              "安装方式：\n"
-                  + "- 从 https://github.com/skylot/jadx/releases 下载 jadx-<ver>.zip，取 lib/jadx-<ver>-all.jar"
-                  + "重命名为 jadx.jar 放到 /sdcard/lib，本工具会自动用 `java -jar` 调用；\n"
-                  + "- 或把 jadx 命令放进 PATH（Termux 的 $PREFIX/bin）。"));
+                  "jadx",
+                  "内置 jadx 本应自动下载；也可以手动安装：\n"
+                      + "- 从 https://github.com/skylot/jadx/releases 下载 jadx-<ver>.zip，取 lib/jadx-<ver>-all.jar"
+                      + "重命名为 jadx.jar 放到 /sdcard/lib，本工具会自动用 `java -jar` 调用；\n"
+                      + "- 或把 jadx 命令放进 PATH（Termux 的 $PREFIX/bin）。")
+              + downloadFailure);
     }
-    String execPrefix = jadx != null ? ReverseToolSupport.quote(jadx) : cliPrefix;
 
     String outputDir = input.optString("output_dir", "").trim();
     if (outputDir.isEmpty()) {
@@ -144,10 +164,11 @@ public final class ApkDecompileTool extends BaseTool {
     ToolContext.CancellationSignal runCancel = context == null ? null : context.getCancellation();
     ShellRequest.CancellationSignal cancel = runCancel == null ? null : runCancel::isCancelled;
     ShellRequest.ShellResult result =
-        ReverseToolSupport.run(backend, command, cwd, TIMEOUT_MS, cancel);
+        ReverseToolSupport.run(backend, command, cwd, timeoutMs, cancel);
 
     if (result.isTimedOut()) {
-      return error("jadx 反编译超时（" + (TIMEOUT_MS / 1000) + "s）。大 APK 可重试或拆分分析。");
+      return error(
+          "jadx 反编译超时（" + (timeoutMs / 1000) + "s）。大 APK 可调大 timeout_sec 重试，或拆分分析。");
     }
     if (result.getExitCode() != 0) {
       return error(
@@ -182,5 +203,46 @@ public final class ApkDecompileTool extends BaseTool {
     }
     sb.append("\n接下来用 file_read 读具体类、grep 搜关键字，或 list_dir 浏览 sources 目录。");
     return ok(sb.toString());
+  }
+
+  /**
+   * 按「内置 jar → 外部 jadx 命令 → /sdcard/lib 的 jar」顺序解析。
+   *
+   * <p>内置 jar 首次使用会自动下载；下载失败不在这里终止，继续尝试用户手动安装的副本，
+   * 只有全部找不到才把下载失败的原因一并报给模型。
+   */
+  private String resolveJadx(ShellBackend backend, String cwd, ToolContext context) {
+    if (jadxRuntime != null) {
+      if (!jadxRuntime.isInstalled()) {
+        jadxRuntime.prepare(context);
+      }
+      if (jadxRuntime.isInstalled()) {
+        String java = ReverseToolSupport.probeExecutable(backend, "java", cwd);
+        if (java != null) {
+          // jadx-all.jar 的 Main-Class 是 GUI（jadx.gui.JadxGUI），`java -jar` 在无界面环境
+          // 会在 JadxSettings 初始化时崩掉；必须显式指定 CLI 主类。
+          return ReverseToolSupport.quote(java)
+              + " -cp "
+              + ReverseToolSupport.quote(jadxRuntime.jar().getAbsolutePath())
+              + " jadx.cli.JadxCLI";
+        }
+      }
+    }
+    String jadx = ReverseToolSupport.probeExecutable(backend, "jadx", cwd);
+    if (jadx != null) {
+      return ReverseToolSupport.quote(jadx);
+    }
+    return ReverseToolSupport.probeJarTool(backend, "jadx.jar", null, cwd);
+  }
+
+  private static long resolveTimeoutMs(JSONObject input) {
+    long seconds = input.optLong("timeout_sec", TIMEOUT_MS / 1000);
+    if (seconds < MIN_TIMEOUT_SEC) {
+      seconds = MIN_TIMEOUT_SEC;
+    }
+    if (seconds > MAX_TIMEOUT_SEC) {
+      seconds = MAX_TIMEOUT_SEC;
+    }
+    return seconds * 1000L;
   }
 }

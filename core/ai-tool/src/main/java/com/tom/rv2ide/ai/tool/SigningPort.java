@@ -59,6 +59,19 @@ public interface SigningPort {
    */
   Outcome apply(String keyId, String projectPath) throws Failure;
 
+  /**
+   * 取当前签名的材料，供 apk_resign / apk_build 用它重签改过的包。
+   *
+   * <p>工程单独指定的签名优先，其次是全局「当前签名」；都没有时抛 {@link Failure}。
+   *
+   * <p><b>密码仍然不经过接口</b>：实现方把密码写进应用私有目录下的临时文件，
+   * 只把文件路径交给调用方（apksigner 支持 `--ks-pass file:`），工具用完负责删除。
+   *
+   * @param projectPath 工程根目录；空串表示只看全局签名
+   * @throws Failure 没有可用签名或读取失败；文案给用户看
+   */
+  ResignMaterial resignMaterial(String projectPath) throws Failure;
+
   /** 一次操作失败；{@link #getUserMessage()} 是已按当前语言取好的文案。 */
   final class Failure extends Exception {
     private final String userMessage;
@@ -70,6 +83,59 @@ public interface SigningPort {
 
     public String getUserMessage() {
       return userMessage;
+    }
+  }
+
+  /**
+   * 重签材料：密钥库与别名的路径信息，加上两个只含密码的临时文件。
+   *
+   * <p>密码文件由 {@link SigningPort#resignMaterial} 的实现创建，调用方用完必须
+   * {@link #deleteTempFiles()}；文件内容只是密码本身（apksigner 的 `file:` 参数格式）。
+   */
+  final class ResignMaterial {
+    private final String keystoreFile;
+    private final String alias;
+    private final String storePasswordFile;
+    private final String keyPasswordFile;
+
+    public ResignMaterial(
+        String keystoreFile, String alias, String storePasswordFile, String keyPasswordFile) {
+      this.keystoreFile = keystoreFile == null ? "" : keystoreFile;
+      this.alias = alias == null ? "" : alias;
+      this.storePasswordFile = storePasswordFile == null ? "" : storePasswordFile;
+      this.keyPasswordFile = keyPasswordFile == null ? "" : keyPasswordFile;
+    }
+
+    public String getKeystoreFile() {
+      return keystoreFile;
+    }
+
+    public String getAlias() {
+      return alias;
+    }
+
+    public String getStorePasswordFile() {
+      return storePasswordFile;
+    }
+
+    public String getKeyPasswordFile() {
+      return keyPasswordFile;
+    }
+
+    /** 删除临时密码文件；调用方在签名结束后（无论成败）调用。 */
+    public void deleteTempFiles() {
+      deleteQuietly(storePasswordFile);
+      if (!keyPasswordFile.equals(storePasswordFile)) {
+        deleteQuietly(keyPasswordFile);
+      }
+    }
+
+    private static void deleteQuietly(String path) {
+      if (path == null || path.isEmpty()) {
+        return;
+      }
+      //noinspection ResultOfMethodCallIgnored
+      new java.io.File(path).delete();
     }
   }
 

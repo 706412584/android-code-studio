@@ -50,9 +50,10 @@ public final class ApkResignTool extends BaseTool {
   @Override
   public String getDescription() {
     return "对 APK 重新签名（改包后重签才能安装）。用 Android SDK build-tools 的 apksigner"
-        + "（java 调用，非桌面二进制）。参数：apk_path（输入 APK）、keystore（密钥库 .jks 路径）、"
-        + "ks_pass（密钥库密码，默认 android）、key_alias（别名，可选）、key_pass（密钥密码，可选）、"
-        + "output（输出路径，默认 <apk>.signed.apk）。";
+        + "（java 调用，非桌面二进制）。参数：apk_path（输入 APK）。"
+        + "keystore 可选：不传时用 IDE 签名管理器里当前应用的签名（工程单独指定的优先），"
+        + "这是改包后重签的默认做法；传了则用指定密钥库，配合 ks_pass（默认 android）、"
+        + "key_alias（可选）、key_pass（可选）。output 可选，默认 <apk>.signed.apk。";
   }
 
   @Override
@@ -79,24 +80,26 @@ public final class ApkResignTool extends BaseTool {
             "properties",
             new JSONObject()
                 .put("apk_path", new JSONObject().put("type", "string").put("description", "输入 APK 路径"))
-                .put("keystore", new JSONObject().put("type", "string").put("description", "密钥库 .jks/.keystore 路径"))
+                .put(
+                    "keystore",
+                    new JSONObject()
+                        .put("type", "string")
+                        .put(
+                            "description",
+                            "密钥库 .jks/.keystore 路径；可选，不传时用签名管理器里当前应用的签名"))
                 .put("ks_pass", new JSONObject().put("type", "string").put("description", "密钥库密码，默认 android"))
                 .put("key_alias", new JSONObject().put("type", "string").put("description", "密钥别名（可选）"))
                 .put("key_pass", new JSONObject().put("type", "string").put("description", "密钥密码（可选，默认同 ks_pass）"))
                 .put("output", new JSONObject().put("type", "string").put("description", "输出路径，默认 <apk>.signed.apk")))
-        .put("required", new org.json.JSONArray().put("apk_path").put("keystore"));
+        .put("required", new org.json.JSONArray().put("apk_path"));
   }
 
   @Override
   public ToolResult execute(JSONObject input, ToolContext context) {
     String apkPath = input.optString("apk_path", "").trim();
-    String keystore = input.optString("keystore", "").trim();
-    if (apkPath.isEmpty() || keystore.isEmpty()) {
-      return error("apk_path 与 keystore 不能为空");
+    if (apkPath.isEmpty()) {
+      return error("apk_path 不能为空");
     }
-    String ksPass = input.optString("ks_pass", "android");
-    String keyAlias = input.optString("key_alias", "").trim();
-    String keyPass = input.optString("key_pass", "").trim();
     String output = input.optString("output", "").trim();
     if (output.isEmpty()) {
       output = apkPath + ".signed.apk";
@@ -118,34 +121,78 @@ public final class ApkResignTool extends BaseTool {
                   + "请确认已安装 Android SDK（设置 → SDK 管理器），且环境有 java。"));
     }
 
-    StringBuilder cmd = new StringBuilder(execPrefix).append(" sign");
-    cmd.append(" --ks ").append(ReverseToolSupport.quote(keystore));
-    cmd.append(" --ks-pass ").append(ReverseToolSupport.quote("pass:" + ksPass));
-    if (!keyAlias.isEmpty()) {
-      cmd.append(" --ks-key-alias ").append(ReverseToolSupport.quote(keyAlias));
-    }
-    if (!keyPass.isEmpty()) {
-      cmd.append(" --key-pass ").append(ReverseToolSupport.quote("pass:" + keyPass));
-    }
-    cmd.append(" --out ").append(ReverseToolSupport.quote(output));
-    cmd.append(" ").append(ReverseToolSupport.quote(apkPath));
+    // keystore 不传时用签名管理器里当前应用的签名；密码经临时文件传给 apksigner，用完删除。
+    String keystore = input.optString("keystore", "").trim();
+    SigningPort.ResignMaterial material = null;
+    try {
+      String ksPass = input.optString("ks_pass", "android");
+      String keyAlias = input.optString("key_alias", "").trim();
+      String keyPass = input.optString("key_pass", "").trim();
+      if (keystore.isEmpty()) {
+        SigningPort signing = context == null ? null : context.getSigning();
+        if (signing == null) {
+          return error(
+              "没有指定 keystore，当前会话也没有签名管理器可用。"
+                  + "请传 keystore，或先在设置 → 签名管理里应用一个签名。");
+        }
+        try {
+          material = signing.resignMaterial(context.getOpenProjectPath());
+        } catch (SigningPort.Failure f) {
+          return error("没有指定 keystore，签名管理器里也没有可用的签名：" + f.getUserMessage());
+        }
+        keystore = material.getKeystoreFile();
+        keyAlias = material.getAlias();
+        ksPass = null;
+        keyPass = null;
+      }
 
-    ToolContext.CancellationSignal runCancel = context == null ? null : context.getCancellation();
-    ShellRequest.CancellationSignal cancel = runCancel == null ? null : runCancel::isCancelled;
-    ShellRequest.ShellResult result =
-        ReverseToolSupport.run(backend, cmd.toString(), cwd, TIMEOUT_MS, cancel);
+      StringBuilder cmd = new StringBuilder(execPrefix).append(" sign");
+      cmd.append(" --ks ").append(ReverseToolSupport.quote(keystore));
+      if (material != null) {
+        cmd.append(" --ks-pass ")
+            .append(ReverseToolSupport.quote("file:" + material.getStorePasswordFile()));
+      } else {
+        cmd.append(" --ks-pass ").append(ReverseToolSupport.quote("pass:" + ksPass));
+      }
+      if (!keyAlias.isEmpty()) {
+        cmd.append(" --ks-key-alias ").append(ReverseToolSupport.quote(keyAlias));
+      }
+      if (material != null) {
+        cmd.append(" --key-pass ")
+            .append(ReverseToolSupport.quote("file:" + material.getKeyPasswordFile()));
+      } else if (!keyPass.isEmpty()) {
+        cmd.append(" --key-pass ").append(ReverseToolSupport.quote("pass:" + keyPass));
+      }
+      cmd.append(" --out ").append(ReverseToolSupport.quote(output));
+      cmd.append(" ").append(ReverseToolSupport.quote(apkPath));
 
-    String out = result.getStdout() == null ? "" : result.getStdout();
-    String err = result.getStderr() == null ? "" : result.getStderr();
-    if (result.isTimedOut()) {
-      return error("apksigner 签名超时。\n" + ReverseToolSupport.truncate(out + "\n" + err, 2000));
+      ToolContext.CancellationSignal runCancel = context == null ? null : context.getCancellation();
+      ShellRequest.CancellationSignal cancel = runCancel == null ? null : runCancel::isCancelled;
+      ShellRequest.ShellResult result =
+          ReverseToolSupport.run(backend, cmd.toString(), cwd, TIMEOUT_MS, cancel);
+
+      String out = result.getStdout() == null ? "" : result.getStdout();
+      String err = result.getStderr() == null ? "" : result.getStderr();
+      if (result.isTimedOut()) {
+        return error("apksigner 签名超时。\n" + ReverseToolSupport.truncate(out + "\n" + err, 2000));
+      }
+      if (result.getExitCode() != 0) {
+        return error(
+            "apksigner 签名失败（退出码 " + result.getExitCode() + "）：\n"
+                + ReverseToolSupport.truncate(out + "\n" + err, 2000));
+      }
+      String used = material == null ? "" : "\n签名使用：签名管理器里的「" + material.getAlias() + "」";
+      return ok(
+          "签名完成：\n"
+              + output
+              + used
+              + "\n"
+              + ReverseToolSupport.truncate(out + "\n" + err, 1500));
+    } finally {
+      if (material != null) {
+        material.deleteTempFiles();
+      }
     }
-    if (result.getExitCode() != 0) {
-      return error(
-          "apksigner 签名失败（退出码 " + result.getExitCode() + "）：\n"
-              + ReverseToolSupport.truncate(out + "\n" + err, 2000));
-    }
-    return ok("签名完成：\n" + output + "\n" + ReverseToolSupport.truncate(out + "\n" + err, 1500));
   }
 
   /** 探测 apksigner.jar（SDK build-tools/lib）+ java，返回 `java -cp <lib>/* ApkSignerTool` 前缀。 */

@@ -224,6 +224,51 @@ public class ReleaseAssetsTest {
   }
 
   @Test
+  public void multipartAssetIsJoinedInOrderAndVerified() throws Exception {
+    byte[] first = "the first half".getBytes(StandardCharsets.UTF_8);
+    byte[] second = "and the second half".getBytes(StandardCharsets.UTF_8);
+    byte[] whole = new byte[first.length + second.length];
+    System.arraycopy(first, 0, whole, 0, first.length);
+    System.arraycopy(second, 0, whole, first.length, second.length);
+
+    Route p1 = serve("/big.jar.part1", 200, first, 0);
+    Route p2 = serve("/big.jar.part2", 200, second, 0);
+    ReleaseAssets.Asset asset =
+        new ReleaseAssets.Asset(
+            "big.jar", sha256(whole), new String[] {"big.jar.part1", "big.jar.part2"});
+    File target = new File(dir, "big.jar");
+
+    new ReleaseAssets(base).ensureInstalled(asset, target, null, null);
+
+    assertArrayEquals(
+        "分片按顺序拼接成完整文件", whole, Files.readAllBytes(target.toPath()));
+    assertEquals(1, p1.hits.get());
+    assertEquals(1, p2.hits.get());
+    assertNoLeftovers();
+  }
+
+  @Test
+  public void multipartAssetIsRejectedWhenAPieceIsMissing() throws Exception {
+    byte[] first = "first piece".getBytes(StandardCharsets.UTF_8);
+    ReleaseAssets.Asset asset =
+        new ReleaseAssets.Asset(
+            "big.jar", sha256(first), new String[] {"big.jar.part1", "big.jar.part2"});
+    serve("/big.jar.part1", 200, first, 0);
+    // part2 没有登记 -> 404
+    File target = new File(dir, "big.jar");
+
+    try {
+      new ReleaseAssets(base).ensureInstalled(asset, target, null, null);
+      fail("缺一片时下载必须失败");
+    } catch (IOException e) {
+      assertTrue(
+          "报出缺片的原因：" + e.getMessage(), e.getMessage().contains("HTTP 404"));
+    }
+    assertFalse("失败时不能留下不完整的文件", target.exists());
+    assertNoLeftovers();
+  }
+
+  @Test
   public void downloadHandsBackAVerifiedFileForTheCallerToPlace() throws Exception {
     byte[] body = "placement is up to the caller".getBytes(StandardCharsets.UTF_8);
     ReleaseAssets.Asset asset = asset("comp.zip", body);
@@ -236,12 +281,16 @@ public class ReleaseAssetsTest {
   }
 
   private ReleaseAssets.Asset asset(String fileName, byte[] body) throws Exception {
-    byte[] hash = MessageDigest.getInstance("SHA-256").digest(body);
+    return new ReleaseAssets.Asset(fileName, sha256(body));
+  }
+
+  private static String sha256(byte[] data) throws Exception {
+    byte[] hash = MessageDigest.getInstance("SHA-256").digest(data);
     StringBuilder hex = new StringBuilder(64);
     for (byte b : hash) {
       hex.append(String.format("%02x", b));
     }
-    return new ReleaseAssets.Asset(fileName, hex.toString());
+    return hex.toString();
   }
 
   /** 登记一条路由 {@code /download/tag<path>}；返回它的命中计数。 */
@@ -296,7 +345,9 @@ public class ReleaseAssetsTest {
   }
 
   private void assertNoLeftovers() {
-    File[] leftovers = dir.listFiles((directory, name) -> name.endsWith(".part"));
+    File[] leftovers =
+        dir.listFiles(
+            (directory, name) -> name.endsWith(".part") || name.startsWith("acs-part-"));
     assertTrue(
         "no partial download is left behind: " + Arrays.toString(leftovers),
         leftovers == null || leftovers.length == 0);

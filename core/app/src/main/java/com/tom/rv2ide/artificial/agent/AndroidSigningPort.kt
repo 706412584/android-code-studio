@@ -125,6 +125,53 @@ class AndroidSigningPort : SigningPort {
         }
       }
 
+  override fun resignMaterial(projectPath: String?): SigningPort.ResignMaterial =
+      guarded {
+        val library = store.load()
+        val project = projectPath?.takeIf { it.isNotEmpty() }?.let(::File)
+        val choice = project?.let { store.projectChoice(it) }
+        if (choice == SigningStore.PROJECT_NONE) {
+          throw failure(context.getString(R.string.signing_empty))
+        }
+        val key =
+            when (choice) {
+              null -> library.active
+              else -> library.keys.firstOrNull { it.id == choice }
+            } ?: throw failure(context.getString(R.string.signing_empty))
+        // apksigner 跑在同一份 JDK 上：BKS 条目要换成 PKCS#12 构建副本，否则它读不了。
+        val buildFile = SigningManager.buildStoreFile(key)
+        if (!buildFile.isFile) {
+          throw failure(context.getString(R.string.signing_error_file_missing, buildFile.absolutePath))
+        }
+
+        // 密码只写进应用私有目录的临时文件（apksigner 的 file: 参数），不经过接口返回值。
+        val tempDir = File(store.dir, "tmp")
+        val storePass = writeSecret(tempDir, "store", key.storePassword)
+        val keyPass =
+            if (key.keyPassword == key.storePassword) storePass
+            else writeSecret(tempDir, "key", key.keyPassword)
+        SigningPort.ResignMaterial(
+            buildFile.absolutePath,
+            key.alias,
+            storePass.absolutePath,
+            keyPass.absolutePath,
+        )
+      }
+
+  /** 把密码写进只有本应用能读的临时文件；返回文件本身。 */
+  private fun writeSecret(dir: File, prefix: String, secret: String): File {
+    if (!dir.isDirectory && !dir.mkdirs()) {
+      throw failure("无法创建临时目录：${dir.absolutePath}")
+    }
+    val file = File.createTempFile("$prefix-", ".pass", dir)
+    file.writeText(secret)
+    file.setReadable(false, false)
+    file.setReadable(true, true)
+    file.setWritable(false, false)
+    file.setWritable(true, true)
+    return file
+  }
+
   /** 把密钥库条目连同证书信息交给工具层。证书读不到时指纹和有效期留空，不影响其余信息。 */
   private fun describe(key: SigningKey): Key {
     val certificate = runCatching { certificateOf(key) }.getOrNull()

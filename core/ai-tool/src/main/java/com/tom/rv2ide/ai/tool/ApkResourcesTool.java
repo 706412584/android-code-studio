@@ -34,9 +34,18 @@ public final class ApkResourcesTool extends BaseTool {
   private static final long TIMEOUT_MS = 180_000L;
 
   private final ShellBackendRegistry registry;
+  private final JarToolRuntime apktoolRuntime;
 
   public ApkResourcesTool(ShellBackendRegistry registry) {
+    this(registry, null);
+  }
+
+  /**
+   * @param apktoolRuntime 可自动下载的内置 apktool；为 null 时只探测外部安装（JVM 测试用）
+   */
+  public ApkResourcesTool(ShellBackendRegistry registry, JarToolRuntime apktoolRuntime) {
     this.registry = registry;
+    this.apktoolRuntime = apktoolRuntime;
   }
 
   @Override
@@ -49,7 +58,7 @@ public final class ApkResourcesTool extends BaseTool {
     return "用 apktool 解包 APK：产出 smali 源码、res 资源与 AndroidManifest.xml。"
         + "适合看包名/权限/组件声明、资源、以及要回编译改包的场景。"
         + "参数 apk_path 为 APK 路径；output_dir 可选，默认 <apk>.apktool。"
-        + "返回产物目录与 manifest 关键信息。apktool 未安装时给出安装提示。";
+        + "返回产物目录与 manifest 关键信息。内置 apktool 首次使用时自动下载，无需手动安装。";
   }
 
   @Override
@@ -105,22 +114,21 @@ public final class ApkResourcesTool extends BaseTool {
     }
     ShellBackend backend = resolution.getBackend();
 
-    String apktool = ReverseToolSupport.probeExecutable(backend, "apktool", cwd);
-    String jarPrefix = null;
-    if (apktool == null) {
-      // apktool 以 jar 分发（无 apktool 命令时，回退到 java -jar apktool.jar）。
-      jarPrefix = ReverseToolSupport.probeJarTool(backend, "apktool.jar", null, cwd);
-    }
-    if (apktool == null && jarPrefix == null) {
+    String execPrefix = resolveApktool(backend, cwd, context);
+    if (execPrefix == null) {
+      String downloadFailure =
+          apktoolRuntime == null || apktoolRuntime.unavailableReason().isEmpty()
+              ? ""
+              : "\n自动下载失败：" + apktoolRuntime.unavailableReason();
       return error(
           ReverseToolSupport.notInstalled(
-              "apktool",
-              "安装方式：\n"
-                  + "- Termux：`pkg install apktool`（若源提供）；\n"
-                  + "- 或从 https://github.com/iBotPeaches/Apktool/releases 下载 apktool.jar 到 /sdcard，"
-                  + "本工具会自动用 `java -jar` 调用。"));
+                  "apktool",
+                  "内置 apktool 本应自动下载；也可以手动安装：\n"
+                      + "- Termux：`pkg install apktool`（若源提供）；\n"
+                      + "- 或从 https://github.com/iBotPeaches/Apktool/releases 下载 apktool.jar 到 /sdcard，"
+                      + "本工具会自动用 `java -jar` 调用。")
+              + downloadFailure);
     }
-    String execPrefix = apktool != null ? ReverseToolSupport.quote(apktool) : jarPrefix;
 
     String outputDir = input.optString("output_dir", "").trim();
     if (outputDir.isEmpty()) {
@@ -170,5 +178,31 @@ public final class ApkResourcesTool extends BaseTool {
     }
     sb.append("\n可用 file_read 读 AndroidManifest.xml / smali 文件，或 grep 搜索。");
     return ok(sb.toString());
+  }
+
+  /**
+   * 按「内置 jar → 外部 apktool 命令 → /sdcard 的 jar」顺序解析。
+   *
+   * <p>内置 jar 首次使用会自动下载；下载失败不在这里终止，继续尝试用户手动安装的副本。
+   */
+  private String resolveApktool(ShellBackend backend, String cwd, ToolContext context) {
+    if (apktoolRuntime != null) {
+      if (!apktoolRuntime.isInstalled()) {
+        apktoolRuntime.prepare(context);
+      }
+      if (apktoolRuntime.isInstalled()) {
+        String java = ReverseToolSupport.probeExecutable(backend, "java", cwd);
+        if (java != null) {
+          return ReverseToolSupport.quote(java)
+              + " -jar "
+              + ReverseToolSupport.quote(apktoolRuntime.jar().getAbsolutePath());
+        }
+      }
+    }
+    String apktool = ReverseToolSupport.probeExecutable(backend, "apktool", cwd);
+    if (apktool != null) {
+      return ReverseToolSupport.quote(apktool);
+    }
+    return ReverseToolSupport.probeJarTool(backend, "apktool.jar", null, cwd);
   }
 }
