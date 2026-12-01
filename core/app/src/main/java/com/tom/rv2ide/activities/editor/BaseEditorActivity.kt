@@ -1366,24 +1366,31 @@ override fun onApplySystemBarInsets(insets: Insets) {
   }
 
   private fun hasNativeFiles(projectRoot: File): Boolean {
-    val androidMkFile = File(projectRoot, "src/main/jni/Android.mk")
-    val cmakeListsFile = File(projectRoot, "src/main/jni/CMakeLists.txt")
-    return androidMkFile.exists() || cmakeListsFile.exists()
+    // 旧模板放在 jni/，当前的 C++ 模板放在 cpp/；工程根与 app 模块两种布局都查。
+    val roots =
+        listOf(
+            File(projectRoot, "app/src/main/jni"),
+            File(projectRoot, "app/src/main/cpp"),
+            File(projectRoot, "src/main/jni"),
+            File(projectRoot, "src/main/cpp"),
+        )
+    return roots.any { File(it, "Android.mk").exists() || File(it, "CMakeLists.txt").exists() }
   }
 
+  /** 不钉 NDK 版本：`ndk/<version>/ndk-build` 存在即可用（此前写死 28.2.13676358）。 */
   private fun isNdkInstalled(): Boolean {
-    val ndkBuildFile = File(Environment.ANDROID_HOME, "ndk/28.2.13676358/ndk-build")
-    return ndkBuildFile.exists()
+    val versions = File(Environment.ANDROID_HOME, "ndk").listFiles() ?: return false
+    return versions.any { it.isDirectory && File(it, "ndk-build").isFile }
   }
 
   private fun showNdkNotInstalledDialog(context: Context, onDismiss: () -> Unit = {}) {
     MaterialAlertDialogBuilder(context)
         .setTitle("NDK Not Found")
         .setMessage(
-            "A compatible NDK (version 28.2.13676358) is not installed.\n\n" +
+            "No usable NDK was found.\n\n" +
                 "Native code features will be disabled for this project.\n\n" +
-                "To enable native development, please install NDK version 28.2.13676358 " +
-                "open a terminal then run: 'idesetup -y -c -wn'."
+                "To enable native development, install an NDK from " +
+                "Settings → SDK manager (or run 'idesetup -y -c -wn' in a terminal)."
         )
         .setPositiveButton("OK") { dialog, _ ->
           dialog.dismiss()

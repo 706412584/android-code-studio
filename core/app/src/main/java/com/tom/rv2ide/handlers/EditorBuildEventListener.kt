@@ -162,15 +162,25 @@ class EditorBuildEventListener : GradleBuildService.EventListener {
 
   /** Check if the project contains native files that require NDK */
   private fun hasNativeFiles(projectRoot: File): Boolean {
-    val androidMkFile = File(projectRoot, "app/src/main/jni/Android.mk")
-    val cmakeListsFile = File(projectRoot, "app/src/main/jni/CMakeLists.txt")
-    return androidMkFile.exists() || cmakeListsFile.exists()
+    // 旧模板放在 jni/，当前的 C++ 模板放在 cpp/（见 NativeCpp.createProject）。
+    val legacy = File(projectRoot, "app/src/main/jni")
+    val current = File(projectRoot, "app/src/main/cpp")
+    return File(legacy, "Android.mk").exists() ||
+        File(legacy, "CMakeLists.txt").exists() ||
+        File(current, "Android.mk").exists() ||
+        File(current, "CMakeLists.txt").exists()
   }
 
-  /** Check if NDK is installed */
+  /**
+   * Check if NDK is installed.
+   *
+   * <p>不钉版本号：SDK 管理器可以按需安装任意 NDK 版本，用户也可能自己放一个。只要
+   * `ndk/<version>/ndk-build` 存在就算可用。此前写死 28.2.13676358，装了 29 等新版本仍会
+   * 被判「未安装」，于是每次构建都弹一次「请安装 NDK」。
+   */
   private fun isNdkInstalled(): Boolean {
-    val ndkBuildFile = File(Environment.ANDROID_HOME, "ndk/28.2.13676358/ndk-build")
-    return ndkBuildFile.exists()
+    val versions = File(Environment.ANDROID_HOME, "ndk").listFiles() ?: return false
+    return versions.any { it.isDirectory && File(it, "ndk-build").isFile }
   }
 
   /** Show dialog when NDK is not installed but required */
@@ -178,10 +188,10 @@ class EditorBuildEventListener : GradleBuildService.EventListener {
     MaterialAlertDialogBuilder(context)
         .setTitle("NDK Not Found")
         .setMessage(
-            "A compatible NDK (version 28.2.13676358) is not installed.\n\n" +
+            "No usable NDK was found.\n\n" +
                 "Native code features will be disabled for this project.\n\n" +
-                "To enable native development, please install NDK version 28.2.13676358 " +
-                "open a terminal then run: 'idesetup -y -c -wn'."
+                "To enable native development, install an NDK from " +
+                "Settings → SDK manager (or run 'idesetup -y -c -wn' in a terminal)."
         )
         .setPositiveButton("OK") { dialog, _ ->
           dialog.dismiss()
