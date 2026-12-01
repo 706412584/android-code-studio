@@ -123,6 +123,12 @@ internal class ToolingConnection(
    */
   @Volatile private var mirrorInitScriptPath: String? = null
 
+  /** 构建兼容层的 init script 路径（assets/acs-compat）；null 表示不注入。 */
+  @Volatile private var compatInitScriptPath: String? = null
+
+  /** 签名管理器的 init script 路径（assets/acs-signing）；null 表示不注入。 */
+  @Volatile private var signingInitScriptPath: String? = null
+
   override fun recordRejectedBuildAttempt() {
     _lastBuildOutcome = BuildOutcome(false, System.currentTimeMillis())
   }
@@ -273,8 +279,9 @@ internal class ToolingConnection(
     // Maven 取 `aapt2:...:linux`（x86-64），arm64 设备上根本执行不了。
     val args = ArrayList<String>()
 
-    // AAPT2：必须用设备上可执行的 arm64 二进制（Environment.AAPT2 由 IDE 解压）。
-    val aapt2 = com.tom.rv2ide.utils.Environment.AAPT2
+    // AAPT2：必须用设备上可执行的 arm64 二进制。优先随包带的 37.0.0，这台设备跑不了时
+    // Aapt2Selector 会回退到 34.0.4（Environment.AAPT2，由 IDE 解压）。
+    val aapt2 = Aapt2Selector.effective()
     if (aapt2.isFile) {
       args.add(
           "-P${com.tom.rv2ide.tooling.api.Aapt2Config.PROPERTY_AAPT2_FROM_MAVEN_OVERRIDE}=" +
@@ -290,11 +297,22 @@ internal class ToolingConnection(
     //
     // **允许多份**：logwire 注入与镜像加速各一份，用途无关、互不影响
     // （早先共用一个字段，导致关掉 logwire 时镜像加速一起失效）。
-    // 顺序无要求——两份脚本改的是不同东西（依赖注入 vs 仓库列表）。
-    for (initScript in listOfNotNull(loggerInitScriptPath, mirrorInitScriptPath)) {
+    // 顺序无要求——四份脚本改的是不同东西（依赖注入 vs 仓库列表 vs 资源优化任务 vs 签名）。
+    val initScripts =
+        listOfNotNull(
+            loggerInitScriptPath,
+            mirrorInitScriptPath,
+            compatInitScriptPath,
+            signingInitScriptPath,
+        )
+    for (initScript in initScripts) {
       args.add("--init-script")
       args.add(initScript)
     }
+
+    // 签名管理器：脚本每次都带，但只有这个工程该用签名时才传配置文件路径——工程单独指定的优先，
+    // 没单独指定的跟随全局「当前签名」（见 SigningStore.buildArguments）。
+    args.addAll(SigningStore.default().buildArguments(java.io.File(projectPath)))
 
     // 日志详细程度等构建偏好。原先由 Service 传给 launcher，搬家后同样要带过来。
     val prefs = com.tom.rv2ide.preferences.internal.BuildPreferences
@@ -318,6 +336,16 @@ internal class ToolingConnection(
   /** 设置镜像加速的 init script 路径；null 表示不注入。 */
   fun setMirrorInitScriptPath(path: String?) {
     mirrorInitScriptPath = path
+  }
+
+  /** 设置构建兼容层的 init script 路径；null 表示不注入。 */
+  fun setCompatInitScriptPath(path: String?) {
+    compatInitScriptPath = path
+  }
+
+  /** 设置签名管理器的 init script 路径；null 表示不注入。 */
+  fun setSigningInitScriptPath(path: String?) {
+    signingInitScriptPath = path
   }
 
   override fun metadata(): CompletableFuture<ToolingServerMetadata> {

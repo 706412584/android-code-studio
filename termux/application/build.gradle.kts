@@ -36,7 +36,12 @@ android {
     }
 
     lint.disable += "ProtectedPermissions"
-    packaging.jniLibs.useLegacyPackaging = true
+    packaging.jniLibs {
+        useLegacyPackaging = true
+        // libaapt2_37.so 是上游发布的静态可执行文件（来源与哈希见 src/main/jniLibs/NOTICE-aapt2.txt），
+        // 不剥符号：装到设备上的就是校验过的那一份，哈希能对上。
+        keepDebugSymbols += "**/libaapt2_37.so"
+    }
 }
 
 dependencies {

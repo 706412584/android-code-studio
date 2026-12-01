@@ -48,6 +48,15 @@ object BuildPreferences {
   const val SLIM_MODE_SHRINK = "shrink"
   const val SLIM_MODE_OBFUSCATE = "obfuscate"
 
+  /** 旧版本的「始终用 34.0.4」开关；仅用于把老偏好迁移到 [AAPT2_VERSION]。 */
+  const val AAPT2_FORCE_LEGACY = "ide.build.aapt2.forceLegacy"
+
+  /** aapt2 版本选择，见 [aapt2Version]。 */
+  const val AAPT2_VERSION = "ide.build.aapt2.version"
+  const val AAPT2_VERSION_AUTO = "auto"
+  const val AAPT2_VERSION_36 = "36.0.0"
+  const val AAPT2_VERSION_LEGACY = "legacy"
+
   var isKtIndexingNotificationEnabled: Boolean
     get() = prefManager.getBoolean(KT_INDEXING_NOTIFICATION, true)
     set(value) = prefManager.putBoolean(KT_INDEXING_NOTIFICATION, value)
@@ -188,6 +197,35 @@ object BuildPreferences {
     get() = prefManager.getBoolean(SLIM_TEMPLATE_EXPORT, false)
     set(value) {
       prefManager.putBoolean(SLIM_TEMPLATE_EXPORT, value)
+    }
+
+  /**
+   * 构建时用哪一版 aapt2：
+   * - [AAPT2_VERSION_AUTO]（默认）：随包的 37.0.0，跑不起来时回退 34.0.4；
+   * - [AAPT2_VERSION_36]：按需下载的 36.0.0（设置里下载并校验后才会选中）；
+   * - [AAPT2_VERSION_LEGACY]：始终用 34.0.4。
+   *
+   * <p>37.0.0 是第三方构建，留「始终用 34.0.4」的出口：它打出的包有问题时用户可以退回去
+   * （AGP 9.x 工程的 release 资源由兼容层兜底）。
+   *
+   * <p>旧版本只有 [AAPT2_FORCE_LEGACY] 布尔值；读不到新键时按它迁移，已选过的用户不会
+   * 因为升级被改回默认。
+   */
+  var aapt2Version: String
+    get() {
+      val stored = prefManager.getString(AAPT2_VERSION, "")
+      if (stored == AAPT2_VERSION_36 || stored == AAPT2_VERSION_LEGACY) {
+        return stored
+      }
+      // 空串或将来删除的旧值都按 auto；老布尔开关为 true 时迁移成 legacy。
+      return if (prefManager.getBoolean(AAPT2_FORCE_LEGACY, false)) {
+        AAPT2_VERSION_LEGACY
+      } else {
+        AAPT2_VERSION_AUTO
+      }
+    }
+    set(value) {
+      prefManager.putString(AAPT2_VERSION, value)
     }
 
   /** The selected Java installation. */

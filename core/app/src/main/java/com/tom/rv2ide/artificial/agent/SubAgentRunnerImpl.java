@@ -295,6 +295,7 @@ public final class SubAgentRunnerImpl implements SubAgentRunner {
             .editorSession(new ReportedEditorSessionPort())
             .codeActions(subCodeActionsPort())
             .buildVariant(new ReportedBuildVariantPort())
+            .signing(new AndroidSigningPort())
             .workspaceSymbol(new ReportedWorkspaceSymbolPort())
             .build();
 

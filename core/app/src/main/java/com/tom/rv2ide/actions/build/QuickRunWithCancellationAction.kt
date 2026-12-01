@@ -44,6 +44,7 @@ import com.tom.rv2ide.tooling.api.messages.result.TaskExecutionResult
 import com.tom.rv2ide.tooling.api.models.BasicAndroidVariantMetadata
 import com.tom.rv2ide.ui.InstallingDialog
 import com.tom.rv2ide.utils.ApkInstaller
+import com.tom.rv2ide.utils.ApkSignature
 import com.tom.rv2ide.utils.InstallationResultHandler
 import com.tom.rv2ide.utils.IntentUtils
 import com.tom.rv2ide.utils.flashError
@@ -320,6 +321,11 @@ class QuickRunWithCancellationAction(context: Context, override val order: Int) 
 
     if (!apk.exists()) {
       log.error("APK file does not exist!")
+      return
+    }
+
+    // 没有签名配置的 release 变体产出未签名包，系统装不上；在拉起安装器之前把原因说清楚。
+    if (!ApkSignature.ensureInstallable(activity, apk)) {
       return
     }
 

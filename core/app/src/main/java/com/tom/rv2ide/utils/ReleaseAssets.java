@@ -92,6 +92,18 @@ public final class ReleaseAssets {
   public static final Asset M3_ICONS =
       new Asset("icons.zip", "6bd67e8d5c470cc838ea31ded41c17fbd614c1f0cc0d9f5523d23879ac3c385c");
 
+  /**
+   * aapt2 36.0.0（AArch64）：“内置 aapt2”里的按需下载版本。
+   *
+   * <p>37.0.0 随 APK 打包、34.0.4 是最终回退；36.0.0 只在用户明确选择时下载。文件与独立
+   * Release {@code aapt2-36.0.0} 里的同名附件一致，放进 components-v1 是为了复用同一套
+   * Gitee → GitHub 回退与 sha256 校验。
+   */
+  public static final Asset AAPT2_36 =
+      new Asset(
+          "aapt2-36.0.0-aarch64",
+          "dba2b602107ba2325af43a20c0651c169cabdbdd6ce41d2b331df31c5ef77493");
+
   private static final long CONNECT_TIMEOUT_MS = 15_000L;
   private static final long READ_TIMEOUT_MS = 60_000L;
   private static final long PROGRESS_INTERVAL_MS = 300L;

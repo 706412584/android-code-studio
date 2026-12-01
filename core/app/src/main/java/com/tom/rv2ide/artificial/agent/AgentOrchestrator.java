@@ -2012,6 +2012,9 @@ public final class AgentOrchestrator {
     registry.register(new com.tom.rv2ide.ai.tool.CodeActionsTool());
     // 构建变体：列出/切换（切换触发完整重新同步）。端口在 executeRun 注入。
     registry.register(new com.tom.rv2ide.ai.tool.BuildVariantTool());
+    // 签名管理：查看（只读）/ 生成与应用密钥库（写，需确认）。端口在 executeRun 注入。
+    registry.register(new com.tom.rv2ide.ai.tool.SigningTool());
+    registry.register(new com.tom.rv2ide.ai.tool.SigningManageTool());
     // 工作区符号搜索：按名找符号声明（走 IDE 内建能力，与 codegraph CLI 互补）。
     registry.register(new com.tom.rv2ide.ai.tool.WorkspaceSymbolTool());
     // 向用户提问（多选/单选）。阻塞式：调用方（FloatingAssistantView）切到主线程弹窗，
@@ -3041,6 +3044,8 @@ public final class AgentOrchestrator {
             .codeActions(codeActionsPort)
             // 构建变体端口（列出/切换；切换触发完整项目重新同步）。
             .buildVariant(new ReportedBuildVariantPort())
+            // 签名管理端口（查看/生成/应用密钥库；密码不经过工具参数与结果）。
+            .signing(new AndroidSigningPort())
             // 工作区符号搜索端口（按名找符号声明，走 IDE 内建能力）。
             .workspaceSymbol(new ReportedWorkspaceSymbolPort())
             // 后台命令执行端口：shell_execute 的 run_in_background 走它。

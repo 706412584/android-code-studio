@@ -190,7 +190,11 @@ internal fun clampDialogScrollHeight(
             titleHeight + buttonHeight + desiredHeight + margin > available
         topPanel?.visibility = if (hideTitle) android.view.View.GONE else android.view.View.VISIBLE
         if (hideTitle && !wasCompact) {
-          scroll.post { scroll.fullScroll(android.view.View.FOCUS_DOWN) }
+          // 已经有输入框拿着焦点时不能滚到底：fullScroll 会把焦点交给下面的输入框，用户点中的那个框
+          // 反而失焦，敲的字落到别的框里。这时交给系统——键盘弹出后它自己会把拿焦点的框滚进视野。
+          scroll.post {
+            if (scroll.findFocus() == null) scroll.fullScroll(android.view.View.FOCUS_DOWN)
+          }
         }
         wasCompact = hideTitle
         val chrome = (if (hideTitle) 0 else titleHeight) + buttonHeight

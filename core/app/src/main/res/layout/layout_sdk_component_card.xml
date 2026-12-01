@@ -32,7 +32,7 @@
       android:layout_marginTop="@dimen/acs_ui_space_xs"
       android:textAppearance="@style/acs_ui_text_caption"
       android:textColor="?attr/colorOnSurfaceVariant"
-      tools:text="打包工具（aapt2 / d8 / zipalign）；AGP 有最低版本要求" />
+      tools:text="d8 等构建工具（aapt2 由 IDE 内置，不取自这里）；AGP 有最低版本要求" />
 
     <com.google.android.material.textview.MaterialTextView
       android:id="@+id/component_installed"

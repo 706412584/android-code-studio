@@ -65,6 +65,8 @@ class ToolContractTest {
     tools.add(new ArchiveTool());
     tools.add(new AskUserQuestionTool());
     tools.add(new BuildVariantTool());
+    tools.add(new SigningTool());
+    tools.add(new SigningManageTool());
     tools.add(new CodeActionsTool());
     tools.add(new DiagnosticsTool());
     tools.add(new EditorStateTool());

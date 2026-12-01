@@ -1,0 +1,161 @@
+<?xml version="1.0" encoding="utf-8"?><!--
+  ~  This file is part of AndroidCodeStudio.
+  ~
+  ~  签名管理器：生成 / 导入密钥库，并选择应用到 release 构建的签名。
+  ~  为什么独立成页：除「选一个」之外还要能生成、导入、看证书、备份，设置里放不下；
+  ~  结构与 JDK / SDK 管理器一致（顶栏 + 可滚动内容）。
+  -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  xmlns:app="http://schemas.android.com/apk/res-auto"
+  xmlns:tools="http://schemas.android.com/tools"
+  android:id="@+id/root_layout"
+  android:layout_width="match_parent"
+  android:layout_height="match_parent"
+  android:background="?android:attr/colorBackground"
+  android:fitsSystemWindows="true"
+  android:orientation="vertical">
+
+  <com.google.android.material.appbar.AppBarLayout
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="?attr/colorSurface"
+    android:fitsSystemWindows="true"
+    app:elevation="0dp">
+
+    <com.google.android.material.appbar.MaterialToolbar
+      android:id="@+id/toolbar"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:minHeight="?attr/actionBarSize"
+      android:paddingHorizontal="@dimen/acs_ui_space_sm"
+      app:navigationContentDescription="@string/back"
+      app:navigationIcon="@drawable/ic_arrow_back"
+      app:navigationIconTint="?attr/colorOnSurface"
+      app:subtitle="@string/idepref_signing_manager_subtitle"
+      app:subtitleTextAppearance="@style/acs_ui_text_caption"
+      app:title="@string/idepref_signing_manager_title"
+      app:titleTextAppearance="@style/acs_ui_text_section" />
+  </com.google.android.material.appbar.AppBarLayout>
+
+  <androidx.core.widget.NestedScrollView
+    android:id="@+id/scroll_view"
+    android:layout_width="match_parent"
+    android:layout_height="0dp"
+    android:layout_weight="1"
+    android:clipToPadding="false"
+    android:paddingBottom="@dimen/acs_ui_space_xl"
+    android:scrollbars="vertical">
+
+    <LinearLayout
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:orientation="vertical">
+
+      <com.google.android.material.textview.MaterialTextView
+        android:id="@+id/signing_hint"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginHorizontal="@dimen/acs_ui_page_padding"
+        android:layout_marginTop="@dimen/acs_ui_space_sm"
+        android:paddingHorizontal="@dimen/acs_ui_space_sm"
+        android:paddingVertical="@dimen/acs_ui_space_sm"
+        android:background="?attr/colorSurfaceContainerLow"
+        android:text="@string/signing_hint"
+        android:textAppearance="@style/acs_ui_text_body"
+        android:textColor="?attr/colorOnSurfaceVariant" />
+
+      <!-- 当前签名：全局只有一个；没应用时只显示「未应用」 -->
+      <com.google.android.material.card.MaterialCardView
+        android:id="@+id/current_card"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginHorizontal="@dimen/acs_ui_page_padding"
+        android:layout_marginTop="@dimen/acs_ui_space_sm"
+        style="@style/acs_ui_card">
+
+        <LinearLayout
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:orientation="vertical"
+          android:padding="@dimen/acs_ui_space_lg">
+
+          <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/current_title"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textAppearance="@style/acs_ui_text_section"
+            tools:text="当前签名：我的发布密钥" />
+
+          <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/current_summary"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/acs_ui_space_xs"
+            android:textAppearance="@style/acs_ui_text_body"
+            android:textColor="?attr/colorOnSurfaceVariant"
+            tools:text="别名 release · PKCS12" />
+
+          <com.google.android.material.button.MaterialButton
+            android:id="@+id/unapply_button"
+            style="@style/acs_ui_button_text"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="end"
+            android:layout_marginTop="@dimen/acs_ui_space_xs"
+            android:text="@string/signing_unapply_action"
+            android:visibility="gone"
+            tools:visibility="visible" />
+        </LinearLayout>
+      </com.google.android.material.card.MaterialCardView>
+
+      <!-- 两个入口动作 -->
+      <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginHorizontal="@dimen/acs_ui_page_padding"
+        android:layout_marginTop="@dimen/acs_ui_space_sm"
+        android:orientation="horizontal">
+
+        <com.google.android.material.button.MaterialButton
+          android:id="@+id/generate_button"
+          style="@style/acs_ui_button_primary"
+          android:layout_width="0dp"
+          android:layout_height="wrap_content"
+          android:layout_weight="1"
+          android:text="@string/signing_generate_action" />
+
+        <Space
+          android:layout_width="@dimen/acs_ui_space_sm"
+          android:layout_height="0dp" />
+
+        <com.google.android.material.button.MaterialButton
+          android:id="@+id/import_button"
+          style="@style/acs_ui_button_secondary"
+          android:layout_width="0dp"
+          android:layout_height="wrap_content"
+          android:layout_weight="1"
+          android:text="@string/signing_import_action" />
+      </LinearLayout>
+
+      <com.google.android.material.textview.MaterialTextView
+        android:id="@+id/empty_text"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginHorizontal="@dimen/acs_ui_page_padding"
+        android:layout_marginTop="@dimen/acs_ui_space_md"
+        android:text="@string/signing_empty"
+        android:textAppearance="@style/acs_ui_text_body"
+        android:textColor="?attr/colorOnSurfaceVariant"
+        android:visibility="gone"
+        tools:visibility="visible" />
+
+      <!-- 每个密钥库一张卡，由代码动态填充 -->
+      <LinearLayout
+        android:id="@+id/signing_container"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingTop="@dimen/acs_ui_space_xs"
+        android:orientation="vertical" />
+    </LinearLayout>
+  </androidx.core.widget.NestedScrollView>
+</LinearLayout>

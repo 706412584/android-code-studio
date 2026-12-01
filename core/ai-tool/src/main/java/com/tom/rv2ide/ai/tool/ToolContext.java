@@ -164,6 +164,9 @@ public final class ToolContext {
   /** 构建变体端口（列出/切换）；未注入时为 null。 */
   private final BuildVariantPort buildVariant;
 
+  /** 签名管理端口（查看/生成/应用密钥库）；未注入时为 null。 */
+  private final SigningPort signing;
+
   /** 工作区符号搜索端口；未注入时为 null。 */
   private final WorkspaceSymbolPort workspaceSymbol;
 
@@ -208,6 +211,7 @@ public final class ToolContext {
     this.editorSession = builder.editorSession;
     this.codeActions = builder.codeActions;
     this.buildVariant = builder.buildVariant;
+    this.signing = builder.signing;
     this.workspaceSymbol = builder.workspaceSymbol;
     this.imageProcessing = builder.imageProcessing;
     this.ocr = builder.ocr;
@@ -373,6 +377,11 @@ public final class ToolContext {
     return buildVariant;
   }
 
+  /** 签名管理端口；未注入时为 null（signing / signing_manage 明确报「未接入」）。 */
+  public SigningPort getSigning() {
+    return signing;
+  }
+
   /** 工作区符号搜索端口；未注入时为 null。 */
   public WorkspaceSymbolPort getWorkspaceSymbol() {
     return workspaceSymbol;
@@ -429,6 +438,7 @@ public final class ToolContext {
         .editorSession(this.editorSession)
         .codeActions(this.codeActions)
         .buildVariant(this.buildVariant)
+        .signing(this.signing)
         .workspaceSymbol(this.workspaceSymbol)
         .imageProcessing(this.imageProcessing)
         .ocr(this.ocr)
@@ -469,6 +479,7 @@ public final class ToolContext {
         .editorSession(this.editorSession)
         .codeActions(this.codeActions)
         .buildVariant(this.buildVariant)
+        .signing(this.signing)
         .workspaceSymbol(this.workspaceSymbol)
         .imageProcessing(this.imageProcessing)
         .ocr(this.ocr)
@@ -532,6 +543,7 @@ public final class ToolContext {
     private EditorSessionPort editorSession;
     private CodeActionsPort codeActions;
     private BuildVariantPort buildVariant;
+    private SigningPort signing;
     private WorkspaceSymbolPort workspaceSymbol;
     private ImageProcessingPort imageProcessing;
     private OcrPort ocr;
@@ -663,6 +675,12 @@ public final class ToolContext {
     /** 注入构建变体端口（build_variant）。 */
     public Builder buildVariant(BuildVariantPort value) {
       this.buildVariant = value;
+      return this;
+    }
+
+    /** 注入签名管理端口（signing / signing_manage）。 */
+    public Builder signing(SigningPort value) {
+      this.signing = value;
       return this;
     }
 

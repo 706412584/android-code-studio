@@ -386,6 +386,18 @@ public final class ToolNames {
      * <p>{@link #PROJECT_INFO} 只读报告变体；本工具补上「切换」。
      */
     public static final String BUILD_VARIANT = "build_variant";
+
+    // ---- 签名管理（release 包的签名密钥库）----
+
+    /** 查看签名管理器：有哪些密钥库、全局当前签名、当前工程的单独指定。只读，不返回密码。 */
+    public static final String SIGNING = "signing";
+
+    /**
+     * 管理签名：生成密钥库、把某个密钥库设为签名（全局或当前工程）、取消。
+     *
+     * <p>写操作，需要用户确认。生成的密钥库密码由 IDE 随机生成并保存，不经对话传递。
+     */
+    public static final String SIGNING_MANAGE = "signing_manage";
     /**
      * 工作区符号搜索：按名称查找 Java 符号声明位置（file:line）。
      *

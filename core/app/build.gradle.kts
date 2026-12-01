@@ -204,6 +204,12 @@ android {
       // 仅是 OSGi MANIFEST，排除即可。
       excludes += "/META-INF/versions/9/OSGI-INF/MANIFEST.MF"
     }
+    jniLibs {
+      // libaapt2_37.so 是上游发布的静态可执行文件（来源与 sha256 见
+      // termux/application/src/main/jniLibs/NOTICE-aapt2.txt）。默认的 strip 会改写它
+      // （大小不变、哈希变），装到设备上的就不再是验证过的那一份；这里不剥。
+      keepDebugSymbols += "**/libaapt2_37.so"
+    }
   }
 
   applicationVariants.all {

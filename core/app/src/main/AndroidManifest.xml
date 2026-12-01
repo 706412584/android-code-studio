@@ -112,6 +112,7 @@
     <activity android:name=".activities.AboutActivity" />
     <activity android:name=".activities.SdkManagerActivity" />
     <activity android:name=".activities.JdkManagerActivity" />
+    <activity android:name=".activities.SigningManagerActivity" />
     <!--
       AI 助手管理页面宿主（分区式：服务商 / MCP …），取代 AI 设置里的弹窗链。
       exported=false：只由应用内入口拉起；configChanges 与助手全屏宿主一致，

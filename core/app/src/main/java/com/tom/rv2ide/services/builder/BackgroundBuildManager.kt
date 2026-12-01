@@ -28,7 +28,6 @@ import com.tom.rv2ide.projects.builder.BuildService
 import com.tom.rv2ide.tooling.api.Aapt2Config
 import com.tom.rv2ide.tooling.api.messages.AndroidInitializationParams
 import com.tom.rv2ide.tooling.api.messages.InitializeProjectParams
-import com.tom.rv2ide.utils.Environment
 import java.io.File
 import java.util.concurrent.TimeUnit
 import org.slf4j.LoggerFactory
@@ -163,7 +162,7 @@ internal object BackgroundBuildManager {
   /** tooling server 的启动环境（与编辑器路径同源）。 */
   private fun buildEnvironment(context: Context): Map<String, String> {
     val envs = TermuxShellEnvironment().getEnvironment(context, false)
-    val aapt2 = Environment.AAPT2
+    val aapt2 = Aapt2Selector.effective()
     if (aapt2.isFile) {
       envs[Aapt2Config.ENV_AAPT2_OVERRIDE] = aapt2.absolutePath
     }

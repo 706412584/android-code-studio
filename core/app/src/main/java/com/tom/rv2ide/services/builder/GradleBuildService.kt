@@ -111,6 +111,8 @@ class GradleBuildService :
   companion object {
     private val log = LoggerFactory.getLogger(GradleBuildService::class.java)
     private val NOTIFICATION_ID = R.string.app_name
+    private const val COMPAT_INIT_SCRIPT = "acs-compat/acs-compat.init.gradle"
+    private const val SIGNING_INIT_SCRIPT = "acs-signing/acs-signing.init.gradle"
   }
 
   // ---- BuildService 委托 ----
@@ -160,7 +162,7 @@ class GradleBuildService :
     // 原实现的两项参数（AAPT2 override、logsender 开关）保持不变；
     // init script 由连接持有路径，避免并发连接互相覆盖进程级属性。
     val extraArgs = ArrayList<String>()
-    extraArgs.add("-Pandroid.aapt2FromMavenOverride=" + Environment.AAPT2.absolutePath)
+    extraArgs.add("-Pandroid.aapt2FromMavenOverride=" + Aapt2Selector.effective().absolutePath)
     extraArgs.add("${com.tom.rv2ide.tooling.api.LogSenderConfig.PROPERTY_LOGSENDER_ENABLED}=" +
         "${DevOpsPreferences.logsenderEnabled}")
 
@@ -214,9 +216,9 @@ class GradleBuildService :
   }
 
   /**
-   * 每次构建前同步两份 init script：logwire 注入 + Maven 镜像加速。
+   * 每次构建前同步四份 init script：logwire 注入 + Maven 镜像加速 + 构建兼容层 + 签名管理器。
    *
-   * <p>两者用途无关、互不影响，因此**在同一个入口设置但各自独立**——
+   * <p>四者用途无关、互不影响，因此**在同一个入口设置但各自独立**——
    * 早先共用一个路径字段，导致「关掉 logwire → 镜像加速也失效」。
    *
    * <p>不缓存路径：logwire 脚本里嵌入了 logger-runtime.aar 的绝对路径，且
@@ -239,6 +241,30 @@ class GradleBuildService :
 
     // ---- Maven 镜像加速（与 logwire 无关）----
     conn.setMirrorInitScriptPath(createMirrorInitScript()?.absolutePath)
+
+    // ---- 构建兼容层与签名管理器（脚本始终注入；是否真的带签名由连接按「当前签名」决定）----
+    conn.setCompatInitScriptPath(releaseInitScript(COMPAT_INIT_SCRIPT)?.absolutePath)
+    conn.setSigningInitScriptPath(releaseInitScript(SIGNING_INIT_SCRIPT)?.absolutePath)
+  }
+
+  /**
+   * 把一份随 APK 发布的静态 init script 释放到 [Environment.TMP_DIR]（文件名沿用资产文件名）。
+   *
+   * <p>返回 null 表示读取失败——调用方据此不注入，构建退回到没有这份脚本的行为。
+   * 内容没变时不重写文件，免得每次构建都动它的修改时间。
+   */
+  private fun releaseInitScript(assetPath: String): File? {
+    return try {
+      val content = assets.open(assetPath).use { it.readBytes() }
+      val file = File(Environment.TMP_DIR, assetPath.substringAfterLast('/'))
+      if (!file.exists() || !file.readBytes().contentEquals(content)) {
+        file.writeBytes(content)
+      }
+      file
+    } catch (e: Exception) {
+      log.warn("Failed to write init script {}", assetPath, e)
+      null
+    }
   }
 
   /**
@@ -664,7 +690,7 @@ class GradleBuildService :
 
   private fun startToolingServerFor(conn: ToolingConnection, listener: OnServerStartListener?) {
     val envs = TermuxShellEnvironment().getEnvironment(this, false)
-    val aapt2 = Environment.AAPT2
+    val aapt2 = Aapt2Selector.effective()
     if (aapt2.isFile) {
       envs[Aapt2Config.ENV_AAPT2_OVERRIDE] = aapt2.absolutePath
     } else {

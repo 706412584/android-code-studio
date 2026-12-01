@@ -1,0 +1,64 @@
+/*
+ * ACS 构建兼容层（每次构建都注入，不改工程文件）。
+ *
+ * 一、aapt2 optimize 没有产出时兜底
+ *
+ * 现象：AGP 9.x 工程的 release 构建成功（exit 0），但 APK 里没有 AndroidManifest.xml 和
+ *      resources.arsc，系统安装器报「解析软件包时出现问题」。debug 变体不经过这一步，
+ *      所以快速运行不受影响。
+ *
+ * 根因：AGP 9.x 的 optimize<Variant>Resources 固定执行
+ *          aapt2 optimize <linked.ap_> --shorten-resource-paths --resource-path-shortening-map=<map> -o <out>
+ *      ACS 内置的 aapt2（34.0.4）不认识 --resource-path-shortening-map，以 exit 1 结束；
+ *      AGP 把这次失败包在 try/catch 里吞掉，声明的 resources-<variant>-optimize.ap_ 不会被创建，
+ *      随后 package<Variant> 把一个没有 manifest 和资源的 APK 正常打出来。
+ *
+ * 做法：在 optimize 任务自己的收尾里兜底。声明的产物不存在时，用输入的 linked .ap_ 原样顶上
+ *      ——与 AGP 自己「优化后没有变小就用输入」的兜底是同一结果，只是资源路径不缩短。
+ *      aapt2 工作正常时（新 aapt2，或 AGP 8.x 这类不下发该参数的版本）这里什么都不做。
+ *
+ * 两个不能挪的地方：
+ *   - 必须留在本任务内。任务结束时 Gradle 才对输出做快照；另起任务往输出目录里补文件，
+ *     下游拿到的输入状态仍然是「文件不存在」。
+ *   - 必须在 doLast 里按 AGP 的命名规则直接补文件。AGP 在 doLast 之后才写 output-metadata.json，
+ *     那时再读它已经来不及。
+ *
+ * 内置 aapt2 升到支持该参数的版本（≥ build-tools 36）后，第一段可以整段撤掉。
+ */
+
+gradle.allprojects { p ->
+    p.plugins.withId('com.android.base') {
+        p.tasks.configureEach { t ->
+            if (!t.class.name.startsWith('com.android.build.gradle.internal.tasks.OptimizeResourcesTask')) return
+
+            // 任务名形如 optimizeReleaseResources / optimizeFreeDebugResources；
+            // 产物名是 AGP 的 getOutputNameForSplit("resources", "optimize.ap_", …) 拼出来的。
+            def variant = t.name.substring('optimize'.length(), t.name.length() - 'Resources'.length())
+            if (variant.isEmpty()) return
+            def taskPath = t.path
+            def expectedName = 'resources-' + variant[0].toLowerCase() + variant.substring(1) + '-optimize.ap_'
+
+            // AGP 在本动作之后才给任务填输入/输出，所以延后到执行期再读；
+            // 读的是任务自己的声明，不依赖 Project，也不依赖 AGP 的目录命名。
+            def outputDirs = { t.outputs.files.files.findAll { it.name.startsWith('optimize') } }
+            def linkedInputs = { t.inputs.files.files.findAll { it.name.endsWith('.ap_') } }
+
+            // 期望产物缺失时不算 UP-TO-DATE：旧版 ACS 留下的残缺状态不会一直留着。
+            t.outputs.upToDateWhen {
+                outputDirs().every { new File(it, expectedName).exists() }
+            }
+            t.doLast('acsAapt2Fallback') {
+                outputDirs().findAll { !new File(it, expectedName).exists() }.each { dir ->
+                    def linked = linkedInputs()
+                    if (linked.size() != 1 || !linked[0].isFile()) {
+                        logger.warn("ACS: ${taskPath} 没有产出 ${expectedName}，且无法确定唯一的输入资源包，不兜底")
+                        return
+                    }
+                    dir.mkdirs()
+                    linked[0].withInputStream { s -> new File(dir, expectedName).withOutputStream { it << s } }
+                    logger.warn("ACS: ${taskPath} 的 aapt2 optimize 没有产出，已用未优化的资源包顶上（${expectedName}）")
+                }
+            }
+        }
+    }
+}

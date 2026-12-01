@@ -17,6 +17,8 @@
 
 package com.tom.rv2ide.utils
 
+import android.app.Activity
+import com.tom.rv2ide.R
 import java.io.File
 import java.io.RandomAccessFile
 import java.util.zip.ZipFile
@@ -76,6 +78,20 @@ object ApkSignature {
 
   @JvmStatic
   fun isSigned(apk: File): Boolean = apk.isFile && (hasSigningBlock(apk) || hasV1Signature(apk))
+
+  /**
+   * 装之前先看有没有签名；没有就提示原因并返回 `false`，调用方不要再拉起安装器。
+   *
+   * 系统安装器对未签名的包只会回一句「安装失败」，用户看不出该去配签名。
+   */
+  @JvmStatic
+  fun ensureInstallable(activity: Activity, apk: File): Boolean {
+    if (isSigned(apk)) {
+      return true
+    }
+    activity.flashError(activity.getString(R.string.signing_apk_unsigned_install_blocked))
+    return false
+  }
 
   /** 从文件尾向前找 EOCD（末尾可能带注释，最长 64KB）；找不到返回 `null`。 */
   private fun findEocd(raf: RandomAccessFile): Long? {

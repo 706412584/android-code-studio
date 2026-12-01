@@ -33,6 +33,7 @@ import com.tom.rv2ide.events.ListProjectFilesRequestEvent
 import com.tom.rv2ide.fragments.sheets.OptionsListFragment
 import com.tom.rv2ide.models.SheetOption
 import com.tom.rv2ide.utils.ApkInstaller
+import com.tom.rv2ide.utils.ApkSignature
 import com.tom.rv2ide.utils.InstallationResultHandler
 import com.tom.rv2ide.utils.flashError
 import com.unnamed.b.atv.model.TreeNode
@@ -71,6 +72,10 @@ class FileTreeActionHandler : BaseEventHandler() {
     val context = event[Context::class.java]!! as EditorHandlerActivity
     context.binding.root.closeDrawer(GravityCompat.START)
     if (event.file.name.endsWith(".apk")) {
+      // 未签名的包系统装不上；不先挡一下，用户只能看到一句「安装失败」。
+      if (!ApkSignature.ensureInstallable(context, event.file)) {
+        return
+      }
       ApkInstaller.installApk(
           context,
           InstallationResultHandler.createEditorActivitySender(context),

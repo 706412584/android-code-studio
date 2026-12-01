@@ -27,6 +27,7 @@ import com.google.android.material.textfield.TextInputLayout
 import com.tom.rv2ide.R as MainR
 import com.tom.rv2ide.activities.JdkManagerActivity
 import com.tom.rv2ide.activities.SdkManagerActivity
+import com.tom.rv2ide.activities.SigningManagerActivity
 import com.tom.rv2ide.app.configuration.IJdkDistributionProvider
 import com.tom.rv2ide.models.JdkDistribution
 import com.tom.rv2ide.preferences.internal.BuildPreferences.CUSTOM_GRADLE_INSTALLATION
@@ -61,6 +62,7 @@ import com.tom.rv2ide.preferences.internal.BuildPreferences.slimTemplateExport
 import com.tom.rv2ide.preferences.internal.BuildPreferences
 import com.tom.rv2ide.resources.R.drawable
 import com.tom.rv2ide.resources.R.string
+import com.tom.rv2ide.services.builder.Aapt2Selector
 import com.tom.rv2ide.templates.GradleMirror
 import com.tom.rv2ide.handlers.system.installer.SdkManagerInstaller
 import com.tom.rv2ide.tasks.executeAsync
@@ -72,6 +74,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.reflect.KMutableProperty0
 import kotlinx.parcelize.Parcelize
 
@@ -111,6 +114,25 @@ private fun SdkManagerEntryPreference(): SimpleClickablePreference =
     ) { preference ->
       preference.context.startActivity(
           Intent(preference.context, SdkManagerActivity::class.java)
+      )
+      true
+    }
+
+/**
+ * 「签名管理」入口。
+ *
+ * <p>release 构建要能装上手机，得有人给变体配签名；逐个工程去改 build.gradle 在手机上
+ * 既费事又容易弄丢密钥。收进一处：生成 / 导入密钥库，选一个应用（见 [SigningManagerActivity]）。
+ */
+private fun SigningManagerEntryPreference(): SimpleClickablePreference =
+    SimpleClickablePreference(
+        key = "idepref_signing_manager",
+        title = string.idepref_signing_manager_title,
+        summary = string.idepref_signing_manager_summary,
+        icon = drawable.ic_signing_key,
+    ) { preference ->
+      preference.context.startActivity(
+          Intent(preference.context, SigningManagerActivity::class.java)
       )
       true
     }
@@ -167,7 +189,165 @@ private class GradleOptions(
     addPreference(GradleMirrorPreference())
     addPreference(JdkManagerEntryPreference())
     addPreference(SdkManagerEntryPreference())
+    addPreference(SigningManagerEntryPreference())
+    addPreference(Aapt2VersionPreference())
     addPreference(GradleClearCache())
+  }
+}
+
+/**
+ * 「内置 aapt2」：构建时用哪一版 aapt2。
+ *
+ * <p>aapt2 由 IDE 随包提供，不取自 SDK 管理器装的 build-tools，所以入口放在这里而不是 SDK 管理器。
+ * 默认「自动」：优先用随包的 37.0.0（AGP 9.x 打 release 包要的参数只有它认），这台设备跑不了时
+ * 回退到 34.0.4。36.0.0 不在包里，选中时才从组件 Release 下载（Gitee 优先、GitHub 兜底、
+ * sha256 校验），下载并试跑通过才切换；34.0.4 始终是一个可手动选择的回退。
+ * 摘要里写出当前实际用的是哪一版、回退的原因是什么。
+ */
+@Parcelize
+private class Aapt2VersionPreference(
+    override val key: String = BuildPreferences.AAPT2_VERSION,
+    override val title: Int = string.idepref_aapt2_title,
+    override val icon: Int? = drawable.ic_package,
+) : SingleChoicePreference() {
+
+  override fun getEntries(preference: Preference): Array<PreferenceChoices.Entry> {
+    val current = BuildPreferences.aapt2Version
+    val context = preference.context
+    val downloaded36 = Aapt2Selector.isDownloadedInstalled(Aapt2Selector.DOWNLOADABLE_VERSION)
+    val label36 =
+        context.getString(
+            if (downloaded36) string.idepref_aapt2_36_downloaded else string.idepref_aapt2_36)
+    return arrayOf(
+        PreferenceChoices.Entry(
+            label =
+                "${context.getString(string.idepref_aapt2_auto)} — ${context.getString(string.idepref_aapt2_auto_desc)}",
+            _isChecked = current == BuildPreferences.AAPT2_VERSION_AUTO,
+            data = BuildPreferences.AAPT2_VERSION_AUTO,
+        ),
+        PreferenceChoices.Entry(
+            label = "$label36 — ${context.getString(string.idepref_aapt2_36_desc)}",
+            _isChecked = current == BuildPreferences.AAPT2_VERSION_36,
+            data = BuildPreferences.AAPT2_VERSION_36,
+        ),
+        PreferenceChoices.Entry(
+            label =
+                "${context.getString(string.idepref_aapt2_force_legacy)} — ${context.getString(string.idepref_aapt2_force_legacy_desc)}",
+            _isChecked = current == BuildPreferences.AAPT2_VERSION_LEGACY,
+            data = BuildPreferences.AAPT2_VERSION_LEGACY,
+        ),
+    )
+  }
+
+  override fun onChoiceConfirmed(
+      preference: Preference,
+      entry: PreferenceChoices.Entry?,
+      position: Int,
+  ) {
+    super.onChoiceConfirmed(preference, entry, position)
+    val selected = entry?.data as? String ?: BuildPreferences.AAPT2_VERSION_AUTO
+    if (
+        selected == BuildPreferences.AAPT2_VERSION_36 &&
+            !Aapt2Selector.isDownloadedInstalled(Aapt2Selector.DOWNLOADABLE_VERSION)
+    ) {
+      downloadThenSelect(preference)
+      return
+    }
+    applySelection(preference, selected)
+  }
+
+  private fun applySelection(preference: Preference, selected: String) {
+    BuildPreferences.aapt2Version = selected
+    Aapt2Selector.invalidate()
+    updatePreference(preference)
+  }
+
+  /** 下载 36.0.0；成功且试跑通过才切过去，失败保持原来的选择。 */
+  private fun downloadThenSelect(preference: Preference) {
+    val context = preference.context
+    val binding =
+        com.tom.rv2ide.common.databinding.LayoutDialogProgressBinding.inflate(
+            android.view.LayoutInflater.from(context))
+    val progressBar = binding.progress
+    val progressText = binding.message
+    progressBar.isIndeterminate = false
+    progressBar.max = 100
+    progressText.visibility = android.view.View.VISIBLE
+    progressText.text = context.getString(string.aapt2_download_message)
+    val cancelled = AtomicBoolean(false)
+
+    val dialog =
+        com.tom.rv2ide.utils.DialogUtils.newMaterialDialogBuilder(context)
+            .setTitle(string.aapt2_download_title)
+            .setView(binding.root)
+            .setCancelable(false)
+            .setNegativeButton(android.R.string.cancel) { d, _ ->
+              cancelled.set(true)
+              d.dismiss()
+            }
+            .create()
+    dialog.show()
+
+    CoroutineScope(Dispatchers.Main).launch {
+      val result =
+          withContext(Dispatchers.IO) {
+            runCatching {
+              Aapt2Selector.download(
+                  Aapt2Selector.DOWNLOADABLE_VERSION,
+                  progress = { read, total ->
+                    if (total > 0) {
+                      val percent = (read * 100 / total).toInt()
+                      // 回调在 IO 线程：View.post 把进度送回主线程。
+                      progressBar.post { progressBar.setProgressCompat(percent, true) }
+                    }
+                  },
+                  cancelled = { cancelled.get() },
+              )
+            }
+          }
+      dialog.dismiss()
+      result
+          .onSuccess {
+            applySelection(preference, BuildPreferences.AAPT2_VERSION_36)
+            Toast.makeText(
+                    context,
+                    context.getString(string.aapt2_download_ok, Aapt2Selector.DOWNLOADABLE_VERSION),
+                    Toast.LENGTH_SHORT,
+                )
+                .show()
+          }
+          .onFailure { error ->
+            if (!cancelled.get()) {
+              MaterialAlertDialogBuilder(context)
+                  .setTitle(string.aapt2_download_failed_title)
+                  .setMessage(error.message ?: error.toString())
+                  .setPositiveButton(android.R.string.ok, null)
+                  .show()
+            }
+            // 下载失败时偏好没变；刷新摘要回到实际使用的版本。
+            updatePreference(preference)
+          }
+    }
+  }
+
+  override fun onCreatePreference(context: Context): Preference {
+    return super.onCreatePreference(context).also { preference -> updatePreference(preference) }
+  }
+
+  /** 选出实际用的那一版要试跑一次 aapt2，放到后台线程；结果回来前先不写摘要。 */
+  private fun updatePreference(preference: Preference) {
+    val context = preference.context
+    executeAsync(callable = { Aapt2Selector.choose() }) { choice ->
+      if (choice != null) {
+        val reason = choice.fallbackReason
+        preference.summary =
+            if (reason != null) {
+              context.getString(string.idepref_aapt2_summary_fallback, choice.version, context.getString(reason))
+            } else {
+              context.getString(string.idepref_aapt2_summary, choice.version)
+            }
+      }
+    }
   }
 }
 

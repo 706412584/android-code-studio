@@ -1,0 +1,56 @@
+/*
+ * ACS 签名管理器（每次构建都注入，不改工程文件）。
+ *
+ * 作用：把用户在「设置 → 构建与运行 → 签名管理」里应用的签名，套到所有没有自带签名的
+ *       非 debug 构建类型上（通常就是 release）。
+ *
+ * 怎么拿到签名信息：IDE 把当前签名写进一份属性文件，构建时用
+ *     -Pacs.signing.config=<属性文件>
+ * 传路径。密码只经文件传递，不出现在命令行里。没传这个属性、或文件不存在时，本脚本什么都不做。
+ *
+ * 配置缓存：这份属性文件是配置期读的，Gradle 把它的内容记作配置缓存的输入，换了签名
+ *   （文件内容变了）会自动重新配置，不需要另传版本号之类的参数。
+ *
+ * 为什么走 finalizeDsl 而不是 Variant API：
+ *   AGP 9.x 的 Variant API 已经没有 signingConfigs()，ApplicationVariant.signingConfig 也只剩
+ *   getter；finalizeDsl 从 7.0 到 9.x 都在，新旧两套 DSL 也都还保留 signingConfigs 容器和
+ *   buildTypes[].signingConfig。并且 finalizeDsl 触发时工程自己的 build.gradle 已经配完，
+ *   才能判断「这个构建类型是不是真的没有签名」。
+ *
+ * 为什么只补空缺：工程自己给某个构建类型（或 flavor）配了签名时原样保留，这里只接手
+ *   signingConfig 为空的；debug 类型默认带 debug 签名，所以不会被改到。
+ *   flavor 上配的签名优先级高于构建类型，不会被这里覆盖。
+ *
+ * 需要 Android Gradle Plugin 7.0 及以上。
+ */
+
+def props = new Properties()
+def configFile = gradle.startParameter.projectProperties['acs.signing.config']
+if (configFile && new File(configFile).isFile()) {
+    new File(configFile).withInputStream { props.load(it) }
+}
+
+if (props.getProperty('storeFile')) {
+    gradle.allprojects { p ->
+        p.plugins.withId('com.android.application') {
+            def components = p.extensions.findByName('androidComponents')
+            // AGP 7.0 之前没有 finalizeDsl，也没有别的事后时机可用。这样的工程保持原样（不套签名），
+            // 别把它的构建整个搞挂——连 debug 一起连坐就太重了。
+            if (components?.metaClass?.respondsTo(components, 'finalizeDsl')) {
+                components.finalizeDsl { dsl ->
+                    def managed = dsl.signingConfigs.maybeCreate('acsManaged')
+                    managed.storeFile = new File(props.getProperty('storeFile'))
+                    managed.storePassword = props.getProperty('storePassword')
+                    managed.keyAlias = props.getProperty('keyAlias')
+                    if (props.getProperty('keyPassword')) managed.keyPassword = props.getProperty('keyPassword')
+                    if (props.getProperty('storeType')) managed.storeType = props.getProperty('storeType')
+                    dsl.buildTypes.configureEach { bt ->
+                        if (bt.signingConfig == null && !bt.debuggable) {
+                            bt.signingConfig = managed
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

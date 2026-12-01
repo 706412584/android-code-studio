@@ -1,0 +1,17 @@
+arm64-v8a/libaapt2_37.so —— aapt2 37.0.0（Android Asset Packaging Tool 2.20-android-17.0.0_r1），AArch64 静态可执行文件
+
+来源
+  https://github.com/lzhiyong/android-sdk-tools/releases/tag/37.0.0
+  压缩包 android-sdk-tools-static-aarch64.zip
+    sha256 f6a4783f86e4edb164df6e5444681f817039f5a75f626299e55904e82795e234
+  本文件 sha256
+    f65d35d16c3ba766f9ea29edb15c2cf1696801b891c74ad2ec7190cfcd563e49
+
+许可
+  Apache-2.0。aapt2 是 AOSP 的一部分，上述仓库同样以 Apache-2.0 发布。
+
+用途
+  构建时作为 aapt2 覆盖传给 AGP（见 core/app 的 Aapt2Selector）。34.0.4（同目录的 libaapt2.so）
+  不认识 AGP 9.x 下发的 --resource-path-shortening-map，37.0.0 支持；34.0.4 保留作回退。
+  它是静态链接，实测 Android 10 上可以完整运行（compile / link / optimize 以应用 uid 执行）；
+  选用前会在设备上试跑一次。
