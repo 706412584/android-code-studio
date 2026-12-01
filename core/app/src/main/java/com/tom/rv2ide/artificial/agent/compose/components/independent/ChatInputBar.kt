@@ -138,6 +138,15 @@ private val INPUT_FIELD_MIN_HEIGHT = 44.dp
 private val INPUT_FIELD_MAX_HEIGHT = 140.dp
 
 /**
+ * 工具栏操作键（上下文用量 / 附件 / 优化 / 发送）的布局槽位。
+ *
+ * <p>单行工具栏在 354dp 宽的屏上只有约 304dp：两个选择器约 117dp，4 个操作键若各占 48dp
+ * 就放不下，选择器会被整组顶到上一行。收到 40dp（M3 IconButton 的状态层尺寸）后单行能装下；
+ * 点击热区仍是 48dp——Compose 命中测试对小于 48dp 的可点击节点会向外扩展触摸边界。
+ */
+private val TOOLBAR_ACTION_SLOT = 40.dp
+
+/**
  * M3 无标签 TextField 的默认 contentPadding（上下左右各 16dp）。
  * 文本是否超过输入框高度要先用相同约束实测一遍，反推文本可视区域得靠这个值。
  */
@@ -549,7 +558,7 @@ internal fun ChatInputBar(
                     IconButton(
                         onClick = { (onCancelOptimize ?: onOptimizePrompt)?.invoke() },
                         enabled = onOptimizePrompt != null || onCancelOptimize != null,
-                        modifier = Modifier.size(48.dp).semantics { contentDescription = optimizeLabel },
+                        modifier = Modifier.size(TOOLBAR_ACTION_SLOT).semantics { contentDescription = optimizeLabel },
                     ) {
                         if (onCancelOptimize != null) {
                             CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
@@ -566,11 +575,11 @@ internal fun ChatInputBar(
                     val modeWidth = textMeasurer.measure(modeLabel, toolbarStyle.copy(fontWeight = FontWeight.Bold)).size.width.toDp()
                     val reasoningWidth = textMeasurer.measure(reasoningLabel, toolbarStyle).size.width.toDp()
                     // 两个选择器各有水平内边距、下拉箭头和箭头前留白。
-                    (modeWidth + ComposerSelectorHorizontalPadding * 2 + Spacing.xs + 12.dp).coerceAtLeast(48.dp) +
-                        (reasoningWidth + ComposerSelectorHorizontalPadding * 2 + Spacing.xs + 12.dp).coerceAtLeast(48.dp)
+                    (modeWidth + ComposerSelectorHorizontalPadding * 2 + ComposerSelectorChevronGap + 12.dp).coerceAtLeast(48.dp) +
+                        (reasoningWidth + ComposerSelectorHorizontalPadding * 2 + ComposerSelectorChevronGap + 12.dp).coerceAtLeast(48.dp)
                 }
                 BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = Spacing.xs, vertical = Spacing.xs)) {
-                    val actionWidth = if (onContextUsageClick != null) 192.dp else 144.dp
+                    val actionWidth = TOOLBAR_ACTION_SLOT * (if (onContextUsageClick != null) 4 else 3)
                     val splitRows = maxWidth < selectorWidth + actionWidth
                     if (splitRows) {
                         Column {
@@ -771,7 +780,7 @@ internal fun ContextUsageButton(
         )
     Box(
         modifier =
-            Modifier.size(48.dp)
+            Modifier.size(TOOLBAR_ACTION_SLOT)
                 .clip(androidx.compose.foundation.shape.CircleShape)
                 .clickable(onClick = onClick)
                 .semantics { contentDescription = label },
@@ -827,7 +836,7 @@ internal fun UploadIconButton(
     IconButton(
         onClick = onClick,
         enabled = enabled,
-        modifier = Modifier.size(48.dp)
+        modifier = Modifier.size(TOOLBAR_ACTION_SLOT)
     ) {
         Icon(
             icon,
@@ -868,7 +877,7 @@ internal fun SendButton(
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
     Box(
-        modifier = Modifier.size(48.dp)
+        modifier = Modifier.size(TOOLBAR_ACTION_SLOT)
                 .combinedClickable(
                     enabled = clickable,
                     // 软打断后没有内容时按钮是“禁用”外观，点击不该发空消息。

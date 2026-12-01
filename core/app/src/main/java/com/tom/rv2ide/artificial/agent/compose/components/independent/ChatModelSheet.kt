@@ -129,7 +129,10 @@ internal fun ModelSelector(
     }
 }
 
-internal val ComposerSelectorHorizontalPadding = 6.dp
+// 选择器的横向留白要克制：单行工具栏要同时装下两个选择器和 4 个操作键，
+// 而 354dp 宽的屏上整行只有约 304dp 可用，留白一放宽就会溢出成两行。
+internal val ComposerSelectorHorizontalPadding = 4.dp
+internal val ComposerSelectorChevronGap = 2.dp
 
 @Composable
 internal fun ModeSelector(mode: AgentMode, label: String, onChange: (AgentMode) -> Unit) {
@@ -157,7 +160,7 @@ internal fun ModeSelector(mode: AgentMode, label: String, onChange: (AgentMode) 
             Text(label, maxLines = 1, color = textColor,
                 style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
             Icon(FeatherIcons.ChevronDown, contentDescription = null, tint = textColor,
-                modifier = Modifier.padding(start = Spacing.xs).size(12.dp))
+                modifier = Modifier.padding(start = ComposerSelectorChevronGap).size(12.dp))
         }
     }
     if (showSheet) {
@@ -204,7 +207,7 @@ internal fun ReasoningEffortSelector(
             val tint = if (enabled) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
             Text(label, style = MaterialTheme.typography.labelMedium, color = tint, maxLines = 1)
             Icon(FeatherIcons.ChevronDown, contentDescription = null,
-                modifier = Modifier.padding(start = Spacing.xs).size(12.dp), tint = tint)
+                modifier = Modifier.padding(start = ComposerSelectorChevronGap).size(12.dp), tint = tint)
         }
     }
 
