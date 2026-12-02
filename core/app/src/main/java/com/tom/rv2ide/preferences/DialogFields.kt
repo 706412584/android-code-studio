@@ -152,17 +152,26 @@ internal fun dialogFieldColumn(
 internal fun dpToPx(context: Context, value: Int): Int =
     (value * context.resources.displayMetrics.density).toInt()
 
-/** 根据键盘上方的可用窗口高度限制内容，优先保留输入区及原生按钮栏。 */
+/**
+ * 根据键盘上方的可用窗口高度限制内容，优先保留输入区及原生按钮栏。
+ *
+ * @param fraction 初始高度上限占屏幕高度的比例；列表类内容可传大一些（如 0.62），
+ *   纯表单保持默认的 45% 即可。
+ * @param bottomReserve 自定义固定底栏的高度回调。弹窗自带固定操作栏（不是原生
+ *   buttonPanel）时必须在可用高度里扣掉它，否则键盘弹出后底部按钮会被挤出窗口。
+ */
 internal fun clampDialogScrollHeight(
     dialog: android.app.Dialog,
     scroll: com.tom.rv2ide.ui.BoundedScrollView,
     context: Context,
+    fraction: Float = 0.45f,
+    bottomReserve: (() -> Int)? = null,
 ) {
   val window = dialog.window ?: return
   window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
   val decor = window.decorView
   val visible = android.graphics.Rect()
-  val screenLimit = (context.resources.displayMetrics.heightPixels * 0.45f).toInt()
+  val screenLimit = (context.resources.displayMetrics.heightPixels * fraction).toInt()
   var topPanel: android.view.View? = null
   var buttonPanel: android.view.View? = null
   val margin = dpToPx(context, 16)
@@ -182,6 +191,7 @@ internal fun clampDialogScrollHeight(
         }
         if (topPanel != null && topPanel.height > 0) titleHeight = topPanel.height
         val buttonHeight = buttonPanel?.height ?: 0
+        val reserved = bottomReserve?.invoke() ?: 0
         val contentHeight = scroll.getChildAt(0)?.height ?: screenLimit
         val desiredHeight = minOf(screenLimit, contentHeight)
         // decor 包含全屏遮罩，不能用它估算对话框 chrome。极小横屏下收起标题，
@@ -197,7 +207,7 @@ internal fun clampDialogScrollHeight(
           }
         }
         wasCompact = hideTitle
-        val chrome = (if (hideTitle) 0 else titleHeight) + buttonHeight
+        val chrome = (if (hideTitle) 0 else titleHeight) + buttonHeight + reserved
         scroll.setMaxHeightPx(
             minOf(screenLimit, available - chrome - margin).coerceAtLeast(1))
       }

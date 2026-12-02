@@ -1,0 +1,226 @@
+<?xml version="1.0" encoding="utf-8"?><!--
+  ~  This file is part of AndroidCodeStudio.
+  ~
+  ~  系统提示词模板：单弹窗、两页（方案/列表 ↔ 编辑）。
+  ~  编辑页的返回/标题/重置/保存固定在顶部——MIUI 键盘会覆盖浮动弹窗底部，
+  ~  放底部会导致输入时看不到保存按钮。列表页的操作栏固定在底部。
+  -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  xmlns:app="http://schemas.android.com/apk/res-auto"
+  android:layout_width="match_parent"
+  android:layout_height="wrap_content"
+  android:orientation="vertical"
+  android:paddingHorizontal="20dp"
+  android:paddingTop="8dp"
+  android:paddingBottom="4dp">
+
+  <!-- 编辑页顶栏（固定，不随内容滚动，键盘弹出时仍可见） -->
+  <LinearLayout
+    android:id="@+id/prompt_edit_header"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:visibility="gone">
+
+    <com.google.android.material.button.MaterialButton
+      android:id="@+id/prompt_edit_back"
+      style="@style/acs_ui_icon_button"
+      android:layout_width="48dp"
+      android:layout_height="48dp"
+      android:contentDescription="@string/ai_agent_prompt_back"
+      android:insetTop="0dp"
+      android:insetBottom="0dp"
+      app:icon="@drawable/ic_arrow_back"
+      app:iconGravity="textStart"
+      app:iconPadding="0dp"
+      app:iconTint="?attr/colorOnSurface" />
+
+    <LinearLayout
+      android:layout_width="0dp"
+      android:layout_height="wrap_content"
+      android:layout_marginStart="6dp"
+      android:layout_weight="1"
+      android:orientation="vertical">
+
+      <com.google.android.material.textview.MaterialTextView
+        android:id="@+id/prompt_edit_title"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:textAppearance="@style/acs_ui_text_section" />
+
+      <com.google.android.material.textview.MaterialTextView
+        android:id="@+id/prompt_edit_subtitle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:textAppearance="@style/acs_ui_text_caption" />
+    </LinearLayout>
+
+    <com.google.android.material.button.MaterialButton
+      android:id="@+id/prompt_reset"
+      style="@style/acs_ui_button_text"
+      android:layout_width="wrap_content"
+      android:layout_height="wrap_content"
+      android:layout_marginStart="4dp"
+      android:text="@string/ai_agent_prompt_reset_short" />
+
+    <com.google.android.material.button.MaterialButton
+      android:id="@+id/prompt_save"
+      style="@style/acs_ui_button_primary"
+      android:layout_width="wrap_content"
+      android:layout_height="wrap_content"
+      android:layout_marginStart="4dp"
+      android:text="@string/ai_agent_prompt_template_save" />
+  </LinearLayout>
+
+  <com.tom.rv2ide.ui.BoundedScrollView
+    android:id="@+id/prompt_scroll"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content">
+
+    <LinearLayout
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:orientation="vertical">
+
+      <!-- 列表页：方案切换 + 模板清单 -->
+      <LinearLayout
+        android:id="@+id/prompt_list_page"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical">
+
+        <com.google.android.material.textview.MaterialTextView
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:text="@string/ai_agent_prompt_template_title"
+          android:textAppearance="@style/acs_ui_text_title" />
+
+        <com.google.android.material.textview.MaterialTextView
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:layout_marginTop="2dp"
+          android:text="@string/ai_agent_prompt_page_subtitle"
+          android:textAppearance="@style/acs_ui_text_caption" />
+
+        <LinearLayout
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:layout_marginTop="14dp"
+          android:gravity="center_vertical"
+          android:orientation="horizontal">
+
+          <HorizontalScrollView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:scrollbars="none">
+
+            <com.google.android.material.chip.ChipGroup
+              android:id="@+id/prompt_profiles"
+              android:layout_width="wrap_content"
+              android:layout_height="wrap_content"
+              app:chipSpacingHorizontal="8dp"
+              app:selectionRequired="true"
+              app:singleLine="true"
+              app:singleSelection="true" />
+          </HorizontalScrollView>
+
+          <com.google.android.material.button.MaterialButton
+            android:id="@+id/prompt_profile_manage"
+            style="@style/acs_ui_button_text"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="4dp"
+            android:text="@string/ai_agent_prompt_profile_manage_short" />
+        </LinearLayout>
+
+        <com.google.android.material.card.MaterialCardView
+          style="@style/acs_ui_card"
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:layout_marginTop="12dp">
+
+          <LinearLayout
+            android:id="@+id/prompt_template_list"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical" />
+        </com.google.android.material.card.MaterialCardView>
+      </LinearLayout>
+
+      <!-- 编辑页内容（标题与操作见上方固定顶栏） -->
+      <LinearLayout
+        android:id="@+id/prompt_edit_page"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <com.google.android.material.textview.MaterialTextView
+          android:id="@+id/prompt_edit_unknown"
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:textAppearance="@style/acs_ui_text_caption"
+          android:textColor="?attr/colorError"
+          android:visibility="gone" />
+
+        <com.google.android.material.textfield.TextInputLayout
+          android:id="@+id/prompt_edit_field_layout"
+          style="@style/acs_ui_input"
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:layout_marginTop="6dp"
+          android:hint="@string/ai_agent_prompt_template_content_hint">
+
+          <com.google.android.material.textfield.TextInputEditText
+            android:id="@+id/prompt_edit_field"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="top|start"
+            android:inputType="textMultiLine|textCapSentences"
+            android:maxLines="14"
+            android:minLines="9"
+            android:scrollbars="vertical"
+            android:textSize="13sp" />
+        </com.google.android.material.textfield.TextInputLayout>
+
+        <com.google.android.material.textview.MaterialTextView
+          android:id="@+id/prompt_edit_placeholders"
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:layout_marginTop="8dp"
+          android:textAppearance="@style/acs_ui_text_caption" />
+      </LinearLayout>
+    </LinearLayout>
+  </com.tom.rv2ide.ui.BoundedScrollView>
+
+  <!-- 列表页操作栏（固定，不随内容滚动） -->
+  <LinearLayout
+    android:id="@+id/prompt_list_footer"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginTop="12dp"
+    android:gravity="end"
+    android:orientation="horizontal">
+
+    <com.google.android.material.button.MaterialButton
+      android:id="@+id/prompt_new"
+      style="@style/acs_ui_button_text"
+      android:layout_width="wrap_content"
+      android:layout_height="wrap_content"
+      android:text="@string/ai_agent_prompt_profile_new" />
+
+    <com.google.android.material.button.MaterialButton
+      android:id="@+id/prompt_done"
+      style="@style/acs_ui_button_primary"
+      android:layout_width="wrap_content"
+      android:layout_height="wrap_content"
+      android:layout_marginStart="8dp"
+      android:text="@string/ai_agent_prompt_done" />
+  </LinearLayout>
+</LinearLayout>

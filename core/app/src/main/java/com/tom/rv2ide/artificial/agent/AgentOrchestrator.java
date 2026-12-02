@@ -135,6 +135,10 @@ import java.util.List;
  */
 public final class AgentOrchestrator {
 
+  /** 提示词验证日志标签：{@code adb logcat -s ACSPrompt}。 */
+  private static final org.slf4j.Logger log =
+      org.slf4j.LoggerFactory.getLogger("ACSPrompt");
+
   /**
    * 单次对话允许的工具调用次数上限；{@code <= 0} 表示不限制。
    *
@@ -180,6 +184,9 @@ public final class AgentOrchestrator {
    * 不必重启应用，也不必重新编译。
    */
   private final AgentPromptBuilder promptBuilder;
+
+  /** 提示词模板存储；与 promptBuilder 共用，日志据此报告当前生效的方案。 */
+  private final PrefsPromptTemplateStore promptTemplateStore;
 
   /** 对话模式存储，跨运行保留。 */
   private final PrefsChatModeStore chatModeStore;
@@ -1266,7 +1273,8 @@ public final class AgentOrchestrator {
         new com.tom.rv2ide.ai.agent.command.CustomAgentStore(defaultCustomAgentsFile(appContext));
     this.builtinAgentStore =
         new com.tom.rv2ide.ai.agent.builtin.BuiltinAgentStore(defaultBuiltinAgentsFile(appContext));
-    this.promptBuilder = new AgentPromptBuilder("ACS AI Agent", new PrefsPromptTemplateStore(appContext));
+    this.promptTemplateStore = new PrefsPromptTemplateStore(appContext);
+    this.promptBuilder = new AgentPromptBuilder("ACS AI Agent", this.promptTemplateStore);
   }
 
   /** 自定义 agent 文件：{@code filesDir/ai/custom_agents.json}。 */
@@ -2982,6 +2990,17 @@ public final class AgentOrchestrator {
     if (!projectRules.isEmpty()) {
       systemPrompt = systemPrompt + "\n\n" + projectRules;
     }
+
+    // 每次运行一行：方案、模式、工具数、最终字符数与哈希。
+    // 切换方案/改模板后对比这一行即可确认「下一条消息是否真的用了新模板」；
+    // 只记长度与哈希，不把提示词正文（可能含用户私有约定）写进 logcat。
+    log.info(
+        "系统提示词就绪 方案={} 模式={} 工具={} {}字 hash={}",
+        promptTemplateStore.activeProfileId(),
+        chatMode.getId(),
+        tools.size(),
+        systemPrompt.length(),
+        Integer.toHexString(systemPrompt.hashCode()));
 
     // 文档同步端口：AI 写盘后通知编辑器刷新。既给 file_write/file_edit 用（builder 链上
     // 注入），也给代码动作适配器用（它写盘后走同一路径通知）——因此先建实例再复用，
