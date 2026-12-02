@@ -157,10 +157,14 @@ class Clang(private val context: Context) : ILanguageServerInstaller {
         return true
       }
       
-      // If there's an overwrite error or unmet dependencies, use force-overwrite
+      // If there's an overwrite error or unmet dependencies, use force-overwrite.
+      // 失败时**不能直接 return**：那会跳过下面的 Gitee 镜像兜底（apt 的 DNS/源
+      // 不可达时这几乎是唯一的成功路径）。
       if (hasOverwriteError || hasUnmetDependencies) {
         onOutput("\nDetected package conflicts. Installing with --force-overwrite...")
-        return installWithForceOverwrite(env, onOutput)
+        if (installWithForceOverwrite(env, onOutput)) {
+          return true
+        }
       }
       
       // Try fix-broken install

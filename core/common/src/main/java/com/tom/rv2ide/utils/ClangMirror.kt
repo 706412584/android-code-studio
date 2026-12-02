@@ -37,13 +37,24 @@ object ClangMirror {
   private const val RELEASE_BASE =
       "https://gitee.com/wu-yongchengsvip_admin/acs-apt-arm64/releases/download/clang-debs-v1"
 
+  /** ACS 的 apt 仓库（GitLab Pages）；Gitee Release 没有的运行时依赖从这里取。 */
+  private const val ACS_REPO_BASE = "https://acs-packages-arm64-64c907.gitlab.io"
+
   private const val CONNECT_TIMEOUT_MS = 15_000
   private const val READ_TIMEOUT_MS = 120_000
   private const val DPKG_TIMEOUT_MS = 10 * 60 * 1000L
 
-  /** 按依赖从底层到顶层排列，dpkg 会按此顺序解包/配置。 */
+  /**
+   * 按依赖从底层到顶层排列，dpkg 会按此顺序解包/配置。
+   *
+   * <p>`libffi`/`libxml2` 是 libLLVM 的运行时依赖：缺了它们 clang/clangd 能解包，
+   * 但启动时报 `CANNOT LINK EXECUTABLE "clang": library "libffi.so" not found`。
+   * 此前清单漏了这两个包，导致「装完仍不可用」。
+   */
   private val PACKAGES =
       listOf(
+          Deb("libffi_3.4.7-1_aarch64.deb", "df045343c0603dfbd1929e49b5a984a8144bf9ba996c938d0ff986dec4853c1f"),
+          Deb("libxml2_2.14.5-1_aarch64.deb", "e6546166cb11533a72625a62cfe0d768092307f25bd4a90f2e147c132869f1db"),
           Deb("libcompiler-rt_20.1.8-3_aarch64.deb", "6b13aa7ac476b522b555a3ab65a48050be90c5749c47f302db95685122830902"),
           Deb("libllvm_20.1.8-3_aarch64.deb", "63a6c791ea9b236fe97437155de34d90dc4a023cc0269f34cf8e68c24655df7b"),
           Deb("llvm_20.1.8-3_aarch64.deb", "dc06d3cb2ba95203fd8fa5f000e7e4ebab67cc7634dbbd782c129ae92400e8f2"),
@@ -88,9 +99,12 @@ object ClangMirror {
     }
 
     onOutput("[镜像] 校验通过，安装 ${debs.size} 个 deb…")
-    if (!runDpkg(debs, onOutput)) {
-      onOutput("[镜像] dpkg 安装失败（可检查上方输出里的依赖问题）。")
-      return false
+    val dpkgOk = runDpkg(debs, onOutput)
+    if (!dpkgOk) {
+      // clang 依赖 ndk-sysroot（本镜像刻意不装：它与 openssl 头文件冲突）。
+      // dpkg 因「未满足依赖」返回非 0 是预期情况，但不能据此判定失败——
+      // 只要二进制已解包出来就能用；真正判据是下面的文件检查。
+      onOutput("[镜像] dpkg 返回非 0（常见原因是 ndk-sysroot 依赖缺失），继续检查 clang/clangd…")
     }
 
     val clang = File(Environment.BIN_DIR, "clang")
@@ -100,18 +114,36 @@ object ClangMirror {
       debs.forEach { it.delete() }
       onOutput("[镜像] clang/clangd 安装完成。")
     } else {
-      onOutput("[镜像] dpkg 报告完成，但 clang/clangd 未出现在 ${Environment.BIN_DIR.absolutePath}。")
+      onOutput("[镜像] dpkg 处理后 clang/clangd 仍未出现在 ${Environment.BIN_DIR.absolutePath}。")
     }
     return ok
   }
 
   private fun download(fileName: String, dest: File): Boolean {
+    // Gitee Release 优先；libffi/libxml2 只在 ACS apt 仓库里，落到第二个源。
+    val urls =
+        listOf(
+            "$RELEASE_BASE/$fileName",
+            "$ACS_REPO_BASE/pool/main/$fileName",
+        )
+    for (url in urls) {
+      if (downloadFrom(url, dest)) {
+        return true
+      }
+      dest.delete()
+    }
+    return false
+  }
+
+  private fun downloadFrom(url: String, dest: File): Boolean {
     var connection: HttpURLConnection? = null
     try {
-      connection = URL("$RELEASE_BASE/$fileName").openConnection() as HttpURLConnection
+      connection = URL(url).openConnection() as HttpURLConnection
       connection.connectTimeout = CONNECT_TIMEOUT_MS
       connection.readTimeout = READ_TIMEOUT_MS
-      if (connection.responseCode !in 200..299) return false
+      if (connection.responseCode !in 200..299) {
+        return false
+      }
       connection.inputStream.use { input ->
         FileOutputStream(dest).use { output ->
           val buffer = ByteArray(8192)
@@ -133,13 +165,18 @@ object ClangMirror {
   private fun runDpkg(debs: List<File>, onOutput: (String) -> Unit): Boolean {
     val prefix = Environment.PREFIX.absolutePath
     val files = debs.joinToString(" ") { "'${it.absolutePath}'" }
+    val packageNames = debs.joinToString(" ") { it.name.substringBefore('_') }
+    // 用 --unpack 而不是 -i：dpkg -i 对「已 unpack 但文件被删」的同版本包会跳过解包，
+    // 于是 clang/clangd 永远不回来（实测：手动删掉二进制后重装仍报 not found）。
+    // --unpack 强制重新提取；configure 用 --force-depends 兜住 ndk-sysroot 缺失。
     val script =
         "export PREFIX='$prefix'; " +
             "export PATH=\"\$PREFIX/bin:\$PATH\"; " +
             "export LD_LIBRARY_PATH=\"\$PREFIX/lib\"; " +
             "export HOME='${Environment.HOME.absolutePath}'; " +
             "export DEBIAN_FRONTEND=noninteractive; " +
-            "dpkg -i --force-overwrite $files 2>&1"
+            "dpkg --unpack --force-overwrite --force-depends $files 2>&1; " +
+            "dpkg --configure --force-depends $packageNames 2>&1"
     return try {
       val pb = ProcessBuilder("/system/bin/sh", "-c", script)
       pb.redirectErrorStream(true)
