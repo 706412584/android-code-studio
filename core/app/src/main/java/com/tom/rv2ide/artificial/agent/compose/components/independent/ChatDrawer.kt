@@ -116,6 +116,7 @@ import com.tom.rv2ide.artificial.agent.compose.theme.Spacing
 import com.tom.rv2ide.artificial.agent.compose.theme.semanticColors
 import com.tom.rv2ide.resources.R
 import compose.icons.FeatherIcons
+import compose.icons.feathericons.Plus
 import compose.icons.feathericons.CheckSquare
 import compose.icons.feathericons.ChevronDown
 import compose.icons.feathericons.ChevronRight
@@ -165,6 +166,9 @@ fun ChatDrawerContent(
     agentStates: Map<String, AgentUIState>,
     awaitingPermissionSessionIds: Set<String> = emptySet(),
     onSelect: (ChatSession) -> Unit,
+    onNewChat: (() -> Unit)? = null,
+    /** 项目文件夹头上的「+」：参数是该文件夹的 workspacePath，直接在该项目里新建会话。 */
+    onNewChatInFolder: ((String) -> Unit)? = null,
     onDelete: (ChatSession) -> Unit,
     onDeleteSessions: ((Set<String>) -> Unit)? = null,
     onRename: (ChatSession, String) -> Unit,
@@ -333,12 +337,24 @@ fun ChatDrawerContent(
                 }
             }
         } else if (selectedTab == 0) {
-            DrawerSearchField(
-                query = searchQuery,
-                placeholder = stringResource(R.string.chat_search_hint),
-                onQueryChange = onSearchQueryChange,
-                onClear = onClearSearch
-            )
+            // 搜索框占主体，「新建会话」收成右侧的图标按钮（与 cc-haha 的侧栏一致）。
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
+            ) {
+                Box(modifier = Modifier.weight(1f)) {
+                    DrawerSearchField(
+                        query = searchQuery,
+                        placeholder = stringResource(R.string.chat_search_hint),
+                        onQueryChange = onSearchQueryChange,
+                        onClear = onClearSearch
+                    )
+                }
+                if (onNewChat != null) {
+                    NewSessionIconButton(onClick = onNewChat)
+                }
+            }
         } else if (selectedTab == 1) {
             DrawerSearchField(
                 query = fileSearchQuery,
@@ -371,6 +387,7 @@ fun ChatDrawerContent(
                         }
                     },
                     onSelect = onSelect,
+                    onNewChatInFolder = onNewChatInFolder,
                     onLongClick = { menuSession = it },
                     onOpenSearchHit = onOpenSearchHit
                 )
@@ -558,6 +575,32 @@ fun ChatDrawerContent(
 }
 
 /**
+ * 会话 Tab 搜索框右侧的「新建会话」图标按钮。
+ *
+ * <p>搜索框是这一行的主体，新建会话作为并列的次要动作收成图标，不再额外占一行。
+ * 圆角卡片沿用主题的 cardSurface，浅色/深色主题下都随主题切换。
+ */
+@Composable
+private fun NewSessionIconButton(onClick: () -> Unit) {
+    Surface(
+        color = MaterialTheme.semanticColors.cardSurface,
+        shape = RoundedCornerShape(Radius.mdLarge),
+        modifier = Modifier
+            .size(40.dp)
+            .clickable(onClick = onClick)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = FeatherIcons.Plus,
+                contentDescription = stringResource(R.string.chat_new_session),
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+    }
+}
+
+/**
  * Tab0：会话列表。搜索词非空时列表区切换为跨会话搜索结果。
  */
 @Composable
@@ -576,6 +619,7 @@ private fun SessionListTab(
     selectedSessionIds: List<String> = emptyList(),
     onToggleSelectSession: (ChatSession) -> Unit = {},
     onSelect: (ChatSession) -> Unit,
+    onNewChatInFolder: ((String) -> Unit)? = null,
     onLongClick: (ChatSession) -> Unit,
     onOpenSearchHit: (ChatSearchHit) -> Unit
 ) {
@@ -593,6 +637,7 @@ private fun SessionListTab(
             selectedSessionIds = selectedSessionIds,
             onToggleSelectSession = onToggleSelectSession,
             onSelect = onSelect,
+            onNewChatInFolder = onNewChatInFolder,
             onLongClick = onLongClick
         )
     } else {
@@ -615,6 +660,7 @@ private fun SessionListContent(
     selectedSessionIds: List<String> = emptyList(),
     onToggleSelectSession: (ChatSession) -> Unit = {},
     onSelect: (ChatSession) -> Unit,
+    onNewChatInFolder: ((String) -> Unit)? = null,
     onLongClick: (ChatSession) -> Unit
 ) {
     if (sessions.isEmpty()) {
@@ -680,6 +726,9 @@ private fun SessionListContent(
                     sessionCount = folder.sessions.size,
                     isCurrent = folder.path == currentWorkspacePath,
                     expanded = folderExpanded,
+                    onNewChat = onNewChatInFolder
+                        ?.takeIf { !selectionMode && folder.path.isNotBlank() }
+                        ?.let { cb -> { cb(folder.path) } },
                     onToggle = {
                         expandedFolders = if (folderExpanded) {
                             expandedFolders - folder.path
@@ -1588,6 +1637,7 @@ private fun FolderHeader(
     sessionCount: Int,
     isCurrent: Boolean,
     expanded: Boolean,
+    onNewChat: (() -> Unit)? = null,
     onToggle: () -> Unit
 ) {
     val tint = if (isCurrent) {
@@ -1630,6 +1680,29 @@ private fun FolderHeader(
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+        // 仅在展开项目会话列表时露出「+」，收起时保持行面干净；
+        // 用主题的 cardSurface 做淡色底，浅色/深色主题下都随主题切换。
+        if (expanded && onNewChat != null) {
+            Spacer(Modifier.width(Spacing.xs))
+            Surface(
+                color = MaterialTheme.semanticColors.cardSurface,
+                shape = RoundedCornerShape(Radius.sm),
+                modifier = Modifier
+                    .width(34.dp)
+                    .height(26.dp)
+                    .clickable(onClick = onNewChat)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = FeatherIcons.Plus,
+                        contentDescription =
+                            stringResource(R.string.chat_new_session_in_project, name),
+                        tint = tint,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+            }
+        }
     }
 }
 

@@ -523,6 +523,16 @@ class FloatingAssistantView(
   private var workspace: java.io.File? = null
 
   /**
+   * 草稿态：用户点了「新建会话」但还没发第一条消息。
+   *
+   * <p>此时不创建任何会话文件——未发送就离开/再次新建，列表里不会留下「未命名会话」。
+   * 首条消息发送时由 [resolveTargetConversation] 在 [draftProject] 里真正创建。
+   * 与 cc-haha 的 draft session、独立助手的 clearToDraft 同一语义。
+   */
+  private var draftPending = false
+  private var draftProject: java.io.File? = null
+
+  /**
    * 流式刷新节流。
    *
    * <p>模型按 token 吐字，一段回答会产生上百个增量。每个都刷一次会让列表重排上百次：
@@ -978,6 +988,8 @@ class FloatingAssistantView(
 
   /** 设置工作区。主屏上用户可能先选项目，因此每次打开面板前都更新。 */
   fun setWorkspace(workspace: java.io.File?) {
+    val changed = workspace?.absolutePath != this.workspace?.absolutePath
+    val hadDraft = draftPending
     this.workspace = workspace
     orchestrator.workspace = workspace
     // 换了项目就换了仓库：分支标签要重新读，且上一个项目的分支不能留着。
@@ -990,6 +1002,16 @@ class FloatingAssistantView(
           com.tom.rv2ide.artificial.agent.compose.compat.WorkspaceSearchEngine(
               com.tom.rv2ide.artificial.agent.compose.compat.HostFileAccessProvider(it))
         }
+    if (changed) {
+      if (hadDraft && workspace != null && workspace.isDirectory) {
+        // 宿主切了项目：把草稿重新绑定到新项目。不能只清掉草稿——orchestrator
+        // 已恢复新项目的上次会话，而界面仍是空态，下一条消息会静默落进那条旧会话。
+        beginNewConversation(workspace)
+      } else {
+        draftPending = false
+        draftProject = null
+      }
+    }
   }
 
   /** 在编辑器里打开工作区文件（文件 Tab 点文件）。经 [AssistantHost.onOpenFileRequested] 交给宿主。 */
@@ -1155,9 +1177,12 @@ class FloatingAssistantView(
     // 而 setWorkspace 只在视图创建时调用一次。不在这里重求，用户在项目初始化
     // 期间打开面板会一直持有 null，发消息报「尚未打开项目」——即使项目随后就绪。
     // 仅当求值结果变化时才应用（setWorkspace 会读会话列表、刷新分支，有实际开销）。
-    workspaceProvider?.invoke()?.let { fresh ->
-      if (fresh != workspace) {
-        setWorkspace(fresh)
+    // 草稿态保留用户选定的项目：关掉面板再打开不应把草稿切回编辑器当前项目。
+    if (!draftPending) {
+      workspaceProvider?.invoke()?.let { fresh ->
+        if (fresh != workspace) {
+          setWorkspace(fresh)
+        }
       }
     }
     // INLINE 没有 FAB 可藏（见 attach）。
@@ -1237,6 +1262,9 @@ class FloatingAssistantView(
     if (id.isNullOrEmpty()) {
       return
     }
+    // 恢复正式会话：未发送的草稿作废。
+    draftPending = false
+    draftProject = null
     // 记录正在显示的会话：后台会话事件据此被过滤掉。
     // 早先这里在 adapter.itemCount > 0 时整体 return，把「订阅」也一并跳过了——
     // 那种视图显示着会话却收不到任何事件（见上方 KDoc）。回放可以跳过，
@@ -1881,8 +1909,10 @@ class FloatingAssistantView(
   ) {
     // 发消息前重求一次工作区：项目打开是异步的，面板可能在初始化完成前就打开了。
     // 只在求值出非空且与当前不同时更新——避免把「确实没有项目」的情况也当成可恢复。
+    // 草稿态不跟随宿主项目：用户可能刚在抽屉里选了别的项目新建，发送必须落在
+    // draftProject，而不是此刻编辑器打开的项目。
     workspaceProvider?.invoke()?.let { fresh ->
-      if (fresh != workspace) {
+      if (!draftPending && fresh != workspace) {
         setWorkspace(fresh)
       }
     }
@@ -2245,6 +2275,26 @@ class FloatingAssistantView(
    * 新建走同步路径，保证用户消息立即落盘到正确的会话文件。
    */
   private fun resolveTargetConversation(): String? {
+    // 草稿态：首条消息发出时才真正建会话；没发就离开则什么都不留下。
+    if (draftPending) {
+      draftPending = false
+      val target = draftProject
+      draftProject = null
+      return try {
+        val cwd = target?.takeIf { it.isDirectory }?.absolutePath
+        if (cwd != null && orchestrator.workspace?.absolutePath != cwd) {
+          // 只有真正换项目时才切：setWorkspace 会全量读会话列表，而「在当前位置
+          // 新建」是最常见路径，不应为它付这笔开销。
+          orchestrator.workspace = target
+        }
+        val summary = orchestrator.newConversation(cwd)
+        drawerActiveId.value = summary.id
+        summary.id
+      } catch (e: java.io.IOException) {
+        com.tom.rv2ide.ai.tool.api.ErrorLog.record("agent", "新建会话失败", e, null)
+        null
+      }
+    }
     val displayed = displayedConversationId
     if (!displayed.isNullOrEmpty() && orchestrator.conversationStore.exists(displayed)) {
       return displayed
@@ -2421,6 +2471,9 @@ class FloatingAssistantView(
           return
         }
         lifecycleScope.launch(Dispatchers.Main) {
+          // 入队后显示会话可能已切走（例如点了新建会话）：主线程必须再查一次，
+          // 否则清空后的草稿里会重新冒出上一个会话的思考块。
+          if (displayedConversationId != conversationId) return@launch
           // 流恢复（重试成功）后的首个增量：收掉瞬时重试卡片
           // （见 hideRetryCardOnStreamResume）。
           hideRetryCardOnStreamResume(ui)
@@ -2452,6 +2505,8 @@ class FloatingAssistantView(
         }
         // 累积始终发生在数据层（不能丢内容），只有界面刷新被节流。
         lifecycleScope.launch(Dispatchers.Main) {
+          // 同 REASONING_DELTA：入队后可能已切到草稿，不能再写旧会话的正文。
+          if (displayedConversationId != conversationId) return@launch
           // 流恢复（重试成功）后的首个正文增量：收掉瞬时重试卡片
           // （见 hideRetryCardOnStreamResume）。
           hideRetryCardOnStreamResume(ui)
@@ -2486,6 +2541,8 @@ class FloatingAssistantView(
           return
         }
         lifecycleScope.launch(Dispatchers.Main) {
+          // 同 REASONING_DELTA：入队后可能已切到草稿，不能再把本轮输出补进旧会话。
+          if (displayedConversationId != conversationId) return@launch
           val id = ui.streamingMessageId
           if (text.isNotBlank()) {
             // streamedThisRun 只在**确实往列表里写过内容**时置位。
@@ -2523,6 +2580,8 @@ class FloatingAssistantView(
           return
         }
         lifecycleScope.launch(Dispatchers.Main) {
+          // 同 REASONING_DELTA：入队后可能已切到草稿，不能再插旧会话的工具卡。
+          if (displayedConversationId != conversationId) return@launch
           // 重试成功后的工具轮次（无正文输出）：卡片同样该收
           // （见 hideRetryCardOnStreamResume）。
           hideRetryCardOnStreamResume(ui)
@@ -2565,6 +2624,8 @@ class FloatingAssistantView(
           return
         }
         lifecycleScope.launch(Dispatchers.Main) {
+          // 同 REASONING_DELTA：入队后可能已切到草稿，不能再回填旧会话的卡片。
+          if (displayedConversationId != conversationId) return@launch
           // 回填目标卡片。**优先按调用 id 配对**（toolCardIdByCallId）——并行派遣时
           // 多张卡片同时在跑、事件按各自完成顺序到达，「最近一张」会把先完成的子代理
           // 的结果写进另一张仍在跑的卡片。串行场景（映射表里没有该 id，例如旧会话
@@ -2633,6 +2694,8 @@ class FloatingAssistantView(
           return
         }
         lifecycleScope.launch(Dispatchers.Main) {
+          // 同 REASONING_DELTA：入队后可能已切到草稿，重试卡片不能再弹到空态上。
+          if (displayedConversationId != conversationId) return@launch
           ui.streamingMessageId?.let { adapter.remove(it) }
           ui.streamingMessageId = null
           ui.lastThinkingId?.let { adapter.remove(it) }
@@ -2655,7 +2718,10 @@ class FloatingAssistantView(
         if (displayedConversationId != conversationId) {
           return
         }
-        lifecycleScope.launch(Dispatchers.Main) { appendTrace(event.message) }
+        lifecycleScope.launch(Dispatchers.Main) {
+          if (displayedConversationId != conversationId) return@launch
+          appendTrace(event.message)
+        }
       }
       com.tom.rv2ide.ai.agent.AgentEvent.Type.PROGRESS -> {
         // 步骤级进度（子 agent 运行期间为主）。两条去向：
@@ -2669,6 +2735,8 @@ class FloatingAssistantView(
         }
         val progressCallId = event.progressCallId
         lifecycleScope.launch(Dispatchers.Main) {
+          // 同 REASONING_DELTA：入队后可能已切到草稿，不能再改状态条/旧会话卡片。
+          if (displayedConversationId != conversationId) return@launch
           showAction(line)
           // 步骤行按调用 id 归卡（并行派遣时多个子代理的进度交错到达）；
           // 无 id（旧路径/文本形态调用）时回退到「最近一张运行中的卡片」。
@@ -2691,6 +2759,8 @@ class FloatingAssistantView(
           return
         }
         lifecycleScope.launch(Dispatchers.Main) {
+          // 同 REASONING_DELTA：入队后可能已切到草稿，旧会话的失败收尾不能落到空态上。
+          if (displayedConversationId != conversationId) return@launch
           // 失败也是「运行结束」：末组不该继续以活动态展开。
           // 不置位的话，失败后末组停在展开态，直到用户手动折叠。
           adapter.isRunActive = false
@@ -4044,6 +4114,16 @@ class FloatingAssistantView(
               toggleConversationPanel()
               openConversationById(session.id)
             },
+            onNewChat = {
+              // 先收起抽屉，再走与顶栏「+」相同的项目选择/新建流程。
+              toggleConversationPanel()
+              startNewConversation()
+            },
+            onNewChatInFolder = { path ->
+              // 项目文件夹头的「+」：直接在该工作区开新会话，不再弹项目选择框。
+              toggleConversationPanel()
+              beginNewConversation(java.io.File(path))
+            },
             onDelete = { session -> confirmDeleteConversationById(session.id) },
             onRename = { session, title -> renameConversation(session.id, title) },
             onTogglePin = { session -> togglePinConversation(session.id) },
@@ -4208,6 +4288,9 @@ class FloatingAssistantView(
       summary: com.tom.rv2ide.ai.agent.conversation.ConversationSummary
   ) {
     val convId = summary.getId()
+    // 打开了既有会话：未发送的草稿作废（用户已明确要看这条会话）。
+    draftPending = false
+    draftProject = null
     // 切换显示：把该会话标为当前显示，后台会话事件从此不再写控件。
     displayedConversationId = convId
     // 只取消**目标会话自身**正在跑的运行（几乎不可能发生：正在跑的会话被点开时
@@ -4790,13 +4873,18 @@ class FloatingAssistantView(
   }
 
   /**
-   * 新建会话：可选已有项目作为该会话的 cwd。
+   * 新建会话：默认落在当前打开的项目。
    *
-   * <p>「多项目并行」的关键入口——用户开新会话时直接指定目标项目，之后这个会话的工具
-   * 调用固定在那个项目里，与视图当前显示哪个项目无关。只有一个候选项目（或读不到列表）
-   * 时不弹选择框，直接在当前项目里新建，避免多余一步。
+   * <p>与 cc-haha 一致：有当前工作区时直接用它，不再弹项目选择框；想指定别的项目，
+   * 用抽屉里项目文件夹头的「+」（见 [onNewChatInFolder] 那条链路）。只有拿不到
+   * 当前工作区时，才退回“从已有项目中选一个”。
    */
   private fun startNewConversation() {
+    val current = workspace
+    if (current != null && current.isDirectory) {
+      beginNewConversation(current)
+      return
+    }
     lifecycleScope.launch(Dispatchers.IO) {
       val projects =
           try {
@@ -4853,50 +4941,43 @@ class FloatingAssistantView(
     }
   }
 
-  /** 真正建会话：把项目目录作为 cwd 写进会话元信息。 */
+  /**
+   * 进入「新建会话」草稿态：只切换工作区并清空界面，**不落盘**。
+   *
+   * <p>与 cc-haha / 独立助手一致：用户没发消息就离开时，不应该在会话列表里留下
+   * 一条「未命名会话」。真正的会话在发送首条消息时由 [resolveTargetConversation]
+   * 创建，cwd 就是这里选定的项目。
+   */
   private fun beginNewConversation(projectDir: File?) {
     // 退订旧会话：新会话的历史为空，继续收旧会话的增量会让两个会话的内容混在
     // 同一个列表里（旧会话若还在后台跑，它的增量会继续渲染进来）。
     unsubscribeFromConversation()
     adapter.clear()
+    // Compose 渲染路径读的是适配器快照（见 AssistantMessageState），清空后立刻发布空快照，
+    // 否则会有一帧（乃至更久）残留上一个会话的思考块/正文。
+    composePanel?.state?.refreshNow()
     displayedConversationId = null
     lastOpenedConversationId = null
-    updateEmptyState()
-    lifecycleScope.launch(Dispatchers.IO) {
-      // 先把 orchestrator 的当前工作区切到目标项目，再新建：newConversation 会把
-      // 「本工作区上次会话」键指向新会话，键取决于 workspace，顺序不能反。
-      if (projectDir != null && projectDir.isDirectory) {
-        orchestrator.workspace = projectDir
-      }
-      try {
-        val summary = orchestrator.newConversation(projectDir?.absolutePath)
-        // 订阅也在 IO 线程完成（会读盘，虽然新会话为空）：与上面同一个协程，
-        // 保证「建好会话」与「订阅它」之间没有窗口——中间产生的增量不会丢。
-        val messages = subscribeToConversation(summary.id)
-        withContext(Dispatchers.Main) {
-          displayedConversationId = summary.id
-          lastOpenedConversationId = summary.id
-          if (projectDir != null && projectDir.isDirectory) {
-            workspace = projectDir
-            lastGitBranch = null
-            refreshGitBranch()
-            drawerCurrentCwd.value = projectDir.absolutePath
-            drawerFileHost.setWorkspace(projectDir)
-          }
-          drawerActiveId.value = summary.id
-          // 新会话通常为空，但走同一条回放路径：若期间已有内容（例如 orchestrator
-          // 自动补了一条），也能一致地渲染出来。
-          replayMessages(messages)
-          syncRunningUiForDisplayed()
-          // 回放完成后检查中断：最后一条是用户消息/工具结果说明模型没来得及回应，
-          // 给用户一键续跑的入口（可忽略，不强制）。
-          maybePromptInterrupted(summary.id)
-        }
-      } catch (e: java.io.IOException) {
-        // 开新会话失败不该阻断对话：orchestrator 会在下次 run 时再尝试。
-        com.tom.rv2ide.ai.tool.api.ErrorLog.record("agent", "新建会话失败", e, null)
-      }
+    draftPending = true
+    draftProject = projectDir
+    if (projectDir != null && projectDir.isDirectory) {
+      workspace = projectDir
+      lastGitBranch = null
+      refreshGitBranch()
+      drawerCurrentCwd.value = projectDir.absolutePath
+      drawerFileHost.setWorkspace(projectDir)
     }
+    drawerActiveId.value = null
+    // 草稿没有运行中的会话：必须清掉上一个会话留下的运行态、停止键和排队提示，
+    // 否则新建会话会看起来「卡在处理中」——实际上旧会话在后台继续跑，但草稿本身空闲。
+    syncRunningUiForDisplayed()
+    inputBar.canForceStop = false
+    // 待办条是会话级的：草稿没有会话，不能还挂着上一个会话的任务清单。
+    refreshTodos()
+    // 重试卡片是视图级瞬时状态，属于上一个会话：进入草稿必须收掉，
+    // 否则空态底下会挂着「连接中断，N 秒后重试」的旧提示。
+    hideRetryCard()
+    updateEmptyState()
   }
 
   /**

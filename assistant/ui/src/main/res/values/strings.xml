@@ -46,6 +46,7 @@
   <string name="chat_input_hint">Describe what you need, and I\'ll help you write, modify, or explain code</string>
   <string name="chat_input_placeholder">Type a message to chat with AI…</string>
   <string name="chat_new_session">New Session</string>
+  <string name="chat_new_session_in_project">New session in %1$s</string>
   <string name="chat_no_models_hint">No models available, add one in "AI Vendors"</string>
   <string name="chat_no_remote_connection">Not connected to remote server</string>
   <string name="chat_no_sessions_hint">No sessions yet</string>

@@ -426,10 +426,6 @@ class ChatActivity : ComponentActivity() {
             // 会话列表。每次打开抽屉时重读磁盘，保证新建/删除后立即反映。
             var sessions by remember { mutableStateOf(listOf<SessionRow>()) }
 
-            // 「新建会话」时的目录选择框读的是 Activity 字段（见 newChatWorkspaces）：
-            // 它既要能被 Compose 读到、又要能被 newChat() 写入，因此做成字段。
-            @Suppress("UNUSED_EXPRESSION") newChatWorkspaces
-
             // 读一次刷新触发计数：设置页改了模型后返回，这里重新求值。
             // 必须在 modelLabel() 之前读——Compose 只让读过该状态的作用域重组。
             @Suppress("UNUSED_EXPRESSION") headerRefresh
@@ -603,7 +599,16 @@ class ChatActivity : ComponentActivity() {
                         openSession(row)
                         showDrawer = false
                       },
-                      onNewSession = { newChat() },
+                      onNewSession = {
+                        // 新建后回到对话页，默认落在当前工作区。
+                        showDrawer = false
+                        newChat()
+                      },
+                      onNewSessionInWorkspace = { path ->
+                        // 项目文件夹头的「+」：直接在该工作区开草稿（必要时重建 Activity）。
+                        showDrawer = false
+                        startNewChatIn(File(path))
+                      },
                       onDelete = { row ->
                         try {
                           conversationStore.delete(row.id)
@@ -670,20 +675,6 @@ class ChatActivity : ComponentActivity() {
                                 ?.let { androidx.compose.ui.graphics.Color(it) },
                     ),
             )
-
-            // ---- 新建会话：选择工作区 ----
-            // 多个候选目录时出现（见 newChat 的注释）。选中目录后切到草稿态。
-            newChatWorkspaces?.let { paths ->
-              com.assistant.ui.components.independent.NewSessionWorkspaceDialog(
-                  paths = paths,
-                  currentPath = workspace.absolutePath,
-                  onPick = { path ->
-                    newChatWorkspaces = null
-                    startNewChatIn(File(path))
-                  },
-                  onDismiss = { newChatWorkspaces = null },
-              )
-            }
 
             // ---- 上下文占用详情 ----
             if (showContextUsage) {
@@ -856,15 +847,6 @@ class ChatActivity : ComponentActivity() {
 
   /** 因本轮仍在运行而推迟的工作区切换（见 [maybeRebuildForWorkspaceChange]）。 */
   private var workspaceChangePending = false
-
-  /**
-   * 「新建会话」的目录选择框：非 null 时显示，元素是候选目录绝对路径。
-   *
-   * <p>做成 Activity 字段而不是 Compose 内的 `remember`：写入方在 [newChat]（普通
-   * 方法），读取方在 Compose 树里，局部状态两边够不着。用 Compose 状态是为了让
-   * 赋值能触发重组。
-   */
-  private var newChatWorkspaces by mutableStateOf<List<String>?>(null)
 
   /**
    * 「切工作区时必须打开这条会话」的待办（见 [openSession] / [recreateWithSession]）。
@@ -1050,26 +1032,14 @@ class ChatActivity : ComponentActivity() {
   }
 
   /**
-   * 新建对话。
+   * 新建对话：默认落在当前工作区，只把界面切到草稿态。
    *
-   * <p><b>与 ACS 对齐的两点</b>（见 `FloatingAssistantView.startNewConversation`）：
-   *
-   * 1. **不立刻落盘**，只把界面切到草稿态。会话在首次发送时才创建——否则每点一次
-   *    「+」就多一个空会话，列表很快被「新的对话」淹没（本 App 此前就是这样）。
-   * 2. **多工作区时先让用户选目录**：会话绑定哪个工作区决定了模型能改哪些文件，
-   *    猜错会写错地方。只有一个候选（就是当前工作区）时不弹窗，直接用它。
-   *
-   * <p>候选目录 = 当前工作区 + 已有会话出现过的工作区（去重）。这与抽屉里文件夹的
-   * 来源一致，用户看到的就是他真能用到的那些。
+   * 1. **不立刻落盘**，会话在首次发送时才创建——否则每点一次「+」就多一个空会话。
+   * 2. **不再弹目录选择框**（与 cc-haha 一致）：有当前工作区就直接用；想指定别的
+   *    项目，点抽屉里对应项目文件夹头的「+」（[startNewChatIn]）。
    */
   private fun newChat() {
     clearToDraft()
-    val candidates = selectableWorkspaces()
-    if (candidates.size <= 1) {
-      // 只有当前工作区：不用问，直接切成草稿（目录不变）。
-      return
-    }
-    newChatWorkspaces = candidates.map { it.absolutePath }
   }
 
   /**
@@ -1098,28 +1068,6 @@ class ChatActivity : ComponentActivity() {
   }
 
   /**
-   * 可选的会话工作区：当前工作区优先，其后是历史会话用过且仍存在的目录。
-   *
-   * <p>过滤掉不存在的目录：选了也访问不到，列出来只会让用户白点一次。
-   */
-  private fun selectableWorkspaces(): List<File> {
-    val current = workspace
-    val seen = linkedSetOf(current.absolutePath)
-    val result = mutableListOf(current)
-    for (row in loadSessions()) {
-      val path = row.workspacePath
-      if (path.isBlank() || !seen.add(path)) {
-        continue
-      }
-      val dir = File(path)
-      if (dir.isDirectory) {
-        result += dir
-      }
-    }
-    return result
-  }
-
-  /**
    * 在指定目录开一条新会话（草稿态）。
    *
    * <p>目标目录与当前工作区不同时走「改偏好 + recreate」——与设置页切换工作区、
@@ -1140,6 +1088,11 @@ class ChatActivity : ComponentActivity() {
     WorkspacePrefs.save(this, target)
     // 目标会话 id 不设：重建后落到草稿态（见 onCreate 的 wantedId 分支）。
     pendingSessionToOpen = null
+    // 还必须清掉内存里的会话 id：onSaveInstanceState 会把 conversationId 写进
+    // savedInstanceState，onCreate 的 wantedId 在 pendingSessionToOpen 为 null 时
+    // 回退到它，结果重建后打开的是**旧会话**，首条消息也会写进旧项目。
+    conversationId = null
+    currentTitle = "新的对话"
     recreate()
   }
 

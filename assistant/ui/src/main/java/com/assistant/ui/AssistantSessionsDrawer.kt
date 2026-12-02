@@ -71,6 +71,8 @@ fun AssistantSessionsDrawer(
     browser: WorkspaceBrowser?,
     onSelect: (SessionRow) -> Unit,
     onNewSession: () -> Unit,
+    /** 项目文件夹头上的「+」：在该工作区直接新建会话（不弹目录选择框）。 */
+    onNewSessionInWorkspace: (String) -> Unit = {},
     onDelete: (SessionRow) -> Unit,
     onRename: (SessionRow, String) -> Unit,
     onTogglePin: (SessionRow) -> Unit,
@@ -140,6 +142,9 @@ fun AssistantSessionsDrawer(
         agentStates = emptyMap<String, AgentUIState>(),
         awaitingPermissionSessionIds = emptySet(),
         onSelect = { onSelect(it.toRow()) },
+        // 抽屉顶部的「新建会话」：此前该回调传进来却没接到渲染层，入口实际不存在。
+        onNewChat = onNewSession,
+        onNewChatInFolder = onNewSessionInWorkspace,
         onDelete = { onDelete(it.toRow()) },
         onRename = { session, title -> onRename(session.toRow(), title) },
         onTogglePin = { onTogglePin(it.toRow()) },
