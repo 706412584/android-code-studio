@@ -974,7 +974,9 @@
 
   <string name="ndk_version_auto">NDK: Auto</string>
   <string name="native_error_title">NDK Required</string>
-  <string name="error_ndk_not_found_or_incompatible">No NDK installation found or it\'s incompatible. Please install NDK from IDE Settings.</string>
+  <string name="native_cmake_error_title">CMake Required</string>
+  <string name="error_ndk_not_found_or_incompatible">No usable NDK found. If it is already installed, run “Fix permissions” in IDE Settings → SDK Manager, or reinstall the arm64 build.</string>
+  <string name="error_ndk_incomplete">The installed NDK (%1$s) is incomplete: ndk-build or source.properties is missing. Please reinstall it from IDE Settings.</string>
   <string name="open_ide_cfg_msg">Open Settings</string>
   
   <!-- ATC Options Dialog -->

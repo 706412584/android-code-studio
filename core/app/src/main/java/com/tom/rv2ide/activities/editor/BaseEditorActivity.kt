@@ -1377,11 +1377,8 @@ override fun onApplySystemBarInsets(insets: Insets) {
     return roots.any { File(it, "Android.mk").exists() || File(it, "CMakeLists.txt").exists() }
   }
 
-  /** 不钉 NDK 版本：`ndk/<version>/ndk-build` 存在即可用（此前写死 28.2.13676358）。 */
-  private fun isNdkInstalled(): Boolean {
-    val versions = File(Environment.ANDROID_HOME, "ndk").listFiles() ?: return false
-    return versions.any { it.isDirectory && File(it, "ndk-build").isFile }
-  }
+  /** 不钉 NDK 版本：`ndk/<version>/ndk-build` 或 `source.properties` 存在即可用。 */
+  private fun isNdkInstalled(): Boolean = com.tom.rv2ide.utils.NdkUtils.isAnyInstalled()
 
   private fun showNdkNotInstalledDialog(context: Context, onDismiss: () -> Unit = {}) {
     MaterialAlertDialogBuilder(context)

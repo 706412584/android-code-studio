@@ -19,6 +19,7 @@ package com.tom.rv2ide.templates.android.etc.NativeCpp
 
 import com.tom.rv2ide.utils.Environment
 import com.tom.rv2ide.utils.GeneralFileUtils
+import com.tom.rv2ide.utils.NdkUtils
 import java.io.File
 import java.util.concurrent.TimeUnit
 
@@ -28,21 +29,15 @@ import java.util.concurrent.TimeUnit
 
 object Check {
 
-  /** Returns all installed NDK versions sorted from highest to lowest. */
-  fun getAllNdkVersions(): List<String> {
-    val ndkDir = File(Environment.HOME, "android-sdk/ndk")
-    if (!ndkDir.exists() || !ndkDir.isDirectory) return emptyList()
-
-    return GeneralFileUtils.listDirsInDirectory(ndkDir)
-        .map { it.name to versionStringToList(it.name) }
-        .filter { it.second.isNotEmpty() }
-        .sortedWith(
-            Comparator { a, b ->
-              compareVersionLists(b.second, a.second) // reversed for descending
-            }
-        )
-        .map { it.first }
-  }
+  /**
+   * Returns all installed NDK versions sorted from highest to lowest.
+   *
+   * <p>判据与构建期一致（见 [NdkUtils]）：目录里有 `ndk-build` 或 `source.properties`
+   * 就算已安装。此前还要求目录名能解析成版本号、并执行 `clang -v`，两者都会把
+   * 正常安装的 NDK 误判为「未安装」——ACS 的 android-native-kit 解压后可能保留
+   * `android-ndk-r28` 名字，而宿主 clang 在 Android 上本来就跑不了。
+   */
+  fun getAllNdkVersions(): List<String> = NdkUtils.installedVersions()
 
   /**
    * Returns the highest installed NDK version as a string, e.g. "27.3.13750724", or null if no NDK
@@ -94,27 +89,15 @@ object Check {
       getAllCMakeVersions().filter { validateCMakeVersion(it) == null }
 
   /** Checks if at least one NDK is installed. */
-  fun isAtLeastOneInstalled(): Boolean = getAllNdkVersions().isNotEmpty()
+  fun isAtLeastOneInstalled(): Boolean = NdkUtils.isAnyInstalled()
 
-  /** Validates a specific NDK version by running clang -v. */
-  fun validateNdkVersion(version: String): Boolean {
-    val ndkPath = File(Environment.HOME, "android-sdk/ndk/$version")
-    val clangPath = findClangExecutable(ndkPath) ?: return false
-
-    return try {
-      val process = ProcessBuilder(clangPath.absolutePath, "-v").redirectErrorStream(true).start()
-
-      if (!process.waitFor(10, TimeUnit.SECONDS)) {
-        process.destroy()
-        false
-      } else {
-        val output = process.inputStream.bufferedReader().readText()
-        process.exitValue() == 0 || output.contains("clang version")
-      }
-    } catch (e: Exception) {
-      false
-    }
-  }
+  /**
+   * Validates a specific NDK version by checking its directory structure.
+   *
+   * <p>不执行 clang：见 [NdkUtils] 的说明——Android 上无法运行宿主二进制，
+   * 执行检测只会制造「装了却提示未安装」的假象。
+   */
+  fun validateNdkVersion(version: String): Boolean = NdkUtils.isInstalled(version)
 
   /** Finds all CMake installations in android-sdk/cmake directory. */
   fun getAllCMakeVersions(): List<String> {
@@ -178,16 +161,5 @@ object Check {
       if (cmp != 0) return cmp
     }
     return v1.size.compareTo(v2.size)
-  }
-
-  /** Finds the clang binary inside the NDK directory. */
-  private fun findClangExecutable(ndkPath: File): File? {
-    val prebuiltDir = File(ndkPath, "toolchains/llvm/prebuilt")
-    if (!prebuiltDir.exists()) return null
-
-    prebuiltDir.walkTopDown().forEach { file ->
-      if (file.isFile && file.name == "clang") return file
-    }
-    return null
   }
 }

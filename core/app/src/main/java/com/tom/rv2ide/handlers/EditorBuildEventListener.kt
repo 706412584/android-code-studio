@@ -174,14 +174,12 @@ class EditorBuildEventListener : GradleBuildService.EventListener {
   /**
    * Check if NDK is installed.
    *
-   * <p>不钉版本号：SDK 管理器可以按需安装任意 NDK 版本，用户也可能自己放一个。只要
-   * `ndk/<version>/ndk-build` 存在就算可用。此前写死 28.2.13676358，装了 29 等新版本仍会
-   * 被判「未安装」，于是每次构建都弹一次「请安装 NDK」。
+   * <p>不钉版本号、也不执行 clang：只要 `ndk/<version>/ndk-build` 或 `source.properties`
+   * 存在就算可用。此前写死 28.2.13676358 会让装了 29 等新版本被判「未安装」；
+   * 而宿主 clang 在 Android 上本来就跑不了。判据统一在
+   * [com.tom.rv2ide.utils.NdkUtils]。
    */
-  private fun isNdkInstalled(): Boolean {
-    val versions = File(Environment.ANDROID_HOME, "ndk").listFiles() ?: return false
-    return versions.any { it.isDirectory && File(it, "ndk-build").isFile }
-  }
+  private fun isNdkInstalled(): Boolean = com.tom.rv2ide.utils.NdkUtils.isAnyInstalled()
 
   /** Show dialog when NDK is not installed but required */
   private fun showNdkNotInstalledDialog(context: Context, onDismiss: () -> Unit = {}) {

@@ -329,8 +329,11 @@ class AtcWizardDialog : BottomSheetDialogFragment() {
         showProgress("Checking NDK...", "Please wait while we validate your NDK installation.")
 
     CoroutineScope(Dispatchers.IO).launch {
-      val hasNdk = Check.isAtLeastOneInstalled()
-      val highestNdk = if (hasNdk) Check.getHighestNdkVersion() else null
+      // 实机排查「装了却提示未安装」：把 SDK/NDK 路径与每个目录的完整性打进日志。
+      com.tom.rv2ide.utils.NdkUtils.logState()
+      val installed = Check.getAllNdkVersions()
+      val hasNdk = installed.isNotEmpty()
+      val highestNdk = installed.firstOrNull()
       val isValid = highestNdk?.let { Check.validateNdkVersion(it) } ?: false
 
       // CMake 也一并校验。
@@ -349,16 +352,18 @@ class AtcWizardDialog : BottomSheetDialogFragment() {
               Options.OPT_CMAKE_VERSION != null ||
               Check.getHighestRunnableCMakeVersion() != null
 
+      android.util.Log.i(
+          "ACSNdk",
+          "native template: ndk=$highestNdk valid=$isValid useCmake=" +
+              "${Options.OPT_BUILD_SYSTEM_USE_CMAKE} selectedCmake=" +
+              "${Options.OPT_CMAKE_VERSION} cmakeOk=$cmakeOk")
+
       withContext(Dispatchers.Main) {
         progressDialog.dismiss()
 
         when {
           !hasNdk -> showNdkError(ctx, getString(R.string.error_ndk_not_found_or_incompatible))
-          !isValid ->
-              showNdkError(
-                  ctx,
-                  "The highest NDK version found ($highestNdk) is invalid or corrupted.",
-              )
+          !isValid -> showNdkError(ctx, getString(R.string.error_ndk_incomplete, highestNdk))
           !cmakeOk -> showCmakeError(ctx)
           else -> {
             Options.OPT_SELECTED_NDK_VERSION = highestNdk
@@ -386,7 +391,7 @@ class AtcWizardDialog : BottomSheetDialogFragment() {
               "架构不匹配。Android SDK 官方仓库的 CMake 只有 x86-64 构建，" +
               "arm64 设备需要安装本应用提供的 arm64 版本。"
         }
-    showAlert(getString(R.string.native_error_title), detail) {
+    showAlert(getString(R.string.native_cmake_error_title), detail) {
       startActivity(Intent(ctx, IDEConfigurations::class.java))
     }
   }

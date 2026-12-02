@@ -935,7 +935,9 @@
 
   <string name="ndk_version_auto">NDK：自动</string>
   <string name="native_error_title">需要 NDK</string>
-  <string name="error_ndk_not_found_or_incompatible">未找到 NDK 安装或不兼容。请从 IDE 设置安装 NDK。</string>
+  <string name="native_cmake_error_title">需要 CMake</string>
+  <string name="error_ndk_not_found_or_incompatible">未找到可用的 NDK。若已安装，请在 IDE 设置 → SDK 管理器里执行「修复权限」，或重新安装 arm64 版本。</string>
+  <string name="error_ndk_incomplete">已安装的 NDK（%1$s）不完整：缺少 ndk-build 或 source.properties。请在 IDE 设置中重新安装。</string>
   <string name="open_ide_cfg_msg">打开设置</string>
 
   <!-- ATC Options Dialog -->
