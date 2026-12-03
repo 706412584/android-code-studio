@@ -18,6 +18,7 @@
 package com.tom.rv2ide.utils;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import java.util.List;
@@ -74,8 +75,17 @@ public class JdkInstallerParseTest {
 
   @Test
   public void fallbackMatchesBootstrapSource() {
-    // 兜底列表是「查不到时的最后退路」，必须与自举源实测值一致（17/21）。
-    assertEquals(List.of("17", "21"), JdkInstaller.FALLBACK_VERSIONS);
+    // 兜底列表是「查不到时的最后退路」，必须与自举源实测值一致（17/21/25）。
+    assertEquals(List.of("17", "21", "25"), JdkInstaller.FALLBACK_VERSIONS);
+  }
+
+  @Test
+  public void jdk25PrefersMirrorOverApt() {
+    // 25 的 apt 自举源无候选包（实测 no installation candidate），必须镜像优先跳过 apt；
+    // 17/21 仍保持 apt 优先（镜像只做失败兜底）。
+    assertTrue(JdkMirror.prefersMirror("25"));
+    assertFalse(JdkMirror.prefersMirror("17"));
+    assertFalse(JdkMirror.prefersMirror("21"));
   }
 
   @Test

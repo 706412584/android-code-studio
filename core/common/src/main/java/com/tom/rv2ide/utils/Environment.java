@@ -97,8 +97,17 @@ public final class Environment {
 
         File java17Home = new File(PREFIX, "lib/jvm/java-17-openjdk");
         File java21Home = new File(PREFIX, "lib/jvm/java-21-openjdk");
+        File java25Home = new File(PREFIX, "lib/jvm/java-25-openjdk");
 
-        JAVA_HOME = java17Home.exists() ? java17Home : java21Home;
+        // 启动期的兜底选择，随后会被 BuildPreferences.javaHome 覆盖（见
+        // JdkDistributionProviderImpl）。17 优先保持既有工具链默认；25 仅作末位兜底。
+        if (java17Home.exists()) {
+            JAVA_HOME = java17Home;
+        } else if (java21Home.exists()) {
+            JAVA_HOME = java21Home;
+        } else {
+            JAVA_HOME = java25Home;
+        }
 
         JAVA = new File(JAVA_HOME, "bin/java");
         BASH_SHELL = new File(BIN_DIR, "bash");

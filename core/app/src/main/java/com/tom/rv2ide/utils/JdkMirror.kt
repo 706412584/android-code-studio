@@ -26,7 +26,8 @@ import java.util.concurrent.TimeUnit
  *
  * <p><b>包从哪来</b>：下载自上述 GitLab apt 源的官方 deb，原样上传到
  * `wu-yongchengsvip_admin/acs-apt-arm64` 的 `jdk-debs-v1` Release。JDK 21 的 deb
- * 为 105.6MB，超过 Gitee 单文件 100MB 上限，按 95MB 切为两卷，下载时顺序拼接。
+ * 为 105.6MB、JDK 25 的为 116.7MB，都超过 Gitee 单文件 100MB 上限，按 95MB
+ * 切为两卷，下载时顺序拼接。
  *
  * <p><b>为什么用 dpkg 而不是 apt</b>：apt 仍会去连同一个源；`dpkg -i` 只处理本地文件，
  * 依赖缺失时直接报出来（Termux 闭包里 JDK 的运行依赖已随首装就绪）。
@@ -62,6 +63,16 @@ object JdkMirror {
                           "$RELEASE_BASE/openjdk-21_21.0.8-1_aarch64.deb.part.01",
                       ),
               ),
+          "25" to
+              Package(
+                  fileName = "openjdk-25_25.0.5.1_aarch64.deb",
+                  sha256 = "8afbcab0c31a4f3d136b9a93327189885c0edc137fdb6e638bc65e19e4d405bc",
+                  partUrls =
+                      listOf(
+                          "$RELEASE_BASE/openjdk-25_25.0.5.1_aarch64.deb.part.00",
+                          "$RELEASE_BASE/openjdk-25_25.0.5.1_aarch64.deb.part.01",
+                      ),
+              ),
       )
 
   /**
@@ -69,6 +80,15 @@ object JdkMirror {
    */
   fun isAvailable(javaVersion: String): Boolean =
       Build.SUPPORTED_ABIS.firstOrNull() == "arm64-v8a" && PACKAGES.containsKey(javaVersion)
+
+  /**
+   * 该版本是否**镜像优先**（直接走 Gitee，不先试 apt）。
+   *
+   * <p>JDK 25 的 apt 自举源里没有候选包（实测 `E: Package 'openjdk-25' has no
+   * installation candidate`），先试 apt 只会白等一次仓库查询再回退。25 因此登记为
+   * 镜像优先；17/21 仍保持 apt 优先。纯函数（不碰 `Build`），可用 JVM 单测钉住。
+   */
+  @JvmStatic fun prefersMirror(javaVersion: String): Boolean = javaVersion == "25"
 
   /**
    * 镜像覆盖的大版本（升序）。

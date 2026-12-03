@@ -64,7 +64,7 @@ class JdkInstaller {
      *
      * <p>**只在运行时查询失败时用**（如 apt 索引还没建、仓库临时不可达）。
      */
-    @JvmField val FALLBACK_VERSIONS: List<String> = listOf("17", "21")
+    @JvmField val FALLBACK_VERSIONS: List<String> = listOf("17", "21", "25")
 
     /**
      * 从 **ACS 自举源**动态发现可安装的 JDK 大版本（升序），如 `["17", "21"]`。
@@ -199,6 +199,19 @@ class JdkInstaller {
       onOutput("JDK $javaVersion 已安装，无需重复安装。")
       return true
     }
+
+    // 镜像优先的版本（如 25）：apt 源里没有候选包，直接走 Gitee，避免白等一次查询。
+    if (JdkMirror.prefersMirror(javaVersion)) {
+      if (JdkMirror.isAvailable(javaVersion)) {
+        onOutput("JDK $javaVersion 按镜像优先策略安装（跳过 apt）…")
+        if (JdkMirror.install(javaVersion, onOutput)) return true
+        onOutput("[错误] 镜像安装失败（该版本未走 apt 回退）。")
+      } else {
+        onOutput("[错误] JDK $javaVersion 为镜像优先版本，但当前设备/镜像清单不可用。")
+      }
+      return false
+    }
+
     healBrokenPackages(onOutput)
     onOutput("正在安装 $pkg（走 Termux 的 apt，需要联网）…")
     val ok = apt(listOf("install", "-y", pkg), onOutput)
