@@ -200,4 +200,36 @@ public class CodeGraphInstallerTest {
     assertFalse("三项都不存在时应为未安装", CodeGraphInstaller.INSTANCE.isInstalled());
     assertEquals("缺少的包应被列出", 4, CodeGraphInstaller.INSTANCE.missingPackages().size());
   }
+
+  @Test
+  public void dpkgStatusParserRecognizesInstallState() {
+    String status =
+        "Package: libc++\nStatus: install ok installed\nVersion: 28c\n\n"
+            + "Package: nodejs-lts\nStatus: deinstall ok config-files\nVersion: 24.23.0\n\n"
+            + "Package: npm\nStatus: install ok installed\n\n";
+    assertTrue(
+        "install ok installed 应判为已装",
+        CodeGraphInstaller.parseDpkgStatusInstalled(status, "libc++"));
+    // dpkg -r 残留态：list 文件还在但包已卸载，必须判「未装」——否则镜像会跳过安装。
+    assertFalse(
+        "deinstall 残留态应判为未装", CodeGraphInstaller.parseDpkgStatusInstalled(status, "nodejs-lts"));
+    assertTrue(CodeGraphInstaller.parseDpkgStatusInstalled(status, "npm"));
+    assertFalse("不存在的包应为未装", CodeGraphInstaller.parseDpkgStatusInstalled(status, "git"));
+  }
+
+  @Test
+  public void dpkgStatusParserHandlesLastPackageWithoutTrailingBlank() {
+    // 文件末尾没有空行收尾的段落同样要能解析（构造器截断时会出现）。
+    String status = "Package: zlib\nStatus: install ok installed\nVersion: 1.4";
+    assertTrue(CodeGraphInstaller.parseDpkgStatusInstalled(status, "zlib"));
+  }
+
+  @Test
+  public void dpkgStatusParserIgnoresVersionLinesBeforeStatus() {
+    // 防御性：某些段落字段顺序不同（Version 在 Status 前）不应影响判定。
+    String status =
+        "Package: libicu\nArchitecture: aarch64\nVersion: 79.1\nStatus: install ok installed\n";
+    assertTrue(CodeGraphInstaller.parseDpkgStatusInstalled(status, "libicu"));
+    assertFalse(CodeGraphInstaller.parseDpkgStatusInstalled(status, "libicuuc"));
+  }
 }

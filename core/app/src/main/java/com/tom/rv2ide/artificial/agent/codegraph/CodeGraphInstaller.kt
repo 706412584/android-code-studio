@@ -18,6 +18,7 @@
 package com.tom.rv2ide.artificial.agent.codegraph
 
 import android.content.Context
+import androidx.annotation.VisibleForTesting
 import com.termux.shared.termux.TermuxConstants
 import java.io.File
 import java.io.FileInputStream
@@ -115,9 +116,62 @@ object CodeGraphInstaller {
    *
    * <p>判据是 `$PREFIX/var/lib/dpkg/info/<pkg>.list` 存在——这是 dpkg 自己的安装清单，
    * 比「二进制在不在」更准（nodejs 的二进制叫 `node`，与包名不同）。
+   *
+   * <p><b>`nodejs` 特判</b>：`nodejs-lts` 与 `nodejs` 是同一二进制的两种打包
+   * （都提供 `$PREFIX/bin/node`，且官方源 `Conflicts` 互斥），镜像 [NodeMirror] 装
+   * 的是 nodejs-lts——只认 `nodejs.list` 会把「镜像刚装好」继续判成缺依赖，安装
+   * 流程永远收不了尾。所以 `nodejs` 的「已装」= nodejs 或 nodejs-lts 任一在 dpkg
+   * 状态中为 installed。
    */
-  fun isPackageInstalled(pkg: String): Boolean =
-      File(prefixDir(), "var/lib/dpkg/info/$pkg.list").isFile
+  fun isPackageInstalled(pkg: String): Boolean {
+    if (pkg == "nodejs" && isDpkgStatusInstalled("nodejs-lts")) {
+      return true
+    }
+    return File(prefixDir(), "var/lib/dpkg/info/$pkg.list").isFile
+  }
+
+  /**
+   * dpkg status 里某包是否处于 `install ok installed`（而非 `deinstall` 残留态）。
+   *
+   * <p>为什么不能只看 `.list` 文件：`dpkg -r` 会把状态改成 `deinstall ok
+   * config-files` 但**保留 list 文件**——按文件判会把「已卸载只剩配置」当成已装，
+   * 镜像的已装跳过随之漏装（实测：nodejs-lts 卸载后 list 仍在）。本方法按段落
+   * 解析 status，只认 installed 状态。
+   */
+  @JvmStatic
+  fun isDpkgStatusInstalled(pkg: String): Boolean {
+    val status = File(prefixDir(), "var/lib/dpkg/status")
+    if (!status.isFile) return false
+    return try {
+      parseDpkgStatusInstalled(status.readText(), pkg)
+    } catch (_: Exception) {
+      false
+    }
+  }
+
+  /**
+   * [isDpkgStatusInstalled] 的纯解析部分：从 dpkg status 文本里判某包是否
+   * `install ok installed`。抽出来供 JVM 单测钉住（设备路径单测够不着）。
+   *
+   * <p>公开给 Java 单测用（Kotlin `internal` 对 Java 编译不可见）。
+   */
+  @JvmStatic
+  fun parseDpkgStatusInstalled(statusText: String, pkg: String): Boolean {
+    var inPkg = false
+    statusText.lineSequence().forEach { line ->
+      when {
+        line.startsWith("Package:") -> inPkg = line.substringAfter(':').trim() == pkg
+        inPkg && line.startsWith("Status:") -> {
+          val state = line.substringAfter(':').trim()
+          // 命中即返回（该段判完）：`install ok installed` 才算在装。
+          if (state == "install ok installed") return true
+          if (state.startsWith("deinstall") || state.startsWith("purge")) return false
+        }
+        // 段落结束（空行后新段由 Package: 开头重置 inPkg），这里不用处理
+      }
+    }
+    return false
+  }
 
   /** realpath 兜底补丁的文件名（放在 Termux home 下）。 */
   const val REALPATH_FIX_NAME = ".codegraph-realpath-fix.cjs"

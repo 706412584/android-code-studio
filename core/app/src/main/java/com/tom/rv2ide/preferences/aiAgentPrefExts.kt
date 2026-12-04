@@ -4131,9 +4131,20 @@ private class CodeGraphPreference(
       // 先查缺哪些 Termux 包：缺了就直接说清楚，别让用户等完 16MB 下载才发现跑不起来。
       val missing = CodeGraphInstaller.missingPackages()
       if (missing.isNotEmpty()) {
-        val result = manager.installTermuxPackages(missing)
+        // onOutput 会进对话框按钮文字：镜像兜底的进度行就地反馈，别让用户以为卡住。
+        val installLines = StringBuilder()
+        val result =
+            manager.installTermuxPackages(missing) { line ->
+              synchronized(installLines) { installLines.append(line).append('\n') }
+              CoroutineScope(Dispatchers.Main).launch {
+                button.text = line.take(40)
+              }
+            }
         if (!result.ok) {
-          val output = result.combined()
+          // 失败输出含 apt 原始输出与镜像兜底的行（installLines 收集），一起给用户看。
+          val aptOutput = result.combined()
+          val mirrorLines = synchronized(installLines) { installLines.toString() }
+          val output = if (mirrorLines.isBlank()) aptOutput else "$aptOutput\n$mirrorLines"
           val message =
               if (output.contains("timed out") || output.contains("Could not connect")) {
                 // 设备出网被拦时 apt 会超时。给出可执行的下一步，而不是笼统的「失败」。

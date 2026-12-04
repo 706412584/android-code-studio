@@ -197,10 +197,24 @@ class CodeGraphManager(private val context: Context) {
   /**
    * 安装缺失的 Termux 包。
    *
-   * <p>走 `apt-get install -y`。设备出网被拦时会失败——那时错误信息里会有
-   * `connection timed out`，调用方据此提示用户「先在终端里装好」而不是笼统报「安装失败」。
+   * <p>先走 `apt-get install -y`；**失败时降级 [NodeMirror]**（Gitee 镜像的
+   * nodejs 链 deb，路径已按本应用包名重打包）。这是 CodeGraph 依赖链唯一的
+   * 兜底：自举源实测 DNS 不可达时，apt 的网络错误之外用户原本没有任何出路。
+   *
+   * <p><b>apt 的「成功」必须复查磁盘</b>：源里的包清单过期/残缺时，apt 会打印
+   * `E: Unable to locate package nodejs` 却**退出码 0**（实测设备 2026-12-04，
+   * 源指向不存在的域名）。只看退出码会把「什么都没装」当成功返回，调用方拿不到
+   * 失败、镜像降级也不会触发。因此这里以 `CodeGraphInstaller.missingPackages()`
+   * 装后是否清空为准——这正是调用方真正关心的结果。
+   *
+   * <p>镜像装的是 nodejs-lts + libicu79 + npm，与 [CodeGraphInstaller.REQUIRED_PACKAGES]
+   * 不逐名对应（c-ares/libsqlite 随 bootstrap 就位、libicu 是 node 的 ABI 依赖）；
+   * 成功与否以「缺包清空 + node 二进制可执行」为准，而不是镜像逐包清单。
    */
-  suspend fun installTermuxPackages(packages: List<String>): CommandResult =
+  suspend fun installTermuxPackages(
+      packages: List<String>,
+      onOutput: (String) -> Unit = {},
+  ): CommandResult =
       withContext(Dispatchers.IO) {
         if (packages.isEmpty()) {
           return@withContext CommandResult(0, "", "", false)
@@ -210,7 +224,23 @@ class CodeGraphManager(private val context: Context) {
                 "export PATH=\"\$PREFIX/bin:\$PATH\"; " +
                 "export LD_LIBRARY_PATH=\"\$PREFIX/lib\"; " +
                 "apt-get install -y ${packages.joinToString(" ")}"
-        execRaw(script, null, APT_TIMEOUT_MS)
+        val apt = execRaw(script, null, APT_TIMEOUT_MS)
+        // 复查磁盘而不是退出码：见方法 KDoc 的「Unable to locate 却 rc=0」。
+        val aptWorked = apt.ok && CodeGraphInstaller.missingPackages().isEmpty()
+        // apt 真装上了，或镜像不可用（非 arm64 设备无路可走）→ 直接返回 apt 的结果。
+        if (aptWorked || !NodeMirror.isAvailable()) {
+          return@withContext apt
+        }
+
+        // apt 失败且镜像可用：降级 Gitee。apt 的原始输出一并转发，用户能看到两条路径。
+        onOutput("apt 安装失败，改用 Gitee 镜像…")
+        apt.combined().lineSequence().take(5).forEach { onOutput(it) }
+        val mirrorOk = NodeMirror.install(onOutput)
+        if (!mirrorOk) {
+          return@withContext CommandResult(
+              apt.exitCode, apt.stdout, apt.stderr + "\n[镜像] Gitee 兜底失败", apt.timedOut)
+        }
+        CommandResult(0, apt.stdout + "\n[镜像] nodejs 链已通过 Gitee 安装", "", false)
       }
 
   /**
