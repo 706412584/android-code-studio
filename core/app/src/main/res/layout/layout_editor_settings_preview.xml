@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  android:layout_width="match_parent"
+  android:layout_height="wrap_content"
+  android:paddingHorizontal="@dimen/acs_ui_page_padding"
+  android:paddingVertical="@dimen/acs_ui_space_sm">
+  <LinearLayout
+    android:id="@+id/settings_notice_surface"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:padding="@dimen/acs_ui_space_md">
+    <LinearLayout
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:gravity="center_vertical">
+      <TextView
+        android:id="@android:id/title"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:textAppearance="@style/acs_ui_text_caption" />
+      <TextView
+        android:id="@android:id/summary"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:textAppearance="@style/acs_ui_text_caption" />
+    </LinearLayout>
+    <TextView
+      android:id="@+id/settings_editor_code"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:layout_marginTop="8dp"
+      android:fontFamily="monospace"
+      android:text="@string/settings_editor_sample_code"
+      android:textColor="?attr/colorOnSurface" />
+  </LinearLayout>
+</FrameLayout>

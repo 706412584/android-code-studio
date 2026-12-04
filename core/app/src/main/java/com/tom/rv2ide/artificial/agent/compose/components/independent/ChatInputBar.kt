@@ -60,6 +60,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.platform.LocalContext
+import compose.icons.feathericons.Shield
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -230,6 +233,7 @@ internal fun ChatInputBar(
     tokenProgress: Float = 0f,
     tokenEstimated: Boolean = false,
     onContextUsageClick: (() -> Unit)? = null,
+    onPermissionClick: () -> Unit,
     todoItems: List<ParsedTodoItem> = emptyList(),
     sessionId: String = "",
     onTodoExpandedChange: (Boolean) -> Unit = {},
@@ -239,6 +243,21 @@ internal fun ChatInputBar(
     isScrolling: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val permissionPrefs = remember(context) { context.getSharedPreferences("ai_agent_tools", android.content.Context.MODE_PRIVATE) }
+    var permissionMode by remember(permissionPrefs) { mutableStateOf(permissionPrefs.getString("permission_mode", "confirm")) }
+    DisposableEffect(permissionPrefs) {
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
+            if (key == "permission_mode") permissionMode = prefs.getString(key, "confirm")
+        }
+        permissionPrefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { permissionPrefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    val permissionLabel = stringResource(when (permissionMode) {
+        "auto" -> R.string.ai_assistant_permission_auto
+        "readonly" -> R.string.ai_assistant_permission_readonly
+        else -> R.string.ai_assistant_permission_confirm
+    })
     val value = fieldValue.text
     val inputFieldValue = fieldValue
     val onValueChange: (String) -> Unit = { onFieldValueChange(TextFieldValue(it, TextRange(it.length))) }
@@ -396,6 +415,21 @@ internal fun ChatInputBar(
                 )
             }
 
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                androidx.compose.material3.TextButton(onClick = onPermissionClick) {
+                    Icon(FeatherIcons.Shield, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(Spacing.xs))
+                    Text(permissionLabel, style = MaterialTheme.typography.labelMedium)
+                }
+                Spacer(Modifier.weight(1f))
+                onContextUsageClick?.let { openUsage ->
+                    androidx.compose.material3.TextButton(onClick = openUsage) {
+                        Text(stringResource(com.tom.rv2ide.R.string.settings_assistant_context),
+                            style = MaterialTheme.typography.labelMedium)
+                        ContextUsageButton(tokenProgress, tokenEstimated)
+                    }
+                }
+            }
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -548,9 +582,6 @@ internal fun ChatInputBar(
                     )
                 }
                 val actions: @Composable () -> Unit = {
-                    onContextUsageClick?.let { openUsage ->
-                        ContextUsageButton(tokenProgress, tokenEstimated, onClick = openUsage)
-                    }
                     UploadIconButton(!isBusy, FeatherIcons.Plus, stringResource(R.string.chat_add_attachment),
                         onClick = { showAttachmentSheet = true })
                     val optimizeLabel = stringResource(if (onCancelOptimize != null)
@@ -579,7 +610,7 @@ internal fun ChatInputBar(
                         (reasoningWidth + ComposerSelectorHorizontalPadding * 2 + ComposerSelectorChevronGap + 12.dp).coerceAtLeast(48.dp)
                 }
                 BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = Spacing.xs, vertical = Spacing.xs)) {
-                    val actionWidth = TOOLBAR_ACTION_SLOT * (if (onContextUsageClick != null) 4 else 3)
+                    val actionWidth = TOOLBAR_ACTION_SLOT * 3
                     val splitRows = maxWidth < selectorWidth + actionWidth
                     if (splitRows) {
                         Column {
@@ -760,7 +791,6 @@ private fun FullScreenInputDialog(
 internal fun ContextUsageButton(
     progress: Float,
     estimated: Boolean,
-    onClick: () -> Unit,
 ) {
     val clamped = progress.coerceIn(0f, 1f)
     val percent = (clamped * 100).toInt()
@@ -781,8 +811,6 @@ internal fun ContextUsageButton(
     Box(
         modifier =
             Modifier.size(TOOLBAR_ACTION_SLOT)
-                .clip(androidx.compose.foundation.shape.CircleShape)
-                .clickable(onClick = onClick)
                 .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {

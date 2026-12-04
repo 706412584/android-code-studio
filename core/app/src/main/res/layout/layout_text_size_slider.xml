@@ -10,6 +10,16 @@
   android:paddingEnd="16dp"
   android:paddingBottom="8dp">
 
+  <TextView
+    android:id="@+id/sample"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:minHeight="80dp"
+    android:gravity="center_vertical"
+    android:fontFamily="monospace"
+    android:text="@string/settings_editor_sample_code"
+    android:textColor="?attr/colorOnSurface" />
+
   <com.google.android.material.slider.Slider
     android:id="@+id/slider"
     android:layout_width="match_parent"

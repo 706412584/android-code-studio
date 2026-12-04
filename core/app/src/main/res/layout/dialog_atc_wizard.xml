@@ -1,278 +1,411 @@
 <?xml version="1.0" encoding="utf-8"?>
 <layout xmlns:android="http://schemas.android.com/apk/res/android"
   xmlns:app="http://schemas.android.com/apk/res-auto">
-
   <LinearLayout
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:orientation="vertical">
-
-  <androidx.core.widget.NestedScrollView
-    android:id="@+id/wizardScroll"
-    android:layout_width="match_parent"
-    android:layout_height="0dp"
-    android:layout_weight="1"
-    android:fillViewport="true"
-    android:scrollbars="vertical">
+    android:orientation="vertical"
+    android:background="?attr/colorSurface">
 
     <LinearLayout
-      android:id="@+id/wizardContainer"
       android:layout_width="match_parent"
       android:layout_height="wrap_content"
-      android:orientation="vertical"
-      android:paddingHorizontal="@dimen/acs_ui_page_padding"
-      android:paddingTop="@dimen/acs_ui_page_padding"
-      android:paddingBottom="@dimen/acs_ui_space_lg">
-
-      <!-- Page 1: Template Selection -->
-      <LinearLayout
-        android:id="@+id/pageTemplates"
-        android:layout_width="match_parent"
+      android:gravity="center_vertical"
+      android:paddingHorizontal="8dp">
+      <com.google.android.material.button.MaterialButton
+        android:id="@+id/wizardBack"
+        style="@style/Widget.Material3.Button.IconButton"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:contentDescription="@string/back"
+        app:icon="@drawable/ic_arrow_back" />
+      <TextView
+        android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:orientation="vertical">
+        android:layout_weight="1"
+        android:text="@string/new_project"
+        android:textAppearance="@style/acs_ui_text_section" />
+    </LinearLayout>
 
-        <TextView
-          android:layout_width="match_parent"
-          android:layout_height="wrap_content"
-          android:text="@string/choose_template"
-          android:textAppearance="@style/acs_ui_text_title"
-          android:accessibilityHeading="true"
-          android:layout_marginBottom="16dp" />
+    <LinearLayout
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:gravity="center_vertical"
+      android:paddingHorizontal="@dimen/acs_ui_page_padding">
+      <com.google.android.material.button.MaterialButton
+        android:id="@+id/stepTemplates"
+        style="@style/acs_ui_button_text"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:text="@string/atc_step_templates" />
+      <View
+        android:layout_width="20dp"
+        android:layout_height="1dp"
+        android:background="?attr/colorOutlineVariant" />
+      <com.google.android.material.button.MaterialButton
+        android:id="@+id/stepOptions"
+        style="@style/acs_ui_button_text"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:enabled="false"
+        android:text="@string/atc_step_options" />
+    </LinearLayout>
 
-        <androidx.recyclerview.widget.RecyclerView
-          android:id="@+id/templatesGrid"
-          android:layout_width="match_parent"
-          android:layout_height="wrap_content"
-          android:nestedScrollingEnabled="false" />
-      </LinearLayout>
-
-      <!-- Page 2: Options -->
+    <androidx.core.widget.NestedScrollView
+      android:id="@+id/wizardScroll"
+      android:layout_width="match_parent"
+      android:layout_height="0dp"
+      android:layout_weight="1"
+      android:fillViewport="true"
+      android:scrollbars="vertical">
       <LinearLayout
-        android:id="@+id/pageOptions"
+        android:id="@+id/wizardContainer"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:visibility="gone">
+        android:paddingHorizontal="@dimen/acs_ui_page_padding"
+        android:paddingBottom="@dimen/acs_ui_space_lg">
 
-        <TextView
+        <LinearLayout
+          android:id="@+id/pageTemplates"
           android:layout_width="match_parent"
           android:layout_height="wrap_content"
-          android:text="@string/project_configuration"
-          android:textAppearance="@style/acs_ui_text_title"
-          android:accessibilityHeading="true"
-          android:layout_marginBottom="16dp" />
-
-        <com.google.android.material.textfield.TextInputLayout
-          android:id="@+id/projectNameLayout"
-          style="@style/acs_ui_input"
-          android:layout_width="match_parent"
-          android:layout_height="wrap_content"
-          android:layout_marginTop="8dp"
-          android:layout_marginBottom="8dp"
-          android:hint="@string/atc_project_directory_name">
-
-          <com.google.android.material.textfield.TextInputEditText
-            android:id="@+id/projectNameInput"
+          android:orientation="vertical">
+          <com.google.android.material.textfield.TextInputLayout
+            style="@style/Widget.Material3.TextInputLayout.FilledBox"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:inputType="text" />
-        </com.google.android.material.textfield.TextInputLayout>
-
-        <com.google.android.material.textfield.TextInputLayout
-          android:id="@+id/appDisplayNameLayout"
-          style="@style/acs_ui_input"
-          android:layout_width="match_parent"
-          android:layout_height="wrap_content"
-          android:layout_marginTop="8dp"
-          android:layout_marginBottom="8dp"
-          android:hint="@string/atc_app_display_name">
-
-          <com.google.android.material.textfield.TextInputEditText
-            android:id="@+id/appDisplayNameInput"
+            android:hint="@string/atc_search_templates"
+            app:boxBackgroundColor="?attr/colorSurfaceContainerLow"
+            app:boxCornerRadiusTopStart="12dp"
+            app:boxCornerRadiusTopEnd="12dp"
+            app:boxCornerRadiusBottomStart="12dp"
+            app:boxCornerRadiusBottomEnd="12dp"
+            app:boxStrokeWidth="0dp"
+            app:endIconMode="clear_text">
+            <com.google.android.material.textfield.TextInputEditText
+              android:id="@+id/templateSearch"
+              android:layout_width="match_parent"
+              android:layout_height="wrap_content"
+              android:inputType="text|textNoSuggestions"
+              android:singleLine="true" />
+          </com.google.android.material.textfield.TextInputLayout>
+          <HorizontalScrollView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:inputType="text" />
-        </com.google.android.material.textfield.TextInputLayout>
-
-        <com.google.android.material.textfield.TextInputLayout
-          android:id="@+id/packageNameLayout"
-          style="@style/acs_ui_input"
-          android:layout_width="match_parent"
-          android:layout_height="wrap_content"
-          android:layout_marginTop="8dp"
-          android:layout_marginBottom="8dp"
-          android:hint="@string/package_name">
-
-          <com.google.android.material.textfield.TextInputEditText
-            android:id="@+id/packageNameInput"
+            android:scrollbars="none">
+            <com.google.android.material.chip.ChipGroup
+              android:id="@+id/templateCategories"
+              android:layout_width="wrap_content"
+              android:layout_height="wrap_content"
+              app:singleLine="true"
+              app:singleSelection="true"
+              app:selectionRequired="true"
+              app:checkedChip="@id/categoryAll">
+              <com.google.android.material.chip.Chip
+                android:id="@+id/categoryAll"
+                style="@style/Widget.Material3.Chip.Filter"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/atc_category_all" />
+              <com.google.android.material.chip.Chip
+                android:id="@+id/categoryAndroid"
+                style="@style/Widget.Material3.Chip.Filter"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/atc_category_android" />
+              <com.google.android.material.chip.Chip
+                android:id="@+id/categoryNative"
+                style="@style/Widget.Material3.Chip.Filter"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/atc_category_native" />
+              <com.google.android.material.chip.Chip
+                android:id="@+id/categoryCross"
+                style="@style/Widget.Material3.Chip.Filter"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/atc_category_cross" />
+            </com.google.android.material.chip.ChipGroup>
+          </HorizontalScrollView>
+          <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/templatesGrid"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:inputType="text|textNoSuggestions" />
-        </com.google.android.material.textfield.TextInputLayout>
-
-        <com.google.android.material.textfield.TextInputLayout
-          android:id="@+id/saveLocationLayout"
-          style="@style/acs_ui_input"
-          android:layout_width="match_parent"
-          android:layout_height="wrap_content"
-          android:layout_marginTop="8dp"
-          android:layout_marginBottom="8dp"
-          android:hint="@string/project_location"
-          app:endIconMode="custom"
-          app:endIconDrawable="@drawable/ic_folder"
-          app:endIconContentDescription="@string/browse">
-
-          <com.google.android.material.textfield.TextInputEditText
-            android:id="@+id/saveLocationInput"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content" />
-        </com.google.android.material.textfield.TextInputLayout>
-
-        <com.google.android.material.textfield.TextInputLayout
-          android:layout_width="match_parent"
-          android:layout_height="wrap_content"
-          android:layout_marginTop="8dp"
-          android:layout_marginBottom="8dp"
-          android:hint="@string/language"
-          style="@style/acs_ui_input_dropdown">
-
-          <com.google.android.material.textfield.MaterialAutoCompleteTextView
-            android:id="@+id/languageInput"
+            android:nestedScrollingEnabled="false" />
+          <TextView
+            android:id="@+id/templatesEmpty"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:inputType="none"
-            android:focusable="false" />
-        </com.google.android.material.textfield.TextInputLayout>
+            android:padding="24dp"
+            android:gravity="center"
+            android:text="@string/atc_templates_empty"
+            android:textAppearance="@style/acs_ui_text_body"
+            android:visibility="gone" />
+          <com.google.android.material.button.MaterialButton
+            android:id="@+id/resetTemplates"
+            style="@style/acs_ui_button_text"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:text="@string/atc_clear_filters"
+            android:visibility="gone" />
+        </LinearLayout>
 
-        <com.google.android.material.textfield.TextInputLayout
+        <LinearLayout
+          android:id="@+id/pageOptions"
           android:layout_width="match_parent"
           android:layout_height="wrap_content"
-          android:layout_marginTop="8dp"
-          android:layout_marginBottom="8dp"
-          android:hint="@string/minimum_sdk"
-          style="@style/acs_ui_input_dropdown">
-
-          <com.google.android.material.textfield.MaterialAutoCompleteTextView
-            android:id="@+id/minSdkInput"
+          android:orientation="vertical"
+          android:visibility="gone">
+          <LinearLayout
+            android:id="@+id/selectedTemplateSurface"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:inputType="none"
-            android:focusable="false" />
-        </com.google.android.material.textfield.TextInputLayout>
-
-        <!-- compileSdk：只列设备**已安装**的 platforms（选未装的会让构建报找不到平台）。
-             默认 36（BakLava），与模板长期行为一致。 -->
-        <com.google.android.material.textfield.TextInputLayout
-          android:id="@+id/compileSdkInputLayout"
-          android:layout_width="match_parent"
-          android:layout_height="wrap_content"
-          android:layout_marginTop="8dp"
-          android:layout_marginBottom="8dp"
-          android:hint="@string/compile_sdk_version"
-          style="@style/acs_ui_input_dropdown">
-
-          <com.google.android.material.textfield.MaterialAutoCompleteTextView
-            android:id="@+id/compileSdkInput"
+            android:gravity="center_vertical"
+            android:padding="12dp">
+            <LinearLayout
+              android:layout_width="0dp"
+              android:layout_height="wrap_content"
+              android:layout_weight="1"
+              android:orientation="vertical">
+              <TextView
+                android:id="@+id/selectedTemplateTitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:textAppearance="@style/acs_ui_text_body"
+                android:textStyle="bold" />
+              <TextView
+                android:id="@+id/selectedTemplateDescription"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:maxLines="2"
+                android:ellipsize="end"
+                android:textAppearance="@style/acs_ui_text_caption" />
+            </LinearLayout>
+            <com.google.android.material.button.MaterialButton
+              android:id="@+id/changeTemplate"
+              style="@style/acs_ui_button_text"
+              android:layout_width="wrap_content"
+              android:layout_height="wrap_content"
+              android:text="@string/atc_change_template" />
+          </LinearLayout>
+          <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:inputType="none"
-            android:focusable="false" />
-        </com.google.android.material.textfield.TextInputLayout>
-
-        <com.google.android.material.textfield.TextInputLayout
-          android:id="@+id/nativeLanguageInputLayout"
-          android:layout_width="match_parent"
-          android:layout_height="wrap_content"
-          android:visibility="gone"
-          android:layout_marginTop="8dp"
-          android:layout_marginBottom="8dp"
-          android:hint="@string/native_language"
-          style="@style/acs_ui_input_dropdown">
-
-          <com.google.android.material.textfield.MaterialAutoCompleteTextView
-            android:id="@+id/nativeLanguageInput"
+            android:paddingTop="16dp"
+            android:paddingBottom="4dp"
+            android:text="@string/atc_project_basics"
+            android:textColor="?attr/colorPrimary"
+            android:textAppearance="@style/acs_ui_text_caption"
+            android:accessibilityHeading="true" />
+          <com.google.android.material.textfield.TextInputLayout
+            android:id="@+id/projectNameLayout"
+            style="@style/acs_ui_input"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:inputType="none"
-            android:focusable="false" />
-        </com.google.android.material.textfield.TextInputLayout>
+            android:layout_marginTop="8dp"
+            android:hint="@string/atc_project_directory_name">
+            <com.google.android.material.textfield.TextInputEditText
+              android:id="@+id/projectNameInput"
+              android:layout_width="match_parent"
+              android:layout_height="wrap_content"
+              android:inputType="text|textNoSuggestions"
+              android:singleLine="true" />
+          </com.google.android.material.textfield.TextInputLayout>
+          <com.google.android.material.textfield.TextInputLayout
+            android:id="@+id/appDisplayNameLayout"
+            style="@style/acs_ui_input"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:hint="@string/atc_app_display_name">
+            <com.google.android.material.textfield.TextInputEditText
+              android:id="@+id/appDisplayNameInput"
+              android:layout_width="match_parent"
+              android:layout_height="wrap_content"
+              android:inputType="text"
+              android:singleLine="true" />
+          </com.google.android.material.textfield.TextInputLayout>
+          <com.google.android.material.textfield.TextInputLayout
+            android:id="@+id/packageNameLayout"
+            style="@style/acs_ui_input"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:hint="@string/package_name">
+            <com.google.android.material.textfield.TextInputEditText
+              android:id="@+id/packageNameInput"
+              android:layout_width="match_parent"
+              android:layout_height="wrap_content"
+              android:inputType="text|textNoSuggestions"
+              android:singleLine="true" />
+          </com.google.android.material.textfield.TextInputLayout>
+          <com.google.android.material.textfield.TextInputLayout
+            android:id="@+id/saveLocationLayout"
+            style="@style/acs_ui_input"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:hint="@string/project_location"
+            app:endIconMode="custom"
+            app:endIconDrawable="@drawable/ic_folder"
+            app:endIconContentDescription="@string/browse">
+            <com.google.android.material.textfield.TextInputEditText
+              android:id="@+id/saveLocationInput"
+              android:layout_width="match_parent"
+              android:layout_height="wrap_content"
+              android:inputType="text|textNoSuggestions" />
+          </com.google.android.material.textfield.TextInputLayout>
+          <com.google.android.material.textfield.TextInputLayout
+            style="@style/acs_ui_input_dropdown"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:hint="@string/language">
+            <com.google.android.material.textfield.MaterialAutoCompleteTextView
+              android:id="@+id/languageInput"
+              android:layout_width="match_parent"
+              android:layout_height="wrap_content"
+              android:inputType="none"
+              android:focusable="false" />
+          </com.google.android.material.textfield.TextInputLayout>
 
-        <com.google.android.material.button.MaterialButton
-          android:id="@+id/ndkVersionButton"
-          android:layout_width="match_parent"
-          android:layout_height="wrap_content"
-          android:layout_marginTop="8dp"
-          android:layout_marginBottom="8dp"
-          android:visibility="gone"
-          android:text="@string/ndk_version_auto"
-          style="@style/Widget.Material3.Button.OutlinedButton"
-          app:icon="@drawable/ic_settings"
-          app:iconGravity="start" />
-
-        <com.google.android.material.materialswitch.MaterialSwitch
-          android:id="@+id/useKtsSwitch"
-          android:layout_width="match_parent"
-          android:layout_height="wrap_content"
-          android:layout_marginTop="8dp"
-          android:layout_marginBottom="8dp"
-          android:checked="false"
-          android:text="@string/use_gradle_kotlin_dsl" />
-          
-        <com.google.android.material.materialswitch.MaterialSwitch
-          android:id="@+id/useCMakeSwitch"
-          android:layout_width="match_parent"
-          android:layout_height="wrap_content"
-          android:layout_marginTop="8dp"
-          android:visibility="gone"
-          android:layout_marginBottom="8dp"
-          android:checked="true"
-          android:text="@string/use_cmake" />
-
-        <com.google.android.material.button.MaterialButton
-          android:id="@+id/cmakeVersionButton"
-          android:layout_width="match_parent"
-          android:layout_height="wrap_content"
-          android:layout_marginTop="8dp"
-          android:layout_marginBottom="8dp"
-          android:visibility="gone"
-          android:text="@string/native_cmake_version_auto"
-          style="@style/Widget.Material3.Button.OutlinedButton"
-          app:icon="@drawable/ic_settings"
-          app:iconGravity="start" />
-
+          <com.google.android.material.button.MaterialButton
+            android:id="@+id/buildOptionsHeader"
+            style="@style/acs_ui_button_text"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:gravity="start|center_vertical"
+            android:text="@string/atc_build_options"
+            app:icon="@drawable/ic_chevron_right"
+            app:iconGravity="end" />
+          <LinearLayout
+            android:id="@+id/buildOptionsBody"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:visibility="gone">
+            <com.google.android.material.textfield.TextInputLayout
+              style="@style/acs_ui_input_dropdown"
+              android:layout_width="match_parent"
+              android:layout_height="wrap_content"
+              android:layout_marginTop="8dp"
+              android:hint="@string/minimum_sdk">
+              <com.google.android.material.textfield.MaterialAutoCompleteTextView
+                android:id="@+id/minSdkInput"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:inputType="none"
+                android:focusable="false" />
+            </com.google.android.material.textfield.TextInputLayout>
+            <com.google.android.material.textfield.TextInputLayout
+              android:id="@+id/compileSdkInputLayout"
+              style="@style/acs_ui_input_dropdown"
+              android:layout_width="match_parent"
+              android:layout_height="wrap_content"
+              android:layout_marginTop="8dp"
+              android:hint="@string/compile_sdk_version">
+              <com.google.android.material.textfield.MaterialAutoCompleteTextView
+                android:id="@+id/compileSdkInput"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:inputType="none"
+                android:focusable="false" />
+            </com.google.android.material.textfield.TextInputLayout>
+            <com.google.android.material.materialswitch.MaterialSwitch
+              android:id="@+id/useKtsSwitch"
+              android:layout_width="match_parent"
+              android:layout_height="wrap_content"
+              android:minHeight="48dp"
+              android:text="@string/use_gradle_kotlin_dsl" />
+            <com.google.android.material.textfield.TextInputLayout
+              android:id="@+id/nativeLanguageInputLayout"
+              style="@style/acs_ui_input_dropdown"
+              android:layout_width="match_parent"
+              android:layout_height="wrap_content"
+              android:layout_marginTop="8dp"
+              android:visibility="gone"
+              android:hint="@string/native_language">
+              <com.google.android.material.textfield.MaterialAutoCompleteTextView
+                android:id="@+id/nativeLanguageInput"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:inputType="none"
+                android:focusable="false" />
+            </com.google.android.material.textfield.TextInputLayout>
+            <com.google.android.material.button.MaterialButton
+              android:id="@+id/ndkVersionButton"
+              style="@style/Widget.Material3.Button.OutlinedButton"
+              android:layout_width="match_parent"
+              android:layout_height="wrap_content"
+              android:visibility="gone"
+              android:text="@string/ndk_version_auto" />
+            <com.google.android.material.materialswitch.MaterialSwitch
+              android:id="@+id/useCMakeSwitch"
+              android:layout_width="match_parent"
+              android:layout_height="wrap_content"
+              android:minHeight="48dp"
+              android:visibility="gone"
+              android:text="@string/use_cmake" />
+            <com.google.android.material.button.MaterialButton
+              android:id="@+id/cmakeVersionButton"
+              style="@style/Widget.Material3.Button.OutlinedButton"
+              android:layout_width="match_parent"
+              android:layout_height="wrap_content"
+              android:visibility="gone"
+              android:text="@string/native_cmake_version_auto" />
+          </LinearLayout>
+        </LinearLayout>
       </LinearLayout>
+    </androidx.core.widget.NestedScrollView>
 
+    <LinearLayout
+      android:id="@+id/templateActions"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:paddingHorizontal="@dimen/acs_ui_page_padding"
+      android:paddingVertical="8dp"
+      android:gravity="center_vertical">
+      <TextView
+        android:id="@+id/selectionTitle"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:text="@string/atc_select_one_template"
+        android:textAppearance="@style/acs_ui_text_caption" />
+      <com.google.android.material.button.MaterialButton
+        android:id="@+id/nextButton"
+        style="@style/acs_ui_button_primary"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:enabled="false"
+        android:text="@string/atc_next_step" />
     </LinearLayout>
-  </androidx.core.widget.NestedScrollView>
-
-  <LinearLayout
-    android:id="@+id/wizardActions"
-    android:layout_width="match_parent"
-    android:layout_height="wrap_content"
-    android:paddingHorizontal="@dimen/acs_ui_page_padding"
-    android:paddingVertical="@dimen/acs_ui_space_sm"
-    android:gravity="end|center_vertical"
-    android:orientation="horizontal"
-    android:visibility="gone">
-
-    <com.google.android.material.button.MaterialButton
-      android:id="@+id/backButton"
-      style="@style/acs_ui_button_text"
-      android:layout_width="0dp"
+    <LinearLayout
+      android:id="@+id/wizardActions"
+      android:layout_width="match_parent"
       android:layout_height="wrap_content"
-      android:layout_weight="1"
-      android:text="@string/back"
-      android:visibility="gone" />
-
-    <com.google.android.material.button.MaterialButton
-      android:id="@+id/createButton"
-      style="@style/acs_ui_button_primary"
-      android:layout_width="0dp"
-      android:layout_height="wrap_content"
-      android:layout_weight="1"
-      android:layout_marginStart="@dimen/acs_ui_space_sm"
-      android:text="@string/create"
-      android:visibility="gone" />
-  </LinearLayout>
+      android:paddingHorizontal="@dimen/acs_ui_page_padding"
+      android:paddingVertical="8dp"
+      android:gravity="end|center_vertical"
+      android:visibility="gone">
+      <com.google.android.material.button.MaterialButton
+        android:id="@+id/backButton"
+        style="@style/acs_ui_button_text"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:text="@string/atc_previous_step" />
+      <com.google.android.material.button.MaterialButton
+        android:id="@+id/createButton"
+        style="@style/acs_ui_button_primary"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="@string/create" />
+    </LinearLayout>
   </LinearLayout>
 </layout>

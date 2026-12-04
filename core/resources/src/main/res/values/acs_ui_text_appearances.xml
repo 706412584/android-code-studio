@@ -17,6 +17,14 @@
     <item name="android:letterSpacing">0</item>
     <item name="android:textColor">?attr/colorOnSurface</item>
   </style>
+  <style name="acs_ui_text_settings_body" parent="acs_ui_text_body">
+    <item name="fontFamily">sans-serif</item>
+    <item name="android:fontFamily">sans-serif</item>
+  </style>
+  <style name="acs_ui_text_settings_caption" parent="acs_ui_text_caption">
+    <item name="fontFamily">sans-serif</item>
+    <item name="android:fontFamily">sans-serif</item>
+  </style>
   <style name="acs_ui_text_button" parent="TextAppearance.Material3.LabelLarge">
     <item name="android:textSize">@dimen/acs_ui_body_size</item>
     <item name="android:letterSpacing">0</item>

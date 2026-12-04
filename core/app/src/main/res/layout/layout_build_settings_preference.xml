@@ -32,15 +32,18 @@
       android:id="@android:id/title"
       android:layout_width="match_parent"
       android:layout_height="wrap_content"
-      android:fontFamily="sans-serif-medium"
-      android:textAppearance="@style/acs_ui_text_body"
-      android:textStyle="bold" />
+      android:fontFamily="sans-serif"
+      android:textAppearance="@style/acs_ui_text_settings_body"
+      android:textStyle="normal"
+      app:fontFamily="sans-serif" />
     <TextView
       android:id="@android:id/summary"
       android:layout_width="match_parent"
       android:layout_height="wrap_content"
       android:layout_marginTop="2dp"
-      android:textAppearance="@style/acs_ui_text_caption" />
+      android:fontFamily="sans-serif"
+      android:textAppearance="@style/acs_ui_text_settings_caption"
+      app:fontFamily="sans-serif" />
   </LinearLayout>
 
   <FrameLayout

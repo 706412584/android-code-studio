@@ -1265,6 +1265,8 @@ class FloatingAssistantView(
     // 恢复正式会话：未发送的草稿作废。
     draftPending = false
     draftProject = null
+    drawerActiveId.value = id
+    reloadConversations()
     // 记录正在显示的会话：后台会话事件据此被过滤掉。
     // 早先这里在 adapter.itemCount > 0 时整体 return，把「订阅」也一并跳过了——
     // 那种视图显示着会话却收不到任何事件（见上方 KDoc）。回放可以跳过，
@@ -3843,6 +3845,7 @@ class FloatingAssistantView(
             tokenProgress = bridge.tokenProgress,
             tokenEstimated = bridge.tokenEstimated,
             onContextUsageClick = if (bridge.contextWindowSize > 0) ::showContextUsage else null,
+            onPermissionClick = ::showPermissionPicker,
             todoItems = bridge.todoItems,
             sessionId = displayedConversationId ?: "",
         )
@@ -4002,6 +4005,9 @@ class FloatingAssistantView(
             workspaceTitle = path?.let { cwd -> File(cwd).name.ifEmpty { cwd } }
                 ?: context.getString(com.tom.rv2ide.R.string.acs_ui_assistant_no_project),
             workspacePath = path,
+            sessionTitle = drawerSessions.value.firstOrNull { it.id == drawerActiveId.value }?.title
+                ?: context.getString(string.ai_assistant_title),
+            onOpenSettings = ::openAssistantSettings,
             modelConfiguration = {
               val bridge = inputBar
               ModelSelector(

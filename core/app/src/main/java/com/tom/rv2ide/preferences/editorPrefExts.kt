@@ -67,40 +67,90 @@ class EditorPreferencesScreen(
 ) : IPreferenceScreen() {
 
   init {
-    addPreference(LSPPreferencesScreen())
-    addPreference(CommonConfigurations())
-    addPreference(JavaCodeConfigurations())
-    addPreference(XMLPreferencesScreen())
+    addPreference(EditorSamplePreference())
+    addPreference(EditorTextOptions())
+    addPreference(EditorEditingOptions())
+    addPreference(EditorLanguageOptions())
+    addPreference(EditorMoreOptions())
   }
 }
 
 @Parcelize
-private class CommonConfigurations(
-    override val key: String = "idepref_editor_common",
-    override val title: Int = string.idepref_editor_category_common,
+private class EditorSamplePreference(
+    override val key: String = "idepref_editor_preview",
+    override val title: Int = R.string.settings_editor_preview,
+) : SimplePreference() {
+  override fun onCreateView(context: android.content.Context): Preference =
+      super.onCreateView(context).apply { summary = fontSizeLabel(EditorPreferences.fontSize) }
+}
+
+@Parcelize
+private class EditorTextOptions(
+    override val key: String = "idepref_editor_text",
+    override val title: Int = R.string.settings_editor_text,
     override val children: List<IPreference> = mutableListOf(),
 ) : IPreferenceGroup() {
-
   init {
     addPreference(TextSize())
-    addPreference(TabSize())
+    addPreference(UseCustomFont(title = R.string.settings_editor_font))
     addPreference(ColorSchemePreference())
-    addPreference(NonPrintablePaintingFlags())
-    addPreference(FontLigatures())
-    addPreference(AutoSaveTwo())
-    addPreference(keyboardSuggestions())
-    addPreference(UseCustomFont())
-    addPreference(UseSoftTab())
-    addPreference(WordWrap())
-    addPreference(UseMagnifier())
-    addPreference(UseICU())
-    addPreference(AutoSave())
-    addPreference(VisibiblePasswordFlag())
-    addPreference(DeleteEmptyLines())
-    addPreference(DeleteTabs())
-    addPreference(StickyScrollEnabled())
-    addPreference(PinLineNumbersEnabled())
-    addPreference(CompletionsMatchLower())
+  }
+}
+
+@Parcelize
+private class EditorEditingOptions(
+    override val key: String = "idepref_editor_editing",
+    override val title: Int = R.string.settings_editor_editing,
+    override val children: List<IPreference> = mutableListOf(),
+) : IPreferenceGroup() {
+  init {
+    addPreference(TabSize(icon = null))
+    addPreference(UseSoftTab(summary = null, icon = null))
+    addPreference(WordWrap(summary = null, icon = null))
+    addPreference(AutoSaveTwo(summary = R.string.settings_editor_autosave_summary, icon = null))
+    addPreference(AutoSave(summary = R.string.settings_editor_close_save_summary, icon = null))
+  }
+}
+
+@Parcelize
+private class EditorLanguageOptions(
+    override val key: String = "idepref_editor_languages",
+    override val title: Int = R.string.settings_editor_languages,
+    override val children: List<IPreference> = mutableListOf(),
+) : IPreferenceGroup() {
+  init {
+    addPreference(LSPPreferencesScreen().children.single())
+    addPreference(EditorJavaScreen())
+    addPreference(XMLPreferencesScreen().children.single())
+  }
+}
+
+@Parcelize
+private class EditorJavaScreen(
+    override val key: String = "idepref_editor_java_page",
+    override val title: Int = string.idepref_editor_category_java,
+    override val summary: Int? = R.string.settings_editor_java_summary,
+    override val children: List<IPreference> = JavaCodeConfigurations().children,
+) : IPreferenceScreen()
+
+@Parcelize
+private class EditorMoreOptions(
+    override val key: String = "idepref_editor_more",
+    override val title: Int = R.string.settings_editor_more,
+    override val children: List<IPreference> = mutableListOf(),
+) : IPreferenceGroup() {
+  init {
+    addPreference(NonPrintablePaintingFlags(icon = null))
+    addPreference(FontLigatures(summary = null, icon = null))
+    addPreference(keyboardSuggestions(summary = null, icon = null))
+    addPreference(UseMagnifier(summary = null, icon = null))
+    addPreference(UseICU(icon = null))
+    addPreference(VisibiblePasswordFlag(icon = null))
+    addPreference(DeleteEmptyLines(icon = null))
+    addPreference(DeleteTabs(icon = null))
+    addPreference(StickyScrollEnabled(icon = null))
+    addPreference(PinLineNumbersEnabled(icon = null))
+    addPreference(CompletionsMatchLower(icon = null))
   }
 }
 
@@ -114,32 +164,31 @@ private class TextSize(
     override val dialogMessage: Int? = string.msg_editor_font_size,
 ) : DialogPreference() {
 
+  override fun onCreateView(context: android.content.Context): Preference =
+      super.onCreateView(context).apply { summary = fontSizeLabel(EditorPreferences.fontSize) }
+
   override fun onConfigureDialog(preference: Preference, dialog: MaterialAlertDialogBuilder) {
     val binding = LayoutTextSizeSliderBinding.inflate(LayoutInflater.from(preference.context))
-    var size = EditorPreferences.fontSize
-    if (size < 6 || size > 32) {
-      size = 14f
-    }
-    changeTextSize(binding, size)
-    binding.slider.setLabelFormatter { it.toString() }
+    binding.slider.value = EditorPreferences.fontSize.takeIf { it.isFinite() && it in 6f..32f }
+        ?.let { kotlin.math.round(it) } ?: 14f
+    binding.slider.setLabelFormatter(::fontSizeLabel)
+    binding.sample.textSize = binding.slider.value
+    binding.slider.addOnChangeListener { _, value, _ -> binding.sample.textSize = value }
 
+    fun applySize(size: Float) {
+      EditorPreferences.fontSize = size
+      preference.summary = fontSizeLabel(size)
+      preference.preferenceManager.preferenceScreen
+          .findPreference<Preference>("idepref_editor_preview")?.summary = fontSizeLabel(size)
+    }
     dialog.setView(binding.root)
-    dialog.setPositiveButton(android.R.string.ok) { iface, _ ->
-      iface.dismiss()
-      changeTextSize(binding, binding.slider.value)
-    }
+    dialog.setPositiveButton(android.R.string.ok) { _, _ -> applySize(binding.slider.value) }
     dialog.setNegativeButton(android.R.string.cancel, null)
-    dialog.setNeutralButton(string.reset) { iface, _ ->
-      iface.dismiss()
-      changeTextSize(binding, 14f)
-    }
-  }
-
-  private fun changeTextSize(binding: LayoutTextSizeSliderBinding, size: Float) {
-    EditorPreferences.fontSize = size
-    binding.slider.value = size
+    dialog.setNeutralButton(string.reset) { _, _ -> applySize(14f) }
   }
 }
+
+private fun fontSizeLabel(size: Float): String = "${java.text.DecimalFormat("0.#").format(size)} sp"
 
 @Parcelize
 private class FontLigatures(
@@ -218,6 +267,9 @@ private class TabSize(
 
   @IgnoredOnParcel private val tabSizes = intArrayOf(2, 4, 6, 8)
 
+  override fun onCreateView(context: android.content.Context): Preference =
+      super.onCreateView(context).apply { summary = context.getString(R.string.settings_editor_tab_value, EditorPreferences.tabSize) }
+
   override fun getEntries(preference: Preference): Array<PreferenceChoices.Entry> {
     val currentTabSize = EditorPreferences.tabSize
     return Array(tabSizes.size) { index ->
@@ -235,6 +287,7 @@ private class TabSize(
       position: Int,
   ) {
     EditorPreferences.tabSize = (entry?.data as? Int?) ?: 4
+    preference.summary = preference.context.getString(R.string.settings_editor_tab_value, EditorPreferences.tabSize)
   }
 }
 
@@ -249,6 +302,12 @@ private class ColorSchemePreference(
   @IgnoredOnParcel override val dialogCancellable = true
 
   @IgnoredOnParcel private val schemes = IDEColorSchemeProvider.list()
+
+  override fun onCreateView(context: android.content.Context): Preference =
+      super.onCreateView(context).apply {
+        summary = schemes.firstOrNull { it.key == EditorPreferences.colorScheme }?.name
+            ?: EditorPreferences.colorScheme
+      }
 
   override fun getEntries(preference: Preference): Array<PreferenceChoices.Entry> {
     val currentColorScheme = EditorPreferences.colorScheme
@@ -267,6 +326,8 @@ private class ColorSchemePreference(
       position: Int,
   ) {
     EditorPreferences.colorScheme = (entry?.data as? IDEColorScheme?)?.key ?: DEFAULT_COLOR_SCHEME
+    preference.summary = schemes.firstOrNull { it.key == EditorPreferences.colorScheme }?.name
+        ?: EditorPreferences.colorScheme
   }
 }
 
@@ -375,6 +436,12 @@ private class UseCustomFont(
 
   @IgnoredOnParcel override val dialogCancellable = true
 
+  override fun onCreateView(context: android.content.Context): Preference =
+      super.onCreateView(context).apply {
+        summary = EditorPreferences.selectedCustomFont?.takeIf { it.isNotBlank() }
+            ?.substringBeforeLast(".") ?: "JetBrains Mono"
+      }
+
   override fun getEntries(preference: Preference): Array<PreferenceChoices.Entry> {
     val fontDir = File("${Environment.HOME}/.androidide/ui")
     val fontFiles = fontDir.listFiles { file ->
@@ -432,6 +499,8 @@ private class UseCustomFont(
         Toast.makeText(preference.context, "Font selected: ${entry.label}", Toast.LENGTH_SHORT).show()
       }
     }
+    preference.summary = EditorPreferences.selectedCustomFont?.takeIf { it.isNotBlank() }
+        ?.substringBeforeLast(".") ?: "JetBrains Mono"
   }
 
   private fun openFontPicker(preference: Preference) {

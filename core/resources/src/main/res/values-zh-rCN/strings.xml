@@ -58,7 +58,7 @@
   <string name="updater_browser_error">打开浏览器时出错</string>
 
   <!-- AI Agent Gemini -->
-  <string name="ai_agent_title">AI 助手</string>
+  <string name="ai_agent_title">小栈</string>
   <string name="ai_assistant_thinking_running">思考中…</string>
   <string name="ai_assistant_thinking_done">思考过程</string>
   <string name="ai_assistant_working">处理中…</string>
@@ -81,8 +81,8 @@
   <string name="ai_agent_send">发送</string>
   <string name="ai_agent_settings">设置</string>
   <string name="ai_agent_instructions">输入您的请求，人工智能将为您生成代码。确保在设置中配置您的 Gemini API 密钥。</string>
-  <string name="ai_agent_enable">启用AI代理</string>
-  <string name="ai_agent_enable_summary">启用 AI 编程助手</string>
+  <string name="ai_agent_enable">启用小栈</string>
+  <string name="ai_agent_enable_summary">读写代码、执行命令与辅助构建</string>
   <string name="ai_agent_api_key">Gemini API 密钥</string>
   <string name="ai_agent_api_key_summary">输入您的 Google Gemini API 密钥以使用 AI 功能</string>
   <string name="ai_agent_api_key_dialog_title">输入 Gemini API 密钥</string>
@@ -90,7 +90,7 @@
   <!-- AI Agent：工具调用循环 -->
   <string name="ai_agent_tooling_group_title">工具与权限</string>
 
-  <!-- AI 助手设置的二级页 -->
+  <!--小栈设置的二级页 -->
   <string name="ai_agent_page_providers_title">服务商与密钥</string>
   <string name="ai_agent_providers_title">服务商</string>
   <string name="ai_agent_providers_summary">增删改服务商；每个服务商各有一份密钥</string>
@@ -429,7 +429,7 @@
   <string name="ai_agent_codegraph_title">CodeGraph 索引</string>
   <string name="ai_agent_codegraph_summary">给助手用的语义代码索引（可选）</string>
 
-  <!-- 应用外系统悬浮入口（设置 → AI 助手 → 能力） -->
+  <!-- 应用外系统悬浮入口（设置 →小栈 → 能力） -->
   <string name="ai_agent_overlay_title">悬浮到其它应用之上</string>
   <string name="ai_agent_overlay_summary">把助手作为系统悬浮窗显示在其它应用之上</string>
   <string name="ai_agent_overlay_need_permission">需要「显示在其他应用上层」权限——点击去授予</string>
@@ -437,20 +437,20 @@
   <string name="ai_agent_overlay_on">悬浮中——点击关闭</string>
   <string name="ai_agent_overlay_no_settings">本设备没有「显示在其他应用上层」设置页</string>
 
-  <!-- AI 运行期保活（前台服务 + wakelock，设置 → AI 助手 → 高级） -->
+  <!-- AI 运行期保活（前台服务 + wakelock，设置 →小栈 → 高级） -->
   <string name="ai_agent_run_channel">AI 运行中</string>
-  <string name="ai_agent_run_channel_desc">息屏后保持 AI 助手继续工作</string>
+  <string name="ai_agent_run_channel_desc">息屏后保持小栈继续工作</string>
   <string name="ai_agent_run_notification">AI 正在工作——点「停止」可中断</string>
   <string name="ai_agent_run_stop">停止</string>
   <string name="ai_agent_battery_title">息屏后继续运行</string>
-  <string name="ai_agent_battery_summary">把本应用加入电池优化白名单，息屏后 AI 助手仍能继续工作</string>
+  <string name="ai_agent_battery_summary">把本应用加入电池优化白名单，息屏后小栈仍能继续工作</string>
   <string name="ai_agent_battery_disabled">已加入白名单——息屏后 AI 可继续运行</string>
   <string name="ai_agent_battery_off">未加入白名单——点击去设置</string>
   <string name="ai_agent_battery_no_settings">本设备没有电池优化设置页</string>
 
-  <!-- 无障碍服务（AI 免 Shizuku 操作屏幕；设置 → AI 助手 → 工具） -->
+  <!-- 无障碍服务（AI 免 Shizuku 操作屏幕；设置 →小栈 → 工具） -->
   <string name="acs_a11y_service_label">AndroidCS 无障碍</string>
-  <string name="acs_a11y_service_description">让 AI 助手读屏与操作界面：读取界面元素、截图、点击与滑动——无需 Shizuku/adb 权限。</string>
+  <string name="acs_a11y_service_description">让小栈读屏与操作界面：读取界面元素、截图、点击与滑动——无需 Shizuku/adb 权限。</string>
   <string name="acs_a11y_service_summary">允许 AndroidCS 读取屏幕内容并执行手势</string>
   <string name="ai_agent_a11y_title">无障碍（免 Shizuku 操作屏幕）</string>
   <string name="ai_agent_a11y_summary">让 AI 无需 Shizuku 即可读屏、点击与滑动；需先在系统设置里开启本应用的无障碍服务。</string>
@@ -636,9 +636,9 @@
   <!-- 折叠态进度提示：步骤数 -->
   <string name="ai_assistant_tool_step_count">%1$d 步</string>
 
-  <!-- 主界面悬浮 AI 助手 -->
-  <string name="ai_assistant_open">打开 AI 助手</string>
-  <string name="ai_assistant_title">AI 助手</string>
+  <!-- 主界面悬浮小栈 -->
+  <string name="ai_assistant_open">打开小栈</string>
+  <string name="ai_assistant_title">小栈</string>
   <string name="ai_assistant_side">侧栏</string>
   <string name="ai_assistant_fullscreen">全屏</string>
   <string name="ai_assistant_fullscreen_hint">长按进入沉浸式全屏</string>
@@ -1773,7 +1773,7 @@
   <string name="msg_emptyview_buildoutput">"构建应用或运行任务以在此处查看其构建输出。"</string>
   <string name="msg_codeaction_failed">无法执行代码操作</string>
   <string name="idepref_devOptions_enableLogsender_title">启用 LogSender</string>
-  <string name="idepref_devOptions_enableLogsender_summary">构建时自动注入日志库，应用日志会显示在此处；AI 助手优先使用该通道（无需 adb/Shizuku 权限）。仅对启用后重新构建的应用生效。</string>
+  <string name="idepref_devOptions_enableLogsender_summary">构建时自动注入日志库，应用日志会显示在此处；小栈优先使用该通道（无需 adb/Shizuku 权限）。仅对启用后重新构建的应用生效。</string>
   <string name="title_build_variants">构建变体</string>
   <string name="title_apply">应用</string>
   <string name="title_discard">放弃</string>
@@ -1951,7 +1951,7 @@
   <string name="signing_password_title">密钥库密码</string>
   <string name="signing_password_format">密钥库密码：%1$s</string>
   <string name="signing_key_password_format">私钥密码：%1$s</string>
-  <string name="signing_password_hint">密码以明文保存在应用私有目录，请勿转发给不可信的人；备份密钥库时要把密码一起记下来。通过 AI 助手生成的密钥库用的是随机密码，只能在这里查看。</string>
+  <string name="signing_password_hint">密码以明文保存在应用私有目录，请勿转发给不可信的人；备份密钥库时要把密码一起记下来。通过小栈生成的密钥库用的是随机密码，只能在这里查看。</string>
   <string name="signing_copy_action">复制</string>
   <string name="signing_password_copied">密码已复制</string>
   <string name="idepref_aapt2_title">内置 aapt2</string>
@@ -2124,7 +2124,7 @@
   <string name="ai_assistant_image_next">下一张</string>
   <!-- 全屏图集的计数器，例如「2 / 3」。 -->
   <string name="ai_assistant_image_counter">%1$d / %2$d</string>
-  <string name="sidebar_assistant_title">AI 助手</string>
+  <string name="sidebar_assistant_title">小栈</string>
   <string name="common_save">保存</string>
   <string name="common_cancel">取消</string>
   <string name="common_ok">确定</string>
@@ -2212,7 +2212,7 @@
   <string name="chat_connecting_remote">正在连接远程服务器…</string>
   <string name="chat_remote_connect_failed">远程服务器连接失败，请检查设置</string>
   <string name="chat_no_remote_connection">未连接远程服务器</string>
-  <string name="chat_placeholder">有什么可以帮你的？</string>
+  <string name="chat_placeholder">和小栈一起，从这里开始</string>
   <string name="chat_input_hint">描述你的需求，我来帮你编写、修改或解释代码</string>
   <string name="scheduled_tasks_due">等待执行</string>
   <string name="scheduled_tasks_pill_countdown">%1$d 分钟后</string>
@@ -2294,7 +2294,7 @@
   <string name="session_group_last_7_days">7天内</string>
   <string name="session_group_last_30_days">30天内</string>
   <string name="session_group_month_format">yyyy年M月</string>
-  <string name="chat_input_placeholder">输入消息，与 AI 对话…</string>
+  <string name="chat_input_placeholder">描述任务，或输入 / 查看命令</string>
   <string name="chat_queue_hint">AI 正在处理中，回车发送将自动排队</string>
   <string name="chat_input_expand">展开输入框</string>
   <string name="chat_input_fullscreen_title">全屏输入</string>

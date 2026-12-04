@@ -89,6 +89,7 @@ import compose.icons.feathericons.Maximize2
 import compose.icons.feathericons.Menu
 import compose.icons.feathericons.Minimize2
 import compose.icons.feathericons.Plus
+import compose.icons.feathericons.Settings
 import compose.icons.feathericons.Terminal
 
 /**
@@ -140,6 +141,8 @@ internal fun ChatHeader(
     onNavigateToGit: (() -> Unit)?,
     workspaceTitle: String,
     workspacePath: String?,
+    sessionTitle: String,
+    onOpenSettings: () -> Unit,
     modelConfiguration: @Composable RowScope.() -> Unit,
     connectionState: ConnectionState? = null,
     showMenuButton: Boolean = true,
@@ -173,15 +176,22 @@ internal fun ChatHeader(
                 val compact = maxWidth < 480.dp
                 val overflowNewChat = maxWidth < 360.dp || (onHeaderDrag != null && compact)
                 var showTools by remember(compact, workspacePath) { mutableStateOf(false) }
+                Column {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.xs),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.xs, vertical = Spacing.xs),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (showMenuButton) {
                         HeaderIconButton(FeatherIcons.Menu, stringResource(R.string.chat_open_sidebar),
                             onOpenDrawer, Modifier.onboardingTarget(OnboardingStep.OPEN_SIDEBAR))
                     }
-                    modelConfiguration()
+                    Column(Modifier.weight(1f).padding(horizontal = Spacing.xs)) {
+                        Text(sessionTitle, style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(workspaceTitle, style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                     if (onHeaderDrag != null) {
                         // 独立的命中区，不与模型选择、用量和按钮抢手势。
                         val drag by rememberUpdatedState(onHeaderDrag)
@@ -215,6 +225,12 @@ internal fun ChatHeader(
                         HeaderIconButton(if (toggleMode == HeaderToggleMode.ENTER_FULLSCREEN) FeatherIcons.Maximize2 else FeatherIcons.Minimize2,
                             stringResource(label), onToggle)
                     }
+                }
+                Row(Modifier.fillMaxWidth().padding(start = Spacing.md, end = Spacing.xs),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    modelConfiguration()
+                    HeaderIconButton(FeatherIcons.Settings, stringResource(R.string.ai_agent_settings), onOpenSettings)
+                }
                 }
                 if (showTools) {
                     HeaderToolsSheet(

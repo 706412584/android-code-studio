@@ -88,18 +88,28 @@ import com.tom.rv2ide.resources.R as ResourcesR
  * 颜色全部取自当前主题的语义槽位（不写死 hex），因此四套预设 + 深色模式 + 莫奈取色
  * 都能自动适配；深色下的色阶关系由 `copy(alpha)` 叠在主题表面上得到，与浅色同构。
  */
+internal data class ChatMessageAppearance(
+    val textScale: Float,
+    val cardScale: Float,
+    val textColor: Color,
+)
+
+internal val LocalChatAppearance = androidx.compose.runtime.staticCompositionLocalOf {
+    ChatMessageAppearance(1f, 1f, Color.Unspecified)
+}
+
 internal object ChatStyle {
     /** 细线/描边宽度：扁平风格里唯一的分隔手段。 */
     val hairline = 1.dp
 
     /** 用户药丸圆角。 */
-    val bubbleCorner = 14.dp
+    val bubbleCorner: Dp @Composable get() = 14.dp * LocalChatAppearance.current.cardScale
 
     /** 代码卡/差异卡圆角。 */
-    val cardCorner = 10.dp
+    val cardCorner: Dp @Composable get() = 10.dp * LocalChatAppearance.current.cardScale
 
     /** 行内小面板（指令、结果）圆角。 */
-    val panelCorner = 8.dp
+    val panelCorner: Dp @Composable get() = 8.dp * LocalChatAppearance.current.cardScale
 
     /** 工具行最小高度：保证指腹可点，布局紧凑不松散。 */
     val toolRowMinHeight = 32.dp
@@ -353,7 +363,8 @@ internal fun ChatMonoPanel(
             .fillMaxWidth()
             .clip(RoundedCornerShape(ChatStyle.panelCorner))
             .background(chatMutedSurfaceColor())
-            .padding(horizontal = Spacing.sm, vertical = Spacing.sm)
+            .padding(horizontal = Spacing.sm * LocalChatAppearance.current.cardScale,
+                vertical = Spacing.sm * LocalChatAppearance.current.cardScale)
     ) {
         content()
     }

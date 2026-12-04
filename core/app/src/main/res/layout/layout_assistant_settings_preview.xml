@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  android:layout_width="match_parent"
+  android:layout_height="wrap_content"
+  android:orientation="vertical"
+  android:paddingHorizontal="@dimen/acs_ui_page_padding"
+  android:paddingVertical="@dimen/acs_ui_space_sm">
+  <TextView
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:text="@string/settings_assistant_message_preview"
+    android:textAppearance="@style/acs_ui_text_caption" />
+  <androidx.compose.ui.platform.ComposeView
+    android:id="@+id/assistant_settings_preview"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginTop="8dp" />
+  <TextView
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginTop="8dp"
+    android:text="@string/settings_assistant_theme_scope"
+    android:textAppearance="@style/acs_ui_text_caption" />
+</LinearLayout>

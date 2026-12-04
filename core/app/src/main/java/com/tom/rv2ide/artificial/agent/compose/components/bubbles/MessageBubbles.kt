@@ -82,6 +82,7 @@ import com.tom.rv2ide.artificial.agent.compose.components.style.ChatHairline
 import com.tom.rv2ide.artificial.agent.compose.components.style.ChatMetaText
 import com.tom.rv2ide.artificial.agent.compose.components.style.ChatMonoPanel
 import com.tom.rv2ide.artificial.agent.compose.components.style.ChatStyle
+import com.tom.rv2ide.artificial.agent.compose.components.style.LocalChatAppearance
 import com.tom.rv2ide.artificial.agent.compose.components.style.chatMutedSurfaceColor
 import com.tom.rv2ide.artificial.agent.compose.components.style.chatUserBubbleColor
 import com.tom.rv2ide.artificial.agent.compose.components.style.chatUserBubbleTextColor
@@ -250,6 +251,8 @@ internal fun AgentMessageItem(
      *  这一排按钮，随时能复制或回退自己发的话；助手消息只挂最新一条，避免历史回复下面吊满
      *  重复按钮把聊天记录割碎。时间戳与用量、耗时属于信息，不受它控制。 */
     showActions: Boolean = false,
+    /** 设置页静态预览隐藏用户消息操作，正常对话保持可操作。 */
+    showUserActions: Boolean = true,
     liveOutput: String? = null,
     markdownCache: MarkdownRenderCache? = null,
     onRewindClick: ((String) -> Unit)? = null,
@@ -458,7 +461,9 @@ internal fun AgentMessageItem(
                                 ) {
                                     MarkdownContent(
                                         text = contentSlice ?: message.content,
-                                        color = MaterialTheme.colorScheme.onSurface,
+                                        color = LocalChatAppearance.current.textColor.let {
+                                            if (it == Color.Unspecified) MaterialTheme.colorScheme.onSurface else it
+                                        },
                                         modifier = Modifier.fillMaxWidth(),
                                         cache = markdownCache,
                                     )
@@ -497,8 +502,9 @@ internal fun AgentMessageItem(
                     formatCacheHitRate(it.inputTokens, it.cachedInputTokens)
                 }
                 val durationText = taskDurationMs?.let { formatTaskDuration(it) }
-                val hasMeta = isUser || tokenStats != null || cacheHitRate != null || durationText != null
-                val actionsVisible = isUser || showActions
+                val hasMeta = (isUser && message.timestamp > 0L) || tokenStats != null ||
+                    cacheHitRate != null || durationText != null
+                val actionsVisible = (isUser && showUserActions) || showActions
                 if ((hasContent || hasAttachments) && message.role != MessageRole.TOOL && isChunkFooter &&
                     (actionsVisible || hasMeta)
                 ) {
@@ -992,6 +998,9 @@ private fun UserBubble(
             message.content, quotes)
     }
     val hasQuote = segments.any { it is com.tom.rv2ide.artificial.agent.compose.components.independent.MessageSegment.Quote }
+    val appearance = LocalChatAppearance.current
+    val bubblePadding = Modifier.padding(horizontal = Spacing.md * appearance.cardScale, vertical = Spacing.sm * appearance.cardScale)
+    val textStyle = MaterialTheme.typography.bodyMedium.copy(lineHeight = 20.sp * appearance.textScale)
     Surface(
         shape = RoundedCornerShape(ChatStyle.bubbleCorner),
         color = chatUserBubbleColor(),
@@ -1008,11 +1017,11 @@ private fun UserBubble(
                     Text(
                         text = message.content,
                         color = chatUserBubbleTextColor(),
-                        style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 20.sp),
-                        modifier = Modifier.padding(horizontal = Spacing.md, vertical = Spacing.sm)
+                        style = textStyle,
+                        modifier = bubblePadding
                     )
                 } else {
-                    Column(modifier = Modifier.padding(horizontal = Spacing.md, vertical = Spacing.sm)) {
+                    Column(modifier = bubblePadding) {
                         var first = true
                         segments.forEach { seg ->
                             when (seg) {
@@ -1028,7 +1037,7 @@ private fun UserBubble(
                                         Text(
                                             text = bodyText,
                                             color = chatUserBubbleTextColor(),
-                                            style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 20.sp),
+                                            style = textStyle,
                                         )
                                         first = false
                                     }

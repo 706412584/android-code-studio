@@ -92,11 +92,45 @@ class AIAgentPreferencesScreen(
     // children 重新构造，init 再跑一遍就会把这四项重复追加。只有 children 为空
     // （真正的新建）时才填充。
     if (children.isEmpty()) {
+      addPreference(AIAgentEnabled())
+      addPreference(CurrentAssistantModelPreference())
       addPreference(ProvidersPage())
       addPreference(ToolsPage())
       addPreference(CapabilitiesPage())
       addPreference(AdvancedPage())
+      addPreference(AssistantAppearancePreference())
     }
+  }
+}
+
+@Parcelize
+private class CurrentAssistantModelPreference(
+    override val key: String = "idepref_assistant_current_model",
+    override val title: Int = R.string.settings_assistant_current_model,
+    override val summary: Int? = null,
+) : SimplePreference() {
+  override fun onCreateView(context: Context): Preference = super.onCreateView(context).apply {
+    summary = com.tom.rv2ide.artificial.agent.AssistantModelPicker.summaryLabel(context)
+    isPersistent = false
+  }
+
+  override fun onPreferenceClick(preference: Preference): Boolean {
+    com.tom.rv2ide.artificial.agent.AssistantModelPicker.show(preference.context, onChanged = {
+      preference.summary = com.tom.rv2ide.artificial.agent.AssistantModelPicker.summaryLabel(preference.context)
+    })
+    return true
+  }
+}
+
+@Parcelize
+private class AssistantAppearancePreference(
+    override val key: String = "idepref_assistant_appearance_preview",
+    override val title: Int = R.string.settings_assistant_message_preview,
+) : SimplePreference() {
+  override fun onCreateView(context: Context): Preference = super.onCreateView(context).apply {
+    layoutResource = R.layout.layout_assistant_settings_preview
+    isSelectable = false
+    isPersistent = false
   }
 }
 
@@ -132,7 +166,6 @@ private class ProvidersPage(
 ) : IPreferenceScreen() {
 
   init {
-    addPreference(AIAgentEnabled())
     addPreference(ProviderManagementPreference())
   }
 }
@@ -154,25 +187,66 @@ private class ToolsPage(
 ) : IPreferenceScreen() {
 
   init {
-    // 「Agent 模式（工具调用）」开关已移除：它原先只决定 ChatFragment 走旧路径
-    // （单发生成 + FILE_TO_MODIFY）还是新路径（工具调用循环）。ChatFragment 与旧路径
-    // 一并删除后，悬浮助手**始终**走工具调用循环，这个开关没有任何东西可切换——
-    // 留着会让用户以为关掉它能让助手变成纯对话，实际毫无作用。
-    // 「助手被允许做到什么程度」由对话模式（ChatModePreference）表达。
+    addPreference(ToolsNotice())
+    addPreference(ToolsActionOptions())
+    addPreference(ToolsDeviceOptions())
+    addPreference(ToolsCodingOptions())
+    addPreference(ToolsMoreOptions())
+  }
+}
+
+@Parcelize
+private class ToolsNotice(
+    override val key: String = "idepref_tools_notice",
+    override val title: Int = R.string.settings_tools_notice,
+    override val summary: Int? = R.string.settings_tools_notice_summary,
+) : SimplePreference()
+
+@Parcelize
+private class ToolsActionOptions(
+    override val key: String = "idepref_tools_action",
+    override val title: Int = R.string.settings_tools_action,
+    override val children: List<IPreference> = mutableListOf(),
+) : IPreferenceGroup() {
+  init {
     addPreference(ChatModePreference())
     addPreference(PermissionModePreference())
     addPreference(AuthorizedToolsPreference())
+  }
+}
+
+@Parcelize
+private class ToolsDeviceOptions(
+    override val key: String = "idepref_tools_device",
+    override val title: Int = R.string.settings_tools_device,
+    override val children: List<IPreference> = mutableListOf(),
+) : IPreferenceGroup() {
+  init {
     addPreference(ShellBackendPreference())
-    // 紧随 shell 后端：ssh 是它的一个选项，连接参数放在同一页才找得到。
     addPreference(SshConnectionPreference())
-    // 紧随 shell 后端：两者是同一件事的两条路（操作设备的能力来源）——
-    // Shizuku 那条要装要授权，无障碍这条勾选一次即可。放一起用户才好权衡。
     addPreference(AccessibilityPreference())
-    // 默认关闭：每开一个后台项目就多一个 tooling JVM（-Xmx2g），4GB 设备会 OOM。
-    // 原先只有 AgentToolSettings 的常量，没有 UI 入口，等于该功能不可达。
-    addPreference(BackgroundBuildSwitch())
+  }
+}
+
+@Parcelize
+private class ToolsCodingOptions(
+    override val key: String = "idepref_tools_coding",
+    override val title: Int = R.string.settings_tools_coding,
+    override val children: List<IPreference> = mutableListOf(),
+) : IPreferenceGroup() {
+  init {
     addPreference(CodeCompletionSwitch())
-    // 默认开启（与独立助手 App 同一键名）；关闭 = 只首跑一次，等价接入前。
+    addPreference(BackgroundBuildSwitch())
+  }
+}
+
+@Parcelize
+private class ToolsMoreOptions(
+    override val key: String = "idepref_tools_more",
+    override val title: Int = R.string.settings_tools_more,
+    override val children: List<IPreference> = mutableListOf(),
+) : IPreferenceGroup() {
+  init {
     addPreference(RefusalRecoverySwitch())
     addPreference(RefusalRecoveryAttemptsPreference())
     addPreference(SubAgentSlotPreference())
@@ -610,8 +684,12 @@ private class AccessibilityPreference(
 private class AssistantTextSizePreference(
     override val key: String = "assistant_ui_text_size_pref",
     override val title: Int = R.string.ai_agent_ui_text_size_title,
-    override val summary: Int? = R.string.ai_agent_ui_text_size_summary,
+    override val summary: Int? = null,
 ) : DialogPreference() {
+
+  override fun onCreateView(context: Context): Preference = super.onCreateView(context).apply {
+    summary = "${AssistantUiStyleStore(context).textSize.roundToInt()} sp"
+  }
 
   override fun onConfigureDialog(preference: Preference, dialog: MaterialAlertDialogBuilder) {
     val context = preference.context
@@ -643,11 +721,13 @@ private class AssistantTextSizePreference(
     dialog.setView(container)
     dialog.setPositiveButton(android.R.string.ok) { iface, _ ->
       store.textSize = slider.value
+      preference.summary = "${store.textSize.roundToInt()} sp"
       iface.dismiss()
     }
     dialog.setNegativeButton(android.R.string.cancel, null)
     dialog.setNeutralButton(string.reset) { iface, _ ->
       store.textSize = AssistantUiStyleStore.DEFAULT_TEXT_SIZE
+      preference.summary = "${store.textSize.roundToInt()} sp"
       iface.dismiss()
     }
   }
@@ -658,8 +738,12 @@ private class AssistantTextSizePreference(
 private class AssistantCardScalePreference(
     override val key: String = "assistant_ui_card_scale_pref",
     override val title: Int = R.string.ai_agent_ui_card_scale_title,
-    override val summary: Int? = R.string.ai_agent_ui_card_scale_summary,
+    override val summary: Int? = null,
 ) : DialogPreference() {
+
+  override fun onCreateView(context: Context): Preference = super.onCreateView(context).apply {
+    summary = String.format(java.util.Locale.getDefault(), "%.1f×", AssistantUiStyleStore(context).cardScale)
+  }
 
   /**
    * 刻度用**整数**，显示与写回时换算成缩放倍率。
@@ -704,11 +788,13 @@ private class AssistantCardScalePreference(
     dialog.setView(container)
     dialog.setPositiveButton(android.R.string.ok) { iface, _ ->
       store.cardScale = minScale + slider.value / steps * (maxScale - minScale)
+      preference.summary = String.format(java.util.Locale.getDefault(), "%.1f×", store.cardScale)
       iface.dismiss()
     }
     dialog.setNegativeButton(android.R.string.cancel, null)
     dialog.setNeutralButton(string.reset) { iface, _ ->
       store.cardScale = AssistantUiStyleStore.DEFAULT_CARD_SCALE
+      preference.summary = String.format(java.util.Locale.getDefault(), "%.1f×", store.cardScale)
       iface.dismiss()
     }
   }
@@ -797,7 +883,7 @@ private class AssistantTextColorPreference(
 private class AssistantThemePresetPreference(
     override val key: String = "assistant_theme_preset_pref",
     override val title: Int = R.string.ai_agent_ui_theme_preset_title,
-    override val summary: Int? = R.string.ai_agent_ui_theme_preset_summary,
+    override val summary: Int? = null,
 ) : BasePreference() {
 
   override fun onCreatePreference(context: Context): Preference {
@@ -811,16 +897,19 @@ private class AssistantThemePresetPreference(
   override fun onPreferenceClick(preference: Preference): Boolean {
     val context = preference.context
     val all = AppThemePreset.ALL_PRESETS
-    val shown = all.map { it.displayName }.toTypedArray()
-    val checked = all.indexOfFirst { it.id == AssistantThemePrefs.presetId(context) }
+    val shown = all.map {
+      if (it.id == AppThemePreset.DEFAULT.id) context.getString(R.string.settings_assistant_follow_theme)
+      else it.displayName
+    }.toTypedArray()
+    val current = AppThemePreset.findById(AssistantThemePrefs.presetId(context))
+    val checked = all.indexOfFirst { it.id == current.id }
 
     com.google.android.material.dialog.MaterialAlertDialogBuilder(context)
         .setTitle(R.string.ai_agent_ui_theme_preset_title)
-        // checked = -1（未设置过）时单选列表没有选中项——正合适：默认蓝只是显示回退。
         .setSingleChoiceItems(shown, checked) { dialog, which ->
           val preset = all[which]
           AssistantThemePrefs.setPresetId(context, preset.id)
-          preference.summary = preset.displayName
+          preference.summary = shown[which]
           dialog.dismiss()
         }
         .setNegativeButton(android.R.string.cancel, null)
@@ -828,15 +917,18 @@ private class AssistantThemePresetPreference(
     return true
   }
 
-  private fun currentName(context: Context): String =
-      AppThemePreset.findById(AssistantThemePrefs.presetId(context)).displayName
+  private fun currentName(context: Context): String {
+    val preset = AppThemePreset.findById(AssistantThemePrefs.presetId(context))
+    return if (preset.id == AppThemePreset.DEFAULT.id) context.getString(R.string.settings_assistant_follow_theme)
+        else preset.displayName
+  }
 }
 
 /** 高级：外观定制、提示词模板与自动切换服务商。改动频率低，但出问题时要能找到。 */
 @Parcelize
 private class AdvancedPage(
     override val key: String = "idepref_ai_agent_advanced",
-    override val title: Int = R.string.ai_agent_page_advanced_title,
+    override val title: Int = R.string.settings_assistant_appearance_advanced,
     override val summary: Int? = R.string.ai_agent_page_advanced_summary,
     override val icon: Int? = R.drawable.ic_palette,
     override val children: List<IPreference> = mutableListOf(),
@@ -847,9 +939,21 @@ private class AdvancedPage(
     // 头像设置已移除（2026-10-09）：Compose 渲染路径下消息不带头像位
     // （Aharou 的渲染层没有头像概念），留着开关改了也看不到效果。
     // 配色方案放第一：它是外观总纲（整套换色），比单项的字号/正文颜色更上游。
+    addPreference(AssistantAppearancePreference())
     addPreference(AssistantThemePresetPreference())
     addPreference(AssistantTextSizePreference())
     addPreference(AssistantCardScalePreference())
+    addPreference(AssistantAdvancedOptions())
+  }
+}
+
+@Parcelize
+private class AssistantAdvancedOptions(
+    override val key: String = "idepref_assistant_more",
+    override val title: Int = R.string.settings_assistant_more,
+    override val children: List<IPreference> = mutableListOf(),
+) : IPreferenceGroup() {
+  init {
     addPreference(AssistantTextColorPreference())
     // 渲染路径紧随外观：两者都是「助手长什么样」的范畴，且它决定外观定制的**作用对象**
     // （Compose 面板 vs XML 列表），放一起用户才好理解它们的从属关系。
@@ -1182,7 +1286,7 @@ private class VideoGenerationPreference(
 private class PermissionModePreference(
     override val key: String = "permission_mode",
     override val title: Int = R.string.ai_agent_permission_title,
-    override val summary: Int? = R.string.ai_agent_permission_summary,
+    override val summary: Int? = null,
 ) : BasePreference() {
 
   private val labels =
@@ -1233,7 +1337,7 @@ private class PermissionModePreference(
 private class ChatModePreference(
     override val key: String = "chat_mode",
     override val title: Int = R.string.ai_agent_chat_mode_title,
-    override val summary: Int? = R.string.ai_agent_chat_mode_summary,
+    override val summary: Int? = null,
 ) : BasePreference() {
 
   override fun onCreatePreference(context: Context): Preference {
@@ -3173,7 +3277,7 @@ private class ThinkingCollapseSwitch(
 private class ShellBackendPreference(
     override val key: String = "shell_backend",
     override val title: Int = R.string.ai_agent_shell_backend_title,
-    override val summary: Int? = R.string.ai_agent_shell_backend_summary,
+    override val summary: Int? = null,
 ) : BasePreference() {
 
   private val values = arrayOf("termux", "shizuku", "root", SSH_BACKEND_ID)

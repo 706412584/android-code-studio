@@ -7,6 +7,89 @@
 -->
 <resources>
 
+  <!-- 编辑器与工具设置 -->
+  <string name="settings_editor_preview">Font size preview</string>
+  <string name="settings_editor_sample_code" translatable="false">fun main() {\n    println(\"Hello, ACS\")\n}</string>
+  <string name="settings_editor_text">Text and display</string>
+  <string name="settings_editor_font">Editor font</string>
+  <string name="settings_editor_editing">Editing and saving</string>
+  <string name="settings_editor_languages">Languages and formatting</string>
+  <string name="settings_editor_more">More editing behavior</string>
+  <string name="settings_editor_less">Collapse editing behavior</string>
+  <string name="settings_editor_autosave_summary">Save edits every 2 seconds</string>
+  <string name="settings_editor_close_save_summary">Experimental; manual saving is still recommended</string>
+  <string name="settings_editor_java_summary">Code style and diagnostics</string>
+  <string name="settings_editor_lsp">Language servers</string>
+  <string name="settings_editor_lsp_summary">Kotlin, TypeScript / JavaScript and Dart</string>
+  <string name="settings_editor_xml">XML formatting</string>
+  <string name="settings_editor_tab_value">%1$d spaces</string>
+  <string name="settings_tools_notice">Choose the scope, then the execution method</string>
+  <string name="settings_tools_notice_summary">Conversation mode controls actions; tool permissions control which operations need confirmation.</string>
+  <string name="settings_tools_action">Actions and permissions</string>
+  <string name="settings_tools_device">Commands and device</string>
+  <string name="settings_tools_coding">Coding assistance</string>
+  <string name="settings_tools_more">Retries, long tasks and more</string>
+  <string name="settings_tools_less">Collapse additional settings</string>
+  <string name="settings_tools_permission">Tool permissions</string>
+  <string name="settings_tools_permission_summary">Confirmation for dangerous operations</string>
+  <string name="settings_tools_mode_summary">What the assistant is allowed to do</string>
+  <string name="settings_tools_permission_auto">Allow automatically</string>
+  <string name="settings_tools_permission_readonly">Read only</string>
+  <string name="settings_tools_permission_confirm">Ask first</string>
+  <string name="settings_tools_accessibility">Accessibility service</string>
+  <string name="settings_tools_background_summary">Build projects not open in the editor. Each adds a tooling process; use with care on low-memory devices.</string>
+  <string name="settings_tools_retry_summary">Retry the model request with the same parameters</string>
+  <string name="settings_tools_compact_summary">Summarize older history; complete records remain on disk</string>
+  <string name="settings_tools_attempts_summary">Including the first request</string>
+  <string name="settings_tools_attempts_value">%1$d attempts</string>
+
+  <!-- 设置主页与小栈 -->
+  <string name="settings_root_search">Search settings</string>
+  <string name="settings_root_search_empty">No matching settings</string>
+  <string name="settings_root_appearance">App appearance</string>
+  <string name="settings_root_workflow">Workflow</string>
+  <string name="settings_root_assistance">Intelligent assistance</string>
+  <string name="settings_root_more">Privacy, developer options and about</string>
+  <string name="settings_root_less">Collapse additional settings</string>
+  <string name="settings_root_general">General and appearance</string>
+  <string name="settings_root_general_summary">Theme, language, projects and default terminal behavior</string>
+  <string name="settings_root_editor_summary">Text display, editing, saving and language services</string>
+  <string name="settings_root_build_summary">Build environment, Gradle, signing and slim packaging</string>
+  <string name="settings_root_assistant_summary">Models, tool permissions, extensions and message appearance</string>
+  <string name="settings_root_search_build">SDK JDK NDK CMake Gradle signing keystore</string>
+  <string name="settings_root_search_editor">font text size autosave LSP XML Java Kotlin Dart</string>
+  <string name="settings_assistant_context">Context</string>
+  <string name="settings_assistant_current_model">Current conversation model</string>
+  <string name="settings_assistant_appearance_advanced">Appearance and advanced</string>
+  <string name="settings_assistant_more">More appearance and runtime settings</string>
+  <string name="settings_assistant_less">Collapse appearance and runtime settings</string>
+  <string name="settings_assistant_follow_theme">Follow App theme</string>
+  <string name="settings_assistant_message_preview">Message preview</string>
+  <string name="settings_assistant_preview_user">Read the relevant files first.</string>
+  <string name="settings_assistant_preview_reply">Sure. I will review the context and outline a plan before continuing.</string>
+  <string name="settings_assistant_theme_scope">The header and input follow the App theme. Message colors only affect the conversation area.</string>
+  <string name="settings_assistant_tools_value">%1$s · %2$s · %3$s</string>
+
+  <!-- 项目向导 -->
+  <string name="atc_step_templates">1  Templates</string>
+  <string name="atc_step_options">2  Configuration</string>
+  <string name="atc_search_templates">Search templates</string>
+  <string name="atc_category_all">All</string>
+  <string name="atc_category_all_count">All · %1$d</string>
+  <string name="atc_category_android">Android</string>
+  <string name="atc_category_native">Native / games</string>
+  <string name="atc_category_cross">Cross-platform</string>
+  <string name="atc_templates_empty">No matching templates</string>
+  <string name="atc_clear_filters">Clear filters</string>
+  <string name="atc_change_template">Change</string>
+  <string name="atc_project_basics">Project basics</string>
+  <string name="atc_build_options">Build options</string>
+  <string name="atc_build_options_summary">Build options · SDK %1$s · %2$s</string>
+  <string name="atc_select_one_template">Select a template</string>
+  <string name="atc_next_step">Next</string>
+  <string name="atc_previous_step">Previous</string>
+  <string name="atc_current_step">Current step</string>
+
   <!-- 构建设置与管理页 -->
   <string name="build_settings_title">Build and run</string>
   <string name="build_settings_tools">Environment and tools</string>

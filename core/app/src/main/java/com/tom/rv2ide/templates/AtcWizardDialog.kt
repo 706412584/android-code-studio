@@ -20,11 +20,10 @@ import androidx.databinding.DataBindingUtil
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.color.MaterialColors
-import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
-import com.google.android.material.card.MaterialCardView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.transition.MaterialSharedAxis
 import com.tom.androidcodestudio.project.manager.PackageHelper
@@ -58,6 +57,10 @@ class AtcWizardDialog : BottomSheetDialogFragment() {
 
   private var listener: AtcInterface.TemplateCreationListener? = null
   private var selectedTemplate: Template? = null
+  private var configuredTemplate: Template? = null
+  private lateinit var templateAdapter: TemplateAdapter
+  private var showingOptions = false
+  private var buildOptionsExpanded = false
   private var _binding: DialogAtcWizardBinding? = null
   private val binding
     get() = _binding!!
@@ -132,6 +135,7 @@ class AtcWizardDialog : BottomSheetDialogFragment() {
 
       useKtsSwitch.setOnCheckedChangeListener { _, isChecked ->
         Options.OPT_USE_GRADLE_KTS = isChecked
+        bindBuildOptions()
       }
 
       ndkVersionButton.visibility = View.GONE
@@ -185,8 +189,9 @@ class AtcWizardDialog : BottomSheetDialogFragment() {
       setSimpleItems(minSdkDisplay)
       setText(minSdkDisplay[defIdx], false)
       setOnClickListener { showDropDown() }
-      setOnItemClickListener { _, _, position, _ ->
-        Options.OPT_MIN_SDK = sdkValues.getOrNull(position)?.api ?: 21
+      setOnItemClickListener { parent, _, position, _ ->
+        sdkValues.firstOrNull { it.displayName() == parent.getItemAtPosition(position).toString() }
+            ?.let { Options.OPT_MIN_SDK = it.api }
       }
     }
 
@@ -245,7 +250,11 @@ class AtcWizardDialog : BottomSheetDialogFragment() {
       setSimpleItems(labels)
       setText(labels[installed.indexOf(default)], false)
       setOnClickListener { showDropDown() }
-      setOnItemClickListener { _, _, position, _ -> setCompileSdk(installed[position]) }
+      setOnItemClickListener { parent, _, position, _ ->
+        installed.firstOrNull { it.label() == parent.getItemAtPosition(position).toString() }
+            ?.let(::setCompileSdk)
+        bindBuildOptions()
+      }
     }
   }
 
@@ -257,39 +266,117 @@ class AtcWizardDialog : BottomSheetDialogFragment() {
 
   private fun setupTemplatesGrid(ctx: Context) {
     val templates = TemplateRegistry.getAllTemplates()
-    val configuration = ctx.resources.configuration
-    val columns = ((configuration.screenWidthDp / configuration.fontScale - 32) / 168).toInt()
-    binding.templatesGrid.layoutManager = GridLayoutManager(ctx, columns.coerceIn(1, 3))
-    binding.templatesGrid.adapter =
-        TemplateAdapter(ctx, templates) { template ->
-          selectedTemplate = template
-          template.configureOptions()
+    binding.templatesGrid.layoutManager = LinearLayoutManager(ctx)
+    templateAdapter = TemplateAdapter(ctx, templates) { template ->
+      selectedTemplate = template
+      binding.selectionTitle.text = template?.displayName ?: getString(R.string.atc_select_one_template)
+      binding.nextButton.isEnabled = template != null
+    }
+    binding.templatesGrid.adapter = templateAdapter
+    binding.templatesGrid.addItemDecoration(androidx.recyclerview.widget.DividerItemDecoration(ctx,
+        androidx.recyclerview.widget.DividerItemDecoration.VERTICAL).apply {
+      setDrawable(android.graphics.drawable.GradientDrawable().apply {
+        setColor(MaterialColors.getColor(binding.root, R.attr.colorOutlineVariant))
+        setSize(1, 1)
+      })
+    })
+    binding.categoryAll.text = getString(R.string.atc_category_all_count, templates.size)
+    binding.templateSearch.addTextChangedListener(SimpleTextWatcher { filterTemplates() })
+    binding.templateCategories.setOnCheckedStateChangeListener { _, _ -> filterTemplates() }
+    binding.resetTemplates.setOnClickListener {
+      binding.templateSearch.text?.clear()
+      binding.templateCategories.check(R.id.categoryAll)
+    }
+  }
 
-          if (template.javaClass.simpleName == "NativeCpp") {
-            validateNativeTemplate(ctx)
-          } else {
-            proceedToOptionsPage(ctx)
-          }
-        }
+  private fun filterTemplates() {
+    val category = when (binding.templateCategories.checkedChipId) {
+      R.id.categoryAndroid -> 0
+      R.id.categoryNative -> 1
+      R.id.categoryCross -> 2
+      else -> null
+    }
+    val empty = templateAdapter.filter(binding.templateSearch.text.toString(), category) == 0
+    binding.templatesEmpty.visibility = if (empty) View.VISIBLE else View.GONE
+    binding.resetTemplates.visibility = if (empty) View.VISIBLE else View.GONE
   }
 
   private fun setupButtons(ctx: Context) {
-    binding.backButton.setOnClickListener {
-      binding.root.post {
-        SheetTransitions.slide(
-            binding.wizardContainer,
-            binding.pageOptions,
-            binding.pageTemplates,
-            MaterialSharedAxis.X,
-            false,
-        )
-        binding.backButton.visibility = View.GONE
-        binding.createButton.visibility = View.GONE
-        binding.wizardActions.visibility = View.GONE
+    binding.backButton.setOnClickListener { showTemplatePage() }
+    binding.changeTemplate.setOnClickListener { showTemplatePage() }
+    binding.stepTemplates.setOnClickListener { if (showingOptions) showTemplatePage() }
+    binding.wizardBack.setOnClickListener { if (showingOptions) showTemplatePage() else dismiss() }
+    binding.nextButton.setOnClickListener {
+      val template = selectedTemplate ?: return@setOnClickListener
+      if (configuredTemplate !== template) {
+        template.configureOptions()
+        configuredTemplate = template
+      }
+      syncOptionsFromInputs()
+      if (template.javaClass.simpleName == "NativeCpp" && Options.OPT_SELECTED_NDK_VERSION == null) {
+        validateNativeTemplate(ctx)
+      } else {
+        proceedToOptionsPage(ctx)
       }
     }
-
+    binding.buildOptionsHeader.setOnClickListener {
+      buildOptionsExpanded = !buildOptionsExpanded
+      bindBuildOptions()
+    }
     binding.createButton.setOnClickListener { createProject(ctx) }
+    binding.selectedTemplateSurface.background = android.graphics.drawable.GradientDrawable().apply {
+      setColor(MaterialColors.getColor(binding.root, R.attr.colorSurfaceContainerLow))
+      cornerRadius = 12f * resources.displayMetrics.density
+    }
+    bindSteps()
+  }
+
+  private fun showTemplatePage() {
+    if (!showingOptions) return
+    showingOptions = false
+    SheetTransitions.slide(binding.wizardContainer, binding.pageOptions, binding.pageTemplates,
+        MaterialSharedAxis.X, false)
+    binding.wizardActions.visibility = View.GONE
+    binding.templateActions.visibility = View.VISIBLE
+    bindSteps()
+    binding.wizardScroll.scrollTo(0, 0)
+  }
+
+  private fun bindSteps() {
+    binding.stepOptions.isEnabled = showingOptions
+    listOf(binding.stepTemplates to !showingOptions, binding.stepOptions to showingOptions)
+        .forEach { (button, active) ->
+          button.backgroundTintList = android.content.res.ColorStateList.valueOf(
+              if (active) MaterialColors.getColor(button, R.attr.colorPrimaryContainer)
+              else android.graphics.Color.TRANSPARENT)
+          button.setTextColor(MaterialColors.getColor(button,
+              if (active) R.attr.colorOnPrimaryContainer else R.attr.colorOnSurfaceVariant))
+          androidx.core.view.ViewCompat.setStateDescription(button,
+              if (active) getString(R.string.atc_current_step) else null)
+        }
+  }
+
+  private fun bindBuildOptions() {
+    binding.buildOptionsBody.visibility = if (buildOptionsExpanded) View.VISIBLE else View.GONE
+    binding.buildOptionsHeader.setIconResource(
+        if (buildOptionsExpanded) R.drawable.ic_chevron_down else R.drawable.ic_chevron_right)
+    androidx.core.view.ViewCompat.setStateDescription(binding.buildOptionsHeader,
+        getString(if (buildOptionsExpanded) R.string.build_env_expanded else R.string.build_env_collapsed))
+    binding.buildOptionsHeader.text = getString(R.string.atc_build_options_summary,
+        Options.OPT_COMPILE_SDK.toString() + (Options.OPT_COMPILE_SDK_MINOR?.let { ".$it" } ?: ""),
+        if (Options.OPT_USE_GRADLE_KTS) "Kotlin DSL" else "Groovy")
+  }
+
+  private fun syncOptionsFromInputs() {
+    Options.OPT_MIN_SDK = Sdk.values().firstOrNull {
+      it.displayName() == binding.minSdkInput.text.toString()
+    }?.api ?: 21
+    binding.compileSdkInput.text.toString().let { label ->
+      SdkManagerInstaller.installedPlatforms().mapNotNull { parsePlatformDir(it) }
+          .firstOrNull { it.label() == label }?.let(::setCompileSdk)
+    }
+    Options.OPT_USE_GRADLE_KTS = binding.useKtsSwitch.isChecked
+    Options.OPT_NATIVE_LANGUAGE = if (binding.nativeLanguageInput.text.toString() == "C") "c" else "cpp"
   }
 
   private fun bindCMakeVersionButton() {
@@ -415,9 +502,13 @@ class AtcWizardDialog : BottomSheetDialogFragment() {
           MaterialSharedAxis.X,
           true,
       )
-      binding.backButton.visibility = View.VISIBLE
-      binding.createButton.visibility = View.VISIBLE
+      showingOptions = true
+      binding.selectedTemplateTitle.text = selectedTemplate?.displayName
+      binding.selectedTemplateDescription.text = selectedTemplate?.description
+      binding.templateActions.visibility = View.GONE
       binding.wizardActions.visibility = View.VISIBLE
+      bindSteps()
+      bindBuildOptions()
       binding.wizardScroll.scrollTo(0, 0)
     }
   }
@@ -742,137 +833,112 @@ class AtcWizardDialog : BottomSheetDialogFragment() {
 class TemplateAdapter(
     private val ctx: Context,
     private val templates: List<Template>,
-    private val onTemplateClick: (Template) -> Unit,
+    private val onTemplateClick: (Template?) -> Unit,
 ) : RecyclerView.Adapter<TemplateVH>() {
 
+  private var visibleTemplates = templates
+  private var selected: Template? = null
+
+  fun filter(query: String, category: Int?): Int {
+    visibleTemplates = templates.filter { template ->
+      val group = when {
+        template.isCrossPlatform -> 2
+        template.javaClass.simpleName in setOf("GameActivity", "NativeCpp", "LibGdx") -> 1
+        else -> 0
+      }
+      (category == null || group == category) &&
+          "${template.displayName} ${template.description}".contains(query.trim(), ignoreCase = true)
+    }
+    if (selected != null && selected !in visibleTemplates) {
+      selected = null
+      onTemplateClick(null)
+    }
+    notifyDataSetChanged()
+    return visibleTemplates.size
+  }
+
   override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): TemplateVH {
-    val displayMetrics = ctx.resources.displayMetrics
-    val screenWidthDp = displayMetrics.widthPixels / displayMetrics.density
-    val spaceXs = ctx.resources.getDimensionPixelSize(R.dimen.acs_ui_space_xs)
-    val spaceSm = ctx.resources.getDimensionPixelSize(R.dimen.acs_ui_space_sm)
-    val spaceMd = ctx.resources.getDimensionPixelSize(R.dimen.acs_ui_space_md)
-    val spaceLg = ctx.resources.getDimensionPixelSize(R.dimen.acs_ui_space_lg)
-    val card =
-        MaterialCardView(android.view.ContextThemeWrapper(ctx, R.style.acs_ui_card_theme)).apply {
-          layoutParams =
-              ViewGroup.MarginLayoutParams(
-                      ViewGroup.LayoutParams.MATCH_PARENT,
-                      ViewGroup.LayoutParams.WRAP_CONTENT,
-                  )
-                  .apply { setMargins(spaceSm, spaceSm, spaceSm, spaceSm) }
-          isClickable = true
-          isFocusable = true
-        }
-
-    val layout = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-    val title =
-        TextView(ctx).apply {
-          setTextAppearance(R.style.acs_ui_text_section)
-          setPadding(spaceMd, spaceLg, spaceMd, spaceXs)
-          gravity = android.view.Gravity.START
-        }
-
-    // 描述至少保留三行，大字号或长文案可继续展开，避免内容被截断。
-    val description =
-        TextView(ctx).apply {
-          setTextAppearance(R.style.acs_ui_text_caption)
-          setPadding(spaceMd, 0, spaceMd, spaceXs)
-          gravity = android.view.Gravity.START
-          minLines = 3
-          visibility = android.view.View.GONE
-        }
-
-    val image =
-        ImageView(ctx).apply {
-          scaleType = ImageView.ScaleType.CENTER_INSIDE
-          adjustViewBounds = true
-          // 图片填满外层 FrameLayout；尺寸由 FrameLayout 统一约束（见下）。
-          layoutParams =
-              android.widget.FrameLayout.LayoutParams(
-                  ViewGroup.LayoutParams.MATCH_PARENT,
-                  ViewGroup.LayoutParams.MATCH_PARENT,
-              )
-        }
-
-    // 「跨平台」徽章：叠在图标右上角（用户要求——不占独立一行，直接打在图上）。
-    // FrameLayout 包一层做角标定位：这是 Android 上叠加视图的标准做法，
-    // 比自绘或改图更轻（不用为每个跨平台模板重做预览图）。
-    val crossPlatformBadge =
-        TextView(ctx).apply {
-          setTextAppearance(R.style.acs_ui_text_caption)
-          text = ctx.getString(R.string.template_cross_platform_badge)
-          setPadding(spaceSm, spaceXs, spaceSm, spaceXs)
-          setTextColor(MaterialColors.getColor(this, com.google.android.material.R.attr.colorOnPrimaryContainer))
-          setBackgroundResource(R.drawable.acs_ui_badge_background)
-          visibility = android.view.View.GONE
-          layoutParams =
-              android.widget.FrameLayout.LayoutParams(
-                      ViewGroup.LayoutParams.WRAP_CONTENT,
-                      ViewGroup.LayoutParams.WRAP_CONTENT,
-                  )
-                  .apply {
-                    gravity = android.view.Gravity.TOP or android.view.Gravity.END
-                    setMargins(0, spaceSm, spaceSm, 0)
-                  }
-        }
-
-    val imageContainer =
-        android.widget.FrameLayout(ctx).apply {
-          if (screenWidthDp >= 600) {
-            layoutParams =
-                LinearLayout.LayoutParams(100.dp, 100.dp).apply {
-                  gravity = android.view.Gravity.CENTER
-                }
-          } else {
-            layoutParams =
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 112.dp)
-                    .apply { setMargins(0, spaceSm, 0, spaceMd) }
-          }
-          addView(image)
-          addView(crossPlatformBadge)
-        }
-
-    layout.addView(title)
-    layout.addView(description)
-    layout.addView(imageContainer)
-    card.addView(layout)
-    return TemplateVH(card, title, image, description, crossPlatformBadge)
+    val row = LinearLayout(ctx).apply {
+      orientation = LinearLayout.HORIZONTAL
+      gravity = android.view.Gravity.CENTER_VERTICAL
+      minimumHeight = 80.dp
+      setPadding(8.dp, 12.dp, 8.dp, 12.dp)
+      layoutParams = RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+      isClickable = true
+      isFocusable = true
+    }
+    val image = ImageView(ctx).apply {
+      scaleType = ImageView.ScaleType.CENTER_INSIDE
+      importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+    row.addView(image, LinearLayout.LayoutParams(40.dp, 48.dp).apply { marginEnd = 12.dp })
+    val copy = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+    val title = TextView(ctx).apply { setTextAppearance(R.style.acs_ui_text_body); setTypeface(typeface, android.graphics.Typeface.BOLD) }
+    val description = TextView(ctx).apply { setTextAppearance(R.style.acs_ui_text_caption); maxLines = 3; ellipsize = android.text.TextUtils.TruncateAt.END }
+    val badge = TextView(ctx).apply {
+      setTextAppearance(R.style.acs_ui_text_caption)
+      text = ctx.getString(R.string.template_cross_platform_badge)
+      setTextColor(MaterialColors.getColor(this, R.attr.colorPrimary))
+    }
+    copy.addView(title)
+    copy.addView(description)
+    copy.addView(badge)
+    row.addView(copy, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+    val check = com.google.android.material.radiobutton.MaterialRadioButton(ctx).apply {
+      isClickable = false
+      isFocusable = false
+      importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+    row.addView(check)
+    return TemplateVH(row, title, image, description, badge, check)
   }
 
   override fun onBindViewHolder(holder: TemplateVH, position: Int) {
-    val template = templates[position]
+    val template = visibleTemplates[position]
     holder.title.text = template.displayName
-    holder.crossPlatformBadge.visibility =
-        if (template.isCrossPlatform) android.view.View.VISIBLE else android.view.View.GONE
-
-    val desc = template.description
-    if (desc.isNotBlank()) {
-      holder.description.text = desc
-      holder.description.visibility = android.view.View.VISIBLE
-    } else {
-      holder.description.visibility = android.view.View.GONE
+    holder.description.text = template.description
+    holder.crossPlatformBadge.visibility = if (template.isCrossPlatform) View.VISIBLE else View.GONE
+    holder.check.isChecked = selected === template
+    holder.itemView.isSelected = selected === template
+    holder.itemView.background = android.graphics.drawable.GradientDrawable().apply {
+      setColor(MaterialColors.getColor(holder.itemView,
+          if (selected === template) R.attr.colorSurfaceContainerLow else R.attr.colorSurface))
+      cornerRadius = 8.dp.toFloat()
     }
-
-    val resId =
-        ctx.resources.getIdentifier(
-            template.javaClass.simpleName.replace(Regex("([a-z])([A-Z])"), "$1_$2").lowercase(),
-            "drawable",
-            ctx.packageName,
-        )
+    androidx.core.view.ViewCompat.setAccessibilityDelegate(holder.itemView,
+        object : androidx.core.view.AccessibilityDelegateCompat() {
+          override fun onInitializeAccessibilityNodeInfo(host: View, info: androidx.core.view.accessibility.AccessibilityNodeInfoCompat) {
+            super.onInitializeAccessibilityNodeInfo(host, info)
+            info.className = "android.widget.RadioButton"
+            info.isCheckable = true
+            info.isChecked = selected === template
+          }
+        })
+    val resId = ctx.resources.getIdentifier(
+        template.javaClass.simpleName.replace(Regex("([a-z])([A-Z])"), "$1_$2").lowercase(),
+        "drawable", ctx.packageName)
     holder.image.setImageResource(if (resId != 0) resId else android.R.drawable.ic_menu_gallery)
-    holder.card.setOnClickListener { onTemplateClick(template) }
+    holder.itemView.setOnClickListener {
+      val previous = visibleTemplates.indexOf(selected)
+      selected = template
+      if (previous >= 0) notifyItemChanged(previous)
+      val current = visibleTemplates.indexOf(template)
+      if (current >= 0) notifyItemChanged(current)
+      onTemplateClick(template)
+    }
   }
 
-  override fun getItemCount() = templates.size
+  override fun getItemCount() = visibleTemplates.size
 }
 
 class TemplateVH(
-    val card: MaterialCardView,
+    row: View,
     val title: TextView,
     val image: ImageView,
     val description: TextView,
     val crossPlatformBadge: TextView,
-) : RecyclerView.ViewHolder(card)
+    val check: com.google.android.material.radiobutton.MaterialRadioButton,
+) : RecyclerView.ViewHolder(row)
 
 class SimpleTextWatcher(private val afterChanged: (CharSequence?) -> Unit) :
     android.text.TextWatcher {

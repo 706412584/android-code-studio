@@ -18,6 +18,7 @@
 package com.tom.rv2ide.artificial.agent.compose
 
 import android.content.Context
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -230,7 +231,7 @@ private fun PanelContent(
     question: PendingUserQuestion?,
     onQuestionDone: (UserQuestionAnswer?) -> Unit,
 ) {
-  AIEditorTheme(darkTheme = darkTheme, textScale = rememberChatTextScale()) {
+  AssistantMessageTheme(darkTheme) {
     // 读一次快照：列表变化时本函数重组，而 LazyColumn 按 key 只重组变化的条目
     val messages by state.messages
     // 「挂操作行」只给最新一条助手消息，因此这里算一次，避免在 item 作用域里逐条求末项
@@ -357,10 +358,8 @@ private fun PanelContent(
       listState.scrollToItem(lastIndex, scrollOffset = viewport)
     }
 
-    // 刻意不铺背景色：面板底色由宿主的 MaterialCardView（?attr/colorSurface）提供，
-    // XML 路径的 RecyclerView 同样没有背景。这里若铺 [MaterialTheme.colorScheme.background]，
-    // 会与宿主主题（可能是自定义的 VSCODE 浅色等）产生一块可见色差。
-    Box(modifier = modifier.fillMaxSize()) {
+    // 消息区需要成套前景/背景；默认读取 App Surface，独立配色不再透出宿主底色。
+    Box(modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
       LazyColumn(
           state = listState,
           modifier = Modifier.fillMaxSize(),
@@ -544,10 +543,7 @@ private sealed interface RenderItem {
 }
 
 /**
- * 「聊天字号」设置换算成的缩放倍率，随设置变更即时更新。
- *
- * <p>倍率 = 用户选的字号 / 默认字号（见 [AssistantUiStyleStore.getTextSize] 与
- * `DEFAULT_TEXT_SIZE`）。默认字号对应 1.0，因此默认设置下不产生任何视觉变化。
+ * 消息外观随字号、卡片疏密与正文色设置即时更新，预览与对话共用。
  *
  * <p><b>为什么在组合里监听偏好而不是等宿主通知</b>：设置页改完字号后用户可能直接
  * 返回助手面板（同一 Activity 内切换），宿主那条 uiStyleListener 链路只处理
@@ -555,36 +551,53 @@ private sealed interface RenderItem {
  * 改动即触发重组——不依赖宿主记得转发。
  */
 @Composable
-private fun rememberChatTextScale(): Float {
+private fun AssistantMessageTheme(darkTheme: Boolean, content: @Composable () -> Unit) {
   val context = androidx.compose.ui.platform.LocalContext.current
   val store = remember(context) { com.tom.rv2ide.artificial.agent.AssistantUiStyleStore(context) }
-  // 状态初值取当前设置；监听器把它推向新值。
-  var scale by remember(store) {
-    mutableStateOf(
-        store.textSize / com.tom.rv2ide.artificial.agent.AssistantUiStyleStore.DEFAULT_TEXT_SIZE)
-  }
+  fun appearance() = com.tom.rv2ide.artificial.agent.compose.components.style.ChatMessageAppearance(
+      store.textSize / com.tom.rv2ide.artificial.agent.AssistantUiStyleStore.DEFAULT_TEXT_SIZE,
+      store.cardScale,
+      if (store.textColor == com.tom.rv2ide.artificial.agent.AssistantUiStyleStore.COLOR_FOLLOW_THEME)
+        androidx.compose.ui.graphics.Color.Unspecified else androidx.compose.ui.graphics.Color(store.textColor),
+  )
+  var style by remember(store) { mutableStateOf(appearance()) }
   DisposableEffect(store) {
-    // 偏好文件名是 AssistantUiStyleStore 的 private 常量，这里写字面量——
-    // 该 store 的其它外部使用点（FloatingAssistantView 的 uiStyleListener）同样如此。
-    val prefs =
-        context.applicationContext.getSharedPreferences(
-            "ai_agent_tools",
-            android.content.Context.MODE_PRIVATE,
-        )
-    val listener =
-        android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-          // 只认字号键：同一份偏好里还有卡片缩放、颜色、头像等十来个键，
-          // 不筛会让改颜色也触发一次主题重建。
-          if (key == com.tom.rv2ide.artificial.agent.AssistantUiStyleStore.KEY_TEXT_SIZE) {
-            scale =
-                store.textSize /
-                    com.tom.rv2ide.artificial.agent.AssistantUiStyleStore.DEFAULT_TEXT_SIZE
-          }
-        }
+    val prefs = context.applicationContext.getSharedPreferences("ai_agent_tools", Context.MODE_PRIVATE)
+    val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+      if (key == com.tom.rv2ide.artificial.agent.AssistantUiStyleStore.KEY_TEXT_SIZE ||
+          key == com.tom.rv2ide.artificial.agent.AssistantUiStyleStore.KEY_CARD_SCALE ||
+          key == com.tom.rv2ide.artificial.agent.AssistantUiStyleStore.KEY_TEXT_COLOR) {
+        style = appearance()
+      }
+    }
     prefs.registerOnSharedPreferenceChangeListener(listener)
     onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
   }
-  return scale
+  AIEditorTheme(darkTheme = darkTheme, textScale = style.textScale, followHostFrame = false) {
+    androidx.compose.runtime.CompositionLocalProvider(
+        com.tom.rv2ide.artificial.agent.compose.components.style.LocalChatAppearance provides style,
+        content = content,
+    )
+  }
+}
+
+@Composable
+internal fun AssistantSettingsPreview(darkTheme: Boolean) {
+  val userText = stringResource(com.tom.rv2ide.R.string.settings_assistant_preview_user)
+  val replyText = stringResource(com.tom.rv2ide.R.string.settings_assistant_preview_reply)
+  val user = remember(userText) { AgentUIMessage("preview-user", MessageRole.USER, userText) }
+  val reply = remember(replyText) { AgentUIMessage("preview-reply", MessageRole.ASSISTANT, replyText) }
+  AssistantMessageTheme(darkTheme) {
+    Surface(
+        color = MaterialTheme.colorScheme.background,
+        shape = RoundedCornerShape(Radius.mdLarge),
+    ) {
+      Column(modifier = Modifier.fillMaxWidth().padding(Spacing.md)) {
+        AgentMessageItem(message = user, showUserActions = false)
+        AgentMessageItem(message = reply)
+      }
+    }
+  }
 }
 
 /**

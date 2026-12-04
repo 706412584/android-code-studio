@@ -5,6 +5,88 @@
 -->
 <resources>
 
+  <!-- 编辑器与工具设置 -->
+  <string name="settings_editor_preview">字号效果</string>
+  <string name="settings_editor_text">文字与显示</string>
+  <string name="settings_editor_font">编辑器字体</string>
+  <string name="settings_editor_editing">编辑与保存</string>
+  <string name="settings_editor_languages">语言与格式</string>
+  <string name="settings_editor_more">更多编辑行为</string>
+  <string name="settings_editor_less">收起更多编辑行为</string>
+  <string name="settings_editor_autosave_summary">每 2 秒保存编辑内容</string>
+  <string name="settings_editor_close_save_summary">实验性功能，仍建议手动保存</string>
+  <string name="settings_editor_java_summary">代码风格与诊断</string>
+  <string name="settings_editor_lsp">语言服务器</string>
+  <string name="settings_editor_lsp_summary">Kotlin、TypeScript / JavaScript、Dart</string>
+  <string name="settings_editor_xml">XML 格式化</string>
+  <string name="settings_editor_tab_value">%1$d 个空格</string>
+  <string name="settings_tools_notice">先决定能做什么，再决定怎么执行</string>
+  <string name="settings_tools_notice_summary">对话模式控制行动范围；工具权限决定哪些操作需要你确认。</string>
+  <string name="settings_tools_action">行动与授权</string>
+  <string name="settings_tools_device">命令与设备</string>
+  <string name="settings_tools_coding">编码辅助</string>
+  <string name="settings_tools_more">重试、长任务与更多</string>
+  <string name="settings_tools_less">收起更多设置</string>
+  <string name="settings_tools_permission">工具权限</string>
+  <string name="settings_tools_permission_summary">危险操作的确认方式</string>
+  <string name="settings_tools_mode_summary">助手这次可以做什么</string>
+  <string name="settings_tools_permission_auto">自动放行</string>
+  <string name="settings_tools_permission_readonly">只读</string>
+  <string name="settings_tools_permission_confirm">需确认</string>
+  <string name="settings_tools_accessibility">无障碍服务</string>
+  <string name="settings_tools_background_summary">构建未在编辑器中打开的项目。每个项目增加一个 tooling 进程，低内存设备慎用。</string>
+  <string name="settings_tools_retry_summary">用相同参数再次请求模型</string>
+  <string name="settings_tools_compact_summary">摘要替换最旧历史，完整记录仍保留</string>
+  <string name="settings_tools_attempts_summary">包含首次请求</string>
+  <string name="settings_tools_attempts_value">%1$d 次</string>
+
+  <!-- 设置主页与小栈 -->
+  <string name="settings_root_search">搜索设置，例如「构建」</string>
+  <string name="settings_root_search_empty">没有匹配的设置</string>
+  <string name="settings_root_appearance">App 外观</string>
+  <string name="settings_root_workflow">工作方式</string>
+  <string name="settings_root_assistance">智能辅助</string>
+  <string name="settings_root_more">隐私、开发者与关于</string>
+  <string name="settings_root_less">收起更多设置</string>
+  <string name="settings_root_general">通用与外观</string>
+  <string name="settings_root_general_summary">主题、语言、打开项目与终端默认行为</string>
+  <string name="settings_root_editor_summary">文字显示、编辑与保存、语言服务</string>
+  <string name="settings_root_build_summary">构建环境、Gradle、签名与精简打包</string>
+  <string name="settings_root_assistant_summary">模型、工具权限、扩展能力与消息外观</string>
+  <string name="settings_root_search_build">SDK JDK NDK CMake Gradle 签名 密钥库</string>
+  <string name="settings_root_search_editor">字体 字号 自动保存 LSP XML Java Kotlin Dart</string>
+  <string name="settings_assistant_context">上下文</string>
+  <string name="settings_assistant_current_model">当前对话模型</string>
+  <string name="settings_assistant_appearance_advanced">外观与高级</string>
+  <string name="settings_assistant_more">更多外观与运行设置</string>
+  <string name="settings_assistant_less">收起外观与运行设置</string>
+  <string name="settings_assistant_follow_theme">跟随 App 主题</string>
+  <string name="settings_assistant_message_preview">消息效果</string>
+  <string name="settings_assistant_preview_user">先看看哪里需要修改。</string>
+  <string name="settings_assistant_preview_reply">好的，我会先阅读相关文件，整理方案后再继续。</string>
+  <string name="settings_assistant_theme_scope">顶栏与输入区跟随 App。独立消息配色只作用于聊天区域。</string>
+  <string name="settings_assistant_tools_value">%1$s · %2$s · %3$s</string>
+
+  <!-- 项目向导 -->
+  <string name="atc_step_templates">1  选择模板</string>
+  <string name="atc_step_options">2  项目配置</string>
+  <string name="atc_search_templates">搜索模板</string>
+  <string name="atc_category_all">全部</string>
+  <string name="atc_category_all_count">全部 · %1$d</string>
+  <string name="atc_category_android">Android</string>
+  <string name="atc_category_native">原生 / 游戏</string>
+  <string name="atc_category_cross">跨平台</string>
+  <string name="atc_templates_empty">没有匹配的模板</string>
+  <string name="atc_clear_filters">清除筛选</string>
+  <string name="atc_change_template">更换</string>
+  <string name="atc_project_basics">项目基本信息</string>
+  <string name="atc_build_options">构建选项</string>
+  <string name="atc_build_options_summary">构建选项 · SDK %1$s · %2$s</string>
+  <string name="atc_select_one_template">请选择一个模板</string>
+  <string name="atc_next_step">下一步</string>
+  <string name="atc_previous_step">上一步</string>
+  <string name="atc_current_step">当前步骤</string>
+
   <!-- 构建设置与管理页 -->
   <string name="build_settings_title">构建与运行</string>
   <string name="build_settings_tools">环境与工具</string>

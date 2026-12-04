@@ -10,6 +10,9 @@
     android:layout_width="wrap_content"
     android:layout_height="wrap_content"
     android:layout_marginEnd="@dimen/acs_ui_space_sm"
+    android:maxWidth="128dp"
+    android:maxLines="3"
+    android:textColor="?attr/colorPrimary"
     android:textAppearance="@style/acs_ui_text_caption"
     android:visibility="gone" />
   <androidx.appcompat.widget.AppCompatImageView

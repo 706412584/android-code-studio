@@ -21,23 +21,54 @@ import com.tom.rv2ide.resources.R.string
 import kotlinx.parcelize.Parcelize
 
 internal fun IDEPreferences.addRootPreferences() {
+  addPreference(SettingsSearchEntry())
+  addPreference(SettingsAppearanceEntry())
   addPreference(ConfigurationPreferences())
-  addPreference(PrivacyPreferences())
-  addPreference(DeveloperOptionsPreferences())
-  addPreference(AboutPreferences())
+  addPreference(AssistantConfigurationPreferences())
+  addPreference(SettingsMorePreferences())
 }
+
+@Parcelize
+private class SettingsSearchEntry(
+    override val key: String = "idepref_settings_search",
+    override val title: Int = com.tom.rv2ide.R.string.settings_root_search,
+) : SimplePreference()
+
+@Parcelize
+private class SettingsAppearanceEntry(
+    override val key: String = "idepref_appearance_preview",
+    override val title: Int = com.tom.rv2ide.R.string.settings_root_appearance,
+    override val icon: Int? = com.tom.rv2ide.R.drawable.ic_palette,
+    override val children: List<IPreference> = InterfaceConfig().children,
+) : IPreferenceScreen()
+
+@Parcelize
+private class AssistantConfigurationPreferences(
+    override val key: String = "idepref_assistant_group",
+    override val title: Int = com.tom.rv2ide.R.string.settings_root_assistance,
+    override val children: List<IPreference> = mutableListOf(),
+) : IPreferenceGroup() {
+  init { addPreference(AIAgentPreferencesScreen()) }
+}
+
+@Parcelize
+private class SettingsMorePreferences(
+    override val key: String = "idepref_root_more",
+    override val title: Int = com.tom.rv2ide.R.string.settings_root_more,
+    override val children: List<IPreference> = PrivacyPreferences().children +
+        DeveloperOptionsPreferences().children + AboutPreferences().children,
+) : IPreferenceGroup()
 
 @Parcelize
 class ConfigurationPreferences(
     override val key: String = "idepref_configure",
-    override val title: Int = string.configure,
+    override val title: Int = com.tom.rv2ide.R.string.settings_root_workflow,
     override val children: List<IPreference> = mutableListOf(),
 ) : IPreferenceGroup() {
 
   init {
     addPreference(GeneralPreferencesScreen())
     addPreference(EditorPreferencesScreen())
-    addPreference(AIAgentPreferencesScreen())
     addPreference(BuildAndRunPreferences())
     addPreference(TermuxPreferences())
   }
