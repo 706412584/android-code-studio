@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  android:layout_width="match_parent"
+  android:layout_height="match_parent"
+  android:orientation="vertical">
+
+  <androidx.core.widget.NestedScrollView
+    android:id="@+id/sdk_scroll_view"
+    android:layout_width="match_parent"
+    android:layout_height="0dp"
+    android:layout_weight="1"
+    android:clipToPadding="false"
+    android:paddingHorizontal="@dimen/acs_ui_page_padding"
+    android:paddingBottom="@dimen/acs_ui_space_lg">
+
+    <LinearLayout
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:orientation="vertical">
+
+      <com.google.android.material.textview.MaterialTextView
+        android:id="@+id/status_text"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:accessibilityLiveRegion="polite"
+        android:paddingVertical="@dimen/acs_ui_space_sm"
+        android:textAppearance="@style/acs_ui_text_caption"
+        android:textColor="?attr/colorError"
+        android:visibility="gone" />
+
+      <com.google.android.material.button.MaterialButton
+        android:id="@+id/fix_perms_button"
+        style="@style/acs_ui_button_secondary"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="@string/sdk_fix_perms_action"
+        android:visibility="gone" />
+
+      <LinearLayout
+        android:id="@+id/component_container"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical" />
+    </LinearLayout>
+  </androidx.core.widget.NestedScrollView>
+
+  <include
+    android:id="@+id/operation_log"
+    layout="@layout/layout_build_environment_log" />
+</LinearLayout>

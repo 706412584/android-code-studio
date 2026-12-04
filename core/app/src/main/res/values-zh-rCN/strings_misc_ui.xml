@@ -5,6 +5,71 @@
 -->
 <resources>
 
+  <!-- 构建设置与管理页 -->
+  <string name="build_settings_title">构建与运行</string>
+  <string name="build_settings_tools">环境与工具</string>
+  <string name="build_settings_mirror_summary">Gradle 与 Maven 下载源</string>
+  <string name="build_settings_output">构建输出</string>
+  <string name="build_settings_output_summary">显示构建过程中的日志</string>
+  <string name="build_settings_gradle_summary">为构建任务追加参数</string>
+  <string name="build_settings_run">运行</string>
+  <string name="build_settings_signing_summary">发布密钥库与全局签名</string>
+  <string name="build_settings_environment_summary">SDK、JDK、NDK 与 CMake</string>
+  <string name="build_settings_more">精简打包与更多设置</string>
+  <string name="build_settings_less">收起更多设置</string>
+  <string name="build_settings_slim_summary">开关、压缩模式与模板导出</string>
+  <string name="signing_ui_global">全局默认签名</string>
+  <string name="signing_ui_scope_summary">用于未指定签名的 release 构建\n工程级签名优先</string>
+  <string name="signing_ui_other">其他密钥库</string>
+  <string name="signing_ui_no_other">没有其他密钥库</string>
+  <string name="signing_ui_none">未应用全局默认签名</string>
+  <string name="signing_ui_active">应用中</string>
+  <string name="signing_ui_details">查看详情</string>
+  <string name="signing_ui_scope">签名的应用范围</string>
+  <string name="signing_ui_scope_body">全局签名用于没有自带签名配置的非 debug 构建，通常是 release，不改工程的 build.gradle。工程级签名优先，可在编辑器「构建变体」中单独指定。密钥与密码保存在应用私有目录。</string>
+  <string name="signing_ui_backup_warning">发布密钥丢失后，原应用将无法继续更新。\n请用「分享」将密钥库备份到安全位置。</string>
+  <plurals name="signing_ui_key_count">
+    <item quantity="other">%d 个</item>
+  </plurals>
+  <string name="project_ui_recent">最近打开</string>
+  <string name="project_ui_other">其他项目</string>
+  <string name="project_ui_search">搜索项目名称或路径</string>
+  <plurals name="project_ui_count">
+    <item quantity="other">%d 个项目</item>
+  </plurals>
+
+  <!-- 构建环境 -->
+  <string name="build_env_title">构建环境</string>
+  <string name="build_env_platform_tools_group">平台与工具</string>
+  <string name="build_env_native_tools_group">原生构建</string>
+  <string name="build_env_version_separator">、</string>
+  <string name="build_env_optional">可选</string>
+  <string name="build_env_optional_hint">与现有版本并列，不改变默认</string>
+  <string name="build_env_optional_installed">已并列安装 · 默认版本不变</string>
+  <string name="build_env_more_actions">%1$s 更多操作</string>
+  <string name="build_env_install_item">安装 %1$s</string>
+  <string name="build_env_use_item">使用 %1$s</string>
+  <string name="build_env_view_path">查看路径</string>
+  <string name="build_env_jdk_current">当前使用</string>
+  <string name="build_env_jdk_other_installed">其他已安装</string>
+  <string name="build_env_jdk_available">可安装</string>
+  <string name="build_env_jdk_none_current">当前没有选中的 JDK</string>
+  <string name="build_env_jdk_none_other">未安装其他 JDK</string>
+  <string name="build_env_jdk_none_available">没有其他可安装版本</string>
+  <string name="build_env_jdk_loading">正在检查 JDK 版本…</string>
+  <string name="build_env_jdk_mirror">OpenJDK · Gitee 镜像</string>
+  <string name="build_env_jdk_mirror_confirm">将从 Gitee 镜像下载。安装后不会切换当前使用的 JDK。</string>
+  <string name="build_env_jdk_install_hint">安装新版本不会切换当前 JDK。</string>
+  <plurals name="build_env_version_count">
+    <item quantity="other">%d 个版本</item>
+  </plurals>
+  <string name="build_env_operation_log">操作日志</string>
+  <string name="build_env_no_operations">暂无操作</string>
+  <string name="build_env_log_empty">安装和卸载的输出会显示在这里。</string>
+  <string name="build_env_operation_running">请等待当前操作完成。</string>
+  <string name="build_env_expanded">已展开</string>
+  <string name="build_env_collapsed">已收起</string>
+
   <!-- 文件浏览器 -->
   <string name="file_browser_goto_project">回到我的项目</string>
   <string name="file_browser_file_name">文件名</string>

@@ -244,119 +244,51 @@ class MainFragment : BaseFragment() {
 
     recyclerView.layoutManager = LinearLayoutManager(requireContext())
 
-    val projectDirProjects =
-        GeneralFileUtils.listDirsInDirectory(Environment.PROJECTS_DIR).filter {
-          isValidAndroidProject(it)
-        }
-
-    val recentProjectPaths = WizardPreferences.getRecentProjects(requireContext())
-    val recentProjectFiles =
-        recentProjectPaths.mapNotNull { path ->
-          val file = File(path)
-          if (file.exists() && file.isDirectory && isValidAndroidProject(file)) file else null
-        }
-
-    val allProjectsMap = mutableMapOf<String, File>()
-
-    recentProjectFiles.forEach { file -> allProjectsMap[file.absolutePath] = file }
-
-    projectDirProjects.forEach { file -> allProjectsMap[file.absolutePath] = file }
-
-    val projectDirs =
-        allProjectsMap.values
-            .toList()
-            .sortedWith(
-                compareBy<File> { project ->
-                      val recentIndex = recentProjectPaths.indexOf(project.absolutePath)
-                      if (recentIndex >= 0) recentIndex else Int.MAX_VALUE
-                    }
-                    .thenByDescending { it.lastModified() }
-            )
-
-    var adapter: ProjectsListAdapter? = null
-
-    if (projectDirs.isEmpty()) {
-      recyclerView.visibility = View.GONE
-      emptyText.visibility = View.VISIBLE
-    } else {
-      recyclerView.visibility = View.VISIBLE
-      emptyText.visibility = View.GONE
-
-      adapter =
-          ProjectsListAdapter(
-              projects = projectDirs,
-              onProjectClick = { selectedDir ->
-                bottomSheet.dismiss()
-                openProject(selectedDir)
-              },
-              onProjectLongClick = { project ->
-                showProjectOptionsDialog(project) {
-                  val updatedProjectDirProjects =
-                      GeneralFileUtils.listDirsInDirectory(Environment.PROJECTS_DIR).filter {
-                        isValidAndroidProject(it)
-                      }
-                  val updatedRecentProjectPaths =
-                      WizardPreferences.getRecentProjects(requireContext())
-                  val updatedRecentProjectFiles =
-                      updatedRecentProjectPaths.mapNotNull { path ->
-                        val file = File(path)
-                        if (file.exists() && file.isDirectory && isValidAndroidProject(file)) file
-                        else null
-                      }
-
-                  val updatedAllProjectsMap = mutableMapOf<String, File>()
-                  updatedRecentProjectFiles.forEach { file ->
-                    updatedAllProjectsMap[file.absolutePath] = file
-                  }
-                  updatedProjectDirProjects.forEach { file ->
-                    updatedAllProjectsMap[file.absolutePath] = file
-                  }
-
-                  val updatedDirs =
-                      updatedAllProjectsMap.values
-                          .toList()
-                          .sortedWith(
-                              compareBy<File> { proj ->
-                                    val recentIndex =
-                                        updatedRecentProjectPaths.indexOf(proj.absolutePath)
-                                    if (recentIndex >= 0) recentIndex else Int.MAX_VALUE
-                                  }
-                                  .thenByDescending { it.lastModified() }
-                          )
-
-                  adapter?.updateProjects(updatedDirs)
-
-                  if (updatedDirs.isEmpty()) {
-                    recyclerView.visibility = View.GONE
-                    emptyText.visibility = View.VISIBLE
-                    emptyText.text = getString(string.no_projects_found)
-                  }
-                }
-              },
-          )
-      recyclerView.adapter = adapter
-
-      searchEditText?.addTextChangedListener(
-          object : android.text.TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-              adapter?.filter(s?.toString() ?: "")
-
-              if (adapter?.itemCount == 0) {
-                recyclerView.visibility = View.GONE
-                emptyText.visibility = View.VISIBLE
-                emptyText.text = getString(string.no_projects_match_search)
-              } else {
-                recyclerView.visibility = View.VISIBLE
-                emptyText.visibility = View.GONE
-              }
-            }
-
-            override fun afterTextChanged(s: android.text.Editable?) {}
-          }
-      )
+    fun readProjects(recentPaths: List<String>): List<File> {
+      val recent = recentPaths.map(::File).filter { it.isDirectory && isValidAndroidProject(it) }
+      val local = GeneralFileUtils.listDirsInDirectory(Environment.PROJECTS_DIR)
+          .filter { isValidAndroidProject(it) }
+      return (recent + local).distinctBy {
+        runCatching { it.canonicalPath }.getOrDefault(it.absolutePath)
+      }.sortedWith(
+          compareBy<File> { project ->
+            recentPaths.indexOf(project.absolutePath).takeIf { it >= 0 } ?: Int.MAX_VALUE
+          }.thenByDescending { it.lastModified() })
     }
+
+    val recentPaths = WizardPreferences.getRecentProjects(requireContext())
+    lateinit var adapter: ProjectsListAdapter
+    adapter = ProjectsListAdapter(readProjects(recentPaths), recentPaths.take(3).toSet(),
+        onProjectClick = { selectedDir ->
+          bottomSheet.dismiss()
+          openProject(selectedDir)
+        },
+        onProjectOptions = { project ->
+          showProjectOptionsDialog(project) {
+            val updatedPaths = WizardPreferences.getRecentProjects(requireContext())
+            adapter.updateProjects(
+                readProjects(updatedPaths), updatedPaths.take(3).toSet())
+          }
+        })
+    recyclerView.adapter = adapter
+    fun updateEmptyState() {
+      val empty = adapter.itemCount == 0
+      recyclerView.visibility = if (empty) View.GONE else View.VISIBLE
+      emptyText.visibility = if (empty) View.VISIBLE else View.GONE
+      emptyText.setText(if (searchEditText.text.isNullOrBlank()) string.no_projects_found
+          else string.no_projects_match_search)
+    }
+    adapter.registerAdapterDataObserver(object : RecyclerView.AdapterDataObserver() {
+      override fun onChanged() = updateEmptyState()
+    })
+    updateEmptyState()
+    searchEditText.addTextChangedListener(object : android.text.TextWatcher {
+      override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+      override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+        adapter.filter(s?.toString().orEmpty())
+      }
+      override fun afterTextChanged(s: android.text.Editable?) {}
+    })
 
     btnBrowse.setOnClickListener {
       bottomSheet.dismiss()
@@ -894,17 +826,31 @@ class MainFragment : BaseFragment() {
 
   private class ProjectsListAdapter(
       private var projects: List<File>,
+      private var recentPaths: Set<String>,
       private val onProjectClick: (File) -> Unit,
-      private val onProjectLongClick: (File) -> Unit,
+      private val onProjectOptions: (File) -> Unit,
   ) : RecyclerView.Adapter<ProjectsListAdapter.ProjectViewHolder>() {
 
+    private var query = ""
     private var filteredProjects: List<File> = projects
+    private var recentCount = projects.count { it.absolutePath in recentPaths }
 
-    inner class ProjectViewHolder(view: View) : RecyclerView.ViewHolder(view) {
+    class ProjectViewHolder(view: View) : RecyclerView.ViewHolder(view) {
       val projectName: TextView = view.findViewById(R.id.projectName)
       val projectPath: TextView = view.findViewById(R.id.projectPath)
-      val recentBadge: TextView = view.findViewById(R.id.recentBadge)
-      val root: View = view
+      val open: View = view.findViewById(R.id.project_open)
+      val more: View = view.findViewById(R.id.project_more)
+      val group: View = view.findViewById(R.id.project_group)
+      val groupTitle: TextView = view.findViewById(R.id.project_group_title)
+      val groupCount: TextView = view.findViewById(R.id.project_group_count)
+
+      init {
+        val icon = view.findViewById<View>(R.id.project_icon)
+        icon.background = android.graphics.drawable.GradientDrawable().apply {
+          setColor(MaterialColors.getColor(icon, R.attr.colorSurfaceContainerLow))
+          cornerRadius = 10f * view.resources.displayMetrics.density
+        }
+      }
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ProjectViewHolder {
@@ -914,21 +860,24 @@ class MainFragment : BaseFragment() {
 
     override fun onBindViewHolder(holder: ProjectViewHolder, position: Int) {
       val project = filteredProjects[position]
+      val context = holder.itemView.context
       holder.projectName.text = project.name
       holder.projectPath.text = project.absolutePath
-      holder.root.contentDescription =
-          holder.root.context.getString(
-              R.string.acs_ui_project_description, project.name, project.absolutePath)
-
-      val recentRank =
-          WizardPreferences.getRecentProjectRank(holder.root.context, project.absolutePath)
-      val isRecent = recentRank in 0..2 // Top 3 most recent projects
-      holder.recentBadge.visibility = if (isRecent) View.VISIBLE else View.GONE
-
-      holder.root.setOnClickListener { onProjectClick(project) }
-
-      holder.root.setOnLongClickListener {
-        onProjectLongClick(project)
+      holder.open.contentDescription = context.getString(
+          R.string.acs_ui_project_description, project.name, project.absolutePath)
+      holder.more.contentDescription = context.getString(R.string.build_env_more_actions, project.name)
+      val recent = project.absolutePath in recentPaths
+      val showGroup = position == 0 || position == recentCount
+      holder.group.visibility = if (showGroup) View.VISIBLE else View.GONE
+      if (showGroup) {
+        holder.groupTitle.setText(if (recent) R.string.project_ui_recent else R.string.project_ui_other)
+        val count = if (recent) recentCount else filteredProjects.size - recentCount
+        holder.groupCount.text = context.resources.getQuantityString(R.plurals.project_ui_count, count, count)
+      }
+      holder.open.setOnClickListener { onProjectClick(project) }
+      holder.more.setOnClickListener { onProjectOptions(project) }
+      holder.open.setOnLongClickListener {
+        onProjectOptions(project)
         true
       }
     }
@@ -936,22 +885,19 @@ class MainFragment : BaseFragment() {
     override fun getItemCount() = filteredProjects.size
 
     fun filter(query: String) {
-      filteredProjects =
-          if (query.isBlank()) {
-            projects
-          } else {
-            projects.filter { project ->
-              project.name.contains(query, ignoreCase = true) ||
-                  project.absolutePath.contains(query, ignoreCase = true)
-            }
-          }
+      this.query = query
+      filteredProjects = if (query.isBlank()) projects else projects.filter { project ->
+        project.name.contains(query, ignoreCase = true) ||
+            project.absolutePath.contains(query, ignoreCase = true)
+      }
+      recentCount = filteredProjects.count { it.absolutePath in recentPaths }
       notifyDataSetChanged()
     }
 
-    fun updateProjects(newProjects: List<File>) {
+    fun updateProjects(newProjects: List<File>, recentPaths: Set<String>) {
       projects = newProjects
-      filteredProjects = newProjects
-      notifyDataSetChanged()
+      this.recentPaths = recentPaths
+      filter(query)
     }
   }
 }

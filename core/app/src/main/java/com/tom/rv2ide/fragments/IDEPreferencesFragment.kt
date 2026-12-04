@@ -37,6 +37,8 @@ import com.tom.rv2ide.preferences.observers.LSPStateObserver
 class IDEPreferencesFragment : BasePreferenceFragment() {
 
   private var children: List<IPreference> = emptyList()
+  private var moreBuildSettingsExpanded = false
+  private val isBuildSettings get() = children.any { it.key == "idepref_build_tools" }
 
   private val serverStateListener = {
     refreshPreferences()
@@ -70,7 +72,13 @@ class IDEPreferencesFragment : BasePreferenceFragment() {
         clipToPadding = false
         setPadding(0, 0, 0, resources.getDimensionPixelSize(AppR.dimen.acs_ui_space_lg))
       }
-      setDivider(null)
+      if (isBuildSettings) {
+        setDivider(android.graphics.drawable.ColorDrawable(
+            com.google.android.material.color.MaterialColors.getColor(this, AppR.attr.colorOutlineVariant)))
+        setDividerHeight(1)
+      } else {
+        setDivider(null)
+      }
     }
   }
 
@@ -83,6 +91,7 @@ class IDEPreferencesFragment : BasePreferenceFragment() {
 
     @Suppress("DEPRECATION")
     this.children = arguments?.getParcelableArrayList(EXTRA_CHILDREN) ?: emptyList()
+    moreBuildSettingsExpanded = savedInstanceState?.getBoolean(STATE_BUILD_MORE) ?: false
 
     preferenceScreen.removeAll()
     addChildren(this.children, preferenceScreen)
@@ -97,6 +106,12 @@ class IDEPreferencesFragment : BasePreferenceFragment() {
       refreshPreferences()
     }
     refreshAppearanceSummaries()
+    val pageTitle = arguments?.getInt(EXTRA_TITLE, 0) ?: 0
+    (requireActivity() as androidx.appcompat.app.AppCompatActivity).supportActionBar?.title =
+        if (pageTitle != 0) getString(pageTitle) else
+            requireActivity().intent.getStringExtra(
+                com.tom.rv2ide.activities.PreferencesActivity.EXTRA_DIRECT_TITLE)
+                ?: getString(AppR.string.ide_preferences)
   }
 
   private fun refreshAppearanceSummaries() {
@@ -134,6 +149,10 @@ class IDEPreferencesFragment : BasePreferenceFragment() {
         super.onBindViewHolder(holder, position)
         val preference = getItem(position)
         val isCategory = preference is PreferenceCategory
+        if (isBuildSettings) {
+          bindBuildSettingsRow(holder, preference, position)
+          return
+        }
         holder.isDividerAllowedAbove = false
         holder.isDividerAllowedBelow = false
         holder.itemView.apply {
@@ -182,12 +201,117 @@ class IDEPreferencesFragment : BasePreferenceFragment() {
     }
   }
 
+  private fun configureBuildSettingsEntry(preference: androidx.preference.Preference) {
+    preference.layoutResource = AppR.layout.layout_build_settings_preference
+    if (preference is PreferenceCategory) {
+      preference.widgetLayoutResource = 0
+    } else if (preference !is androidx.preference.SwitchPreference) {
+      preference.widgetLayoutResource = AppR.layout.layout_build_settings_chevron
+    }
+  }
+
+  private fun bindBuildSettingsRow(
+      holder: PreferenceViewHolder,
+      preference: androidx.preference.Preference?,
+      position: Int,
+  ) {
+    val category = preference is PreferenceCategory
+    val toggle = preference?.key == "idepref_build_more"
+    holder.isDividerAllowedAbove = !category && !toggle
+    holder.isDividerAllowedBelow = !category && !toggle
+    holder.itemView.apply {
+      minimumHeight = resources.getDimensionPixelSize(
+          if (category) AppR.dimen.acs_ui_space_xl else if (toggle) AppR.dimen.acs_ui_touch_target
+          else AppR.dimen.acs_ui_preference_min_height)
+      val side = resources.getDimensionPixelSize(AppR.dimen.acs_ui_page_padding)
+      val vertical = resources.getDimensionPixelSize(AppR.dimen.acs_ui_space_sm)
+      setPaddingRelative(side, if (category && position > 0) vertical * 2 else vertical,
+          side, if (category) vertical / 2 else vertical)
+      if (category) background = null
+    }
+    (holder.findViewById(android.R.id.title) as? android.widget.TextView)?.apply {
+      setTextAppearance(if (category || toggle) AppR.style.acs_ui_text_caption
+          else AppR.style.acs_ui_text_body)
+      typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD)
+      setTextColor(com.google.android.material.color.MaterialColors.getColor(this,
+          if (category || toggle) AppR.attr.colorPrimary else AppR.attr.colorOnSurface))
+      isSingleLine = false
+    }
+    (holder.findViewById(android.R.id.summary) as? android.widget.TextView)
+        ?.setTextAppearance(AppR.style.acs_ui_text_caption)
+    holder.findViewById(AppR.id.icon_frame)?.let { iconFrame ->
+      iconFrame.visibility = if (preference?.icon == null) View.GONE else View.VISIBLE
+      iconFrame.background = android.graphics.drawable.GradientDrawable().apply {
+        setColor(com.google.android.material.color.MaterialColors.getColor(
+            iconFrame, AppR.attr.colorSurfaceContainerLow))
+        cornerRadius = 10f * resources.displayMetrics.density
+      }
+    }
+    val mirror = preference?.key == "idepref_gradle_mirror"
+    holder.findViewById(AppR.id.build_settings_value)?.let { value ->
+      value.visibility = if (mirror) View.VISIBLE else View.GONE
+      if (mirror) {
+        (value as android.widget.TextView).text =
+            com.tom.rv2ide.templates.GradleMirror.byId(
+                com.tom.rv2ide.preferences.internal.BuildPreferences.gradleMirrorId)?.label
+                ?: getString(AppR.string.idepref_gradle_mirror_auto)
+        (holder.findViewById(android.R.id.summary) as android.widget.TextView)
+            .setText(AppR.string.build_settings_mirror_summary)
+      }
+    }
+    holder.findViewById(AppR.id.build_settings_chevron)?.rotation =
+        if (toggle && moreBuildSettingsExpanded) 90f else 0f
+    androidx.core.view.ViewCompat.setStateDescription(holder.itemView,
+        if (toggle) getString(if (moreBuildSettingsExpanded) AppR.string.build_env_expanded
+            else AppR.string.build_env_collapsed) else null)
+  }
+
+  override fun onSaveInstanceState(outState: Bundle) {
+    super.onSaveInstanceState(outState)
+    outState.putBoolean(STATE_BUILD_MORE, moreBuildSettingsExpanded)
+  }
+
   private fun addChildren(children: List<IPreference>, pref: PreferenceGroup) {
     for (child in children) {
       val preference = child.onCreateView(requireContext())
+      if (isBuildSettings) {
+        if (child.key == "idepref_build_more") {
+          val group = child as IPreferenceGroup
+          val entries = group.children.map { item ->
+            item.onCreateView(requireContext()).also { entry ->
+              configureBuildSettingsEntry(entry)
+              if (item is IPreferenceScreen) {
+                entry.fragment = IDEPreferencesFragment::class.java.name
+                entry.extras.putParcelableArrayList(EXTRA_CHILDREN, ArrayList(item.children))
+                entry.extras.putInt(EXTRA_TITLE, item.title)
+              }
+              entry.isVisible = moreBuildSettingsExpanded
+            }
+          }
+          val toggle = androidx.preference.Preference(requireContext()).apply {
+            key = group.key
+            setTitle(if (moreBuildSettingsExpanded) AppR.string.build_settings_less
+                else AppR.string.build_settings_more)
+            isPersistent = false
+          }
+          configureBuildSettingsEntry(toggle)
+          toggle.setOnPreferenceClickListener {
+            moreBuildSettingsExpanded = !moreBuildSettingsExpanded
+            entries.forEach { it.isVisible = moreBuildSettingsExpanded }
+            toggle.setTitle(if (moreBuildSettingsExpanded) AppR.string.build_settings_less
+                else AppR.string.build_settings_more)
+            true
+          }
+          pref.addPreference(toggle)
+          entries.forEach { pref.addPreference(it) }
+          continue
+        }
+        configureBuildSettingsEntry(preference)
+      }
       if (child is IPreferenceScreen) {
         preference.fragment = IDEPreferencesFragment::class.java.name
         preference.extras.putParcelableArrayList(EXTRA_CHILDREN, ArrayList(child.children))
+        preference.extras.putInt(EXTRA_TITLE, child.title)
         pref.addPreference(preference)
         continue
       }
@@ -204,5 +328,7 @@ class IDEPreferencesFragment : BasePreferenceFragment() {
 
   companion object {
     const val EXTRA_CHILDREN = "ide.preferences.fragment.children"
+    private const val STATE_BUILD_MORE = "build_settings_more"
+    private const val EXTRA_TITLE = "ide.preferences.fragment.title"
   }
 }

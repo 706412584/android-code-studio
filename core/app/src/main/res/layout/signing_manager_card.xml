@@ -1,106 +1,76 @@
-<?xml version="1.0" encoding="utf-8"?><!--
-  ~  This file is part of AndroidCodeStudio.
-  ~
-  ~  签名管理器里的一张卡：名称 + 状态（使用中）+ 别名/类型 + 文件路径（点按复制）
-  ~  + 两行动作。动作分两行是因为四个按钮并排在窄屏（354dp）上放不下。
-  -->
-<com.google.android.material.card.MaterialCardView xmlns:android="http://schemas.android.com/apk/res/android"
-  xmlns:tools="http://schemas.android.com/tools"
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  xmlns:app="http://schemas.android.com/apk/res-auto"
   android:layout_width="match_parent"
   android:layout_height="wrap_content"
-  android:layout_marginHorizontal="@dimen/acs_ui_page_padding"
-  android:layout_marginTop="@dimen/acs_ui_space_sm"
-  style="@style/acs_ui_card">
+  android:gravity="center_vertical"
+  android:minHeight="64dp"
+  android:orientation="horizontal"
+  android:paddingVertical="@dimen/acs_ui_space_xs">
+
+  <androidx.appcompat.widget.AppCompatImageView
+    android:id="@+id/signing_icon"
+    android:layout_width="36dp"
+    android:layout_height="36dp"
+    android:layout_marginEnd="10dp"
+    android:importantForAccessibility="no"
+    android:padding="8dp"
+    app:srcCompat="@drawable/ic_signing_key"
+    app:tint="?attr/colorPrimary" />
 
   <LinearLayout
-    android:layout_width="match_parent"
+    android:layout_width="0dp"
     android:layout_height="wrap_content"
-    android:orientation="vertical"
-    android:padding="@dimen/acs_ui_space_lg">
-
-    <com.google.android.material.textview.MaterialTextView
+    android:layout_weight="1"
+    android:orientation="vertical">
+    <TextView
       android:id="@+id/signing_title"
       android:layout_width="match_parent"
       android:layout_height="wrap_content"
-      android:textAppearance="@style/acs_ui_text_section"
-      tools:text="我的发布密钥" />
-
-    <com.google.android.material.textview.MaterialTextView
-      android:id="@+id/signing_status"
-      android:layout_width="match_parent"
-      android:layout_height="wrap_content"
-      android:layout_marginTop="@dimen/acs_ui_space_xs"
+      android:ellipsize="end"
+      android:maxLines="2"
       android:textAppearance="@style/acs_ui_text_body"
-      android:textColor="?attr/colorPrimary"
-      android:text="@string/signing_in_use"
-      android:visibility="gone"
-      tools:visibility="visible" />
-
-    <com.google.android.material.textview.MaterialTextView
+      android:textStyle="bold" />
+    <TextView
       android:id="@+id/signing_summary"
       android:layout_width="match_parent"
       android:layout_height="wrap_content"
-      android:layout_marginTop="@dimen/acs_ui_space_xs"
-      android:textAppearance="@style/acs_ui_text_body"
-      android:textColor="?attr/colorOnSurfaceVariant"
-      tools:text="别名 release · PKCS12" />
-
-    <com.google.android.material.textview.MaterialTextView
-      android:id="@+id/signing_path"
-      android:layout_width="match_parent"
-      android:layout_height="wrap_content"
-      android:layout_marginTop="@dimen/acs_ui_space_sm"
-      android:minHeight="@dimen/acs_ui_touch_target"
-      android:gravity="center_vertical"
-      android:maxLines="1"
-      android:ellipsize="middle"
-      android:background="?attr/selectableItemBackground"
-      android:clickable="true"
-      android:focusable="true"
-      android:contentDescription="@string/acs_ui_path_details"
-      android:textSize="@dimen/acs_ui_caption_size"
-      android:textColor="?attr/colorOnSurfaceVariant"
-      tools:text="/data/data/com.tom.rv2ide/files/home/.android/signing/abc.p12" />
-
-    <LinearLayout
-      android:layout_width="match_parent"
-      android:layout_height="wrap_content"
-      android:layout_marginTop="@dimen/acs_ui_space_xs"
-      android:gravity="end"
-      android:orientation="horizontal">
-
-      <com.google.android.material.button.MaterialButton
-        android:id="@+id/signing_delete_button"
-        style="@style/acs_ui_button_text"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:text="@string/signing_delete_action" />
-
-      <com.google.android.material.button.MaterialButton
-        android:id="@+id/signing_share_button"
-        style="@style/acs_ui_button_text"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginStart="@dimen/acs_ui_space_xs"
-        android:text="@string/signing_share_action" />
-
-      <com.google.android.material.button.MaterialButton
-        android:id="@+id/signing_details_button"
-        style="@style/acs_ui_button_text"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginStart="@dimen/acs_ui_space_xs"
-        android:text="@string/signing_details_action" />
-    </LinearLayout>
-
-    <!-- 应用 / 取消应用：唯一的实心按钮，放在自己的行里，不和查看类动作混在一起 -->
-    <com.google.android.material.button.MaterialButton
-      android:id="@+id/signing_apply_button"
-      style="@style/acs_ui_button_secondary"
+      android:layout_marginTop="2dp"
+      android:ellipsize="end"
+      android:maxLines="2"
+      android:textAppearance="@style/acs_ui_text_caption" />
+    <TextView
+      android:id="@+id/signing_status"
       android:layout_width="wrap_content"
       android:layout_height="wrap_content"
-      android:layout_gravity="end"
       android:layout_marginTop="@dimen/acs_ui_space_xs"
-      android:text="@string/signing_use_action" />
+      android:paddingHorizontal="6dp"
+      android:paddingVertical="1dp"
+      android:text="@string/signing_ui_active"
+      android:textSize="11sp"
+      android:visibility="gone" />
   </LinearLayout>
-</com.google.android.material.card.MaterialCardView>
+
+  <com.google.android.material.button.MaterialButton
+    android:id="@+id/signing_apply_button"
+    style="@style/acs_ui_button_secondary"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:layout_marginStart="@dimen/acs_ui_space_xs"
+    android:insetTop="5dp"
+    android:insetBottom="5dp"
+    android:minWidth="48dp"
+    android:paddingHorizontal="10dp"
+    android:text="@string/signing_use_action"
+    android:textSize="14sp" />
+
+  <androidx.appcompat.widget.AppCompatImageButton
+    android:id="@+id/signing_more"
+    android:layout_width="@dimen/acs_ui_touch_target"
+    android:layout_height="@dimen/acs_ui_touch_target"
+    android:background="?attr/selectableItemBackgroundBorderless"
+    android:padding="13dp"
+    android:scaleType="centerInside"
+    app:srcCompat="@drawable/ic_build_env_more"
+    app:tint="?attr/colorPrimary" />
+</LinearLayout>

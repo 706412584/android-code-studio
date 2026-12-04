@@ -5,67 +5,85 @@
   android:layout_height="match_parent"
   android:orientation="vertical"
   android:paddingHorizontal="@dimen/acs_ui_page_padding"
-  android:paddingTop="@dimen/acs_ui_space_xl"
+  android:paddingTop="@dimen/acs_ui_space_sm"
   android:paddingBottom="@dimen/acs_ui_space_md">
+
+  <com.google.android.material.divider.MaterialDivider
+    android:layout_width="32dp"
+    android:layout_height="4dp"
+    android:layout_gravity="center_horizontal"
+    android:layout_marginBottom="@dimen/acs_ui_space_sm"
+    android:importantForAccessibility="no"
+    app:dividerColor="?attr/colorOutlineVariant" />
 
   <LinearLayout
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:gravity="center_vertical"
     android:orientation="horizontal">
-
     <TextView
       android:layout_width="0dp"
       android:layout_height="wrap_content"
       android:layout_weight="1"
-      android:layout_marginEnd="@dimen/acs_ui_space_md"
+      android:layout_marginEnd="@dimen/acs_ui_space_sm"
       android:accessibilityHeading="true"
       android:text="@string/open_project"
       android:textAppearance="@style/acs_ui_text_title" />
-
     <com.google.android.material.button.MaterialButton
       android:id="@+id/btnBrowse"
-      style="@style/acs_ui_button_secondary"
+      style="@style/acs_ui_button_text"
       android:layout_width="wrap_content"
       android:layout_height="wrap_content"
+      android:paddingHorizontal="8dp"
       android:text="@string/import_project"
       app:icon="@drawable/ic_folder"
+      app:iconSize="20dp"
       app:iconGravity="textStart" />
   </LinearLayout>
 
   <com.google.android.material.textfield.TextInputLayout
     android:id="@+id/searchLayout"
-    style="@style/acs_ui_input"
+    style="@style/Widget.Material3.TextInputLayout.FilledBox"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_marginTop="@dimen/acs_ui_space_xl"
-    android:layout_marginBottom="@dimen/acs_ui_space_md"
-    android:hint="@string/search_projects_hint"
+    android:layout_marginTop="@dimen/acs_ui_space_sm"
+    android:layout_marginBottom="@dimen/acs_ui_space_sm"
+    android:hint="@string/project_ui_search"
+    app:boxBackgroundColor="?attr/colorSurfaceContainerLow"
+    app:boxCornerRadiusBottomEnd="@dimen/acs_ui_radius_control"
+    app:boxCornerRadiusBottomStart="@dimen/acs_ui_radius_control"
+    app:boxCornerRadiusTopEnd="@dimen/acs_ui_radius_control"
+    app:boxCornerRadiusTopStart="@dimen/acs_ui_radius_control"
+    app:boxStrokeWidth="0dp"
+    app:boxStrokeWidthFocused="0dp"
     app:endIconMode="clear_text"
+    app:hintEnabled="false"
     app:startIconDrawable="@drawable/ic_search">
-
     <com.google.android.material.textfield.TextInputEditText
       android:id="@+id/searchEditText"
       android:layout_width="match_parent"
       android:layout_height="wrap_content"
+      android:contentDescription="@string/project_ui_search"
+      android:hint="@string/project_ui_search"
       android:imeOptions="actionSearch"
       android:inputType="text"
-      android:maxLines="1" />
+      android:maxLines="1"
+      android:minHeight="@dimen/acs_ui_touch_target"
+      android:paddingVertical="@dimen/acs_ui_space_md"
+      android:textAppearance="@style/acs_ui_text_caption" />
   </com.google.android.material.textfield.TextInputLayout>
 
   <FrameLayout
     android:layout_width="match_parent"
     android:layout_height="0dp"
     android:layout_weight="1">
-
     <androidx.recyclerview.widget.RecyclerView
       android:id="@+id/projectsRecyclerView"
       android:layout_width="match_parent"
       android:layout_height="match_parent"
       android:clipToPadding="false"
-      android:paddingBottom="88dp"
+      android:paddingBottom="@dimen/acs_ui_space_xl"
       android:scrollbars="vertical" />
-
     <TextView
       android:id="@+id/emptyText"
       android:layout_width="match_parent"

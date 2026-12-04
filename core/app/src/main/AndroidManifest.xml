@@ -110,8 +110,9 @@
 
     <activity android:name=".activities.PreferencesActivity" />
     <activity android:name=".activities.AboutActivity" />
-    <activity android:name=".activities.SdkManagerActivity" />
-    <activity android:name=".activities.JdkManagerActivity" />
+    <activity
+      android:name=".activities.BuildEnvironmentActivity"
+      android:exported="false" />
     <activity android:name=".activities.SigningManagerActivity" />
     <!--
       AI 助手管理页面宿主（分区式：服务商 / MCP …），取代 AI 设置里的弹窗链。

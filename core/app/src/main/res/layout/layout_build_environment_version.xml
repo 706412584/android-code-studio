@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SDK 与 JDK 共用的版本行；图标、标记和按钮按行状态显示。 -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  xmlns:app="http://schemas.android.com/apk/res-auto"
+  android:layout_width="match_parent"
+  android:layout_height="wrap_content"
+  android:gravity="center_vertical"
+  android:minHeight="48dp"
+  android:orientation="horizontal"
+  android:paddingVertical="@dimen/acs_ui_space_xs">
+
+  <androidx.appcompat.widget.AppCompatImageView
+    android:id="@+id/version_icon"
+    android:layout_width="36dp"
+    android:layout_height="36dp"
+    android:layout_marginEnd="10dp"
+    android:importantForAccessibility="no"
+    android:padding="8dp"
+    android:visibility="gone"
+    app:srcCompat="@drawable/ic_language_java"
+    app:tint="?attr/colorPrimary" />
+
+  <LinearLayout
+    android:layout_width="0dp"
+    android:layout_height="wrap_content"
+    android:layout_marginEnd="@dimen/acs_ui_space_xs"
+    android:layout_weight="1"
+    android:orientation="vertical">
+
+    <LinearLayout
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:gravity="center_vertical"
+      android:orientation="horizontal">
+
+      <com.google.android.material.textview.MaterialTextView
+        android:id="@+id/version_title"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:textAppearance="@style/acs_ui_text_body"
+        android:textStyle="bold" />
+
+      <com.google.android.material.textview.MaterialTextView
+        android:id="@+id/version_badge"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="@dimen/acs_ui_space_xs"
+        android:paddingHorizontal="6dp"
+        android:paddingVertical="1dp"
+        android:textAppearance="@style/acs_ui_text_caption"
+        android:textSize="11sp"
+        android:visibility="gone" />
+    </LinearLayout>
+
+    <com.google.android.material.textview.MaterialTextView
+      android:id="@+id/version_meta"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:textAppearance="@style/acs_ui_text_caption" />
+  </LinearLayout>
+
+  <com.google.android.material.button.MaterialButton
+    android:id="@+id/version_action"
+    style="@style/acs_ui_button_text"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:insetLeft="0dp"
+    android:insetRight="0dp"
+    android:insetTop="5dp"
+    android:insetBottom="5dp"
+    android:minWidth="@dimen/acs_ui_touch_target"
+    android:paddingHorizontal="10dp"
+    android:textSize="14sp"
+    android:visibility="gone" />
+
+  <androidx.appcompat.widget.AppCompatImageButton
+    android:id="@+id/version_more"
+    android:layout_width="@dimen/acs_ui_touch_target"
+    android:layout_height="@dimen/acs_ui_touch_target"
+    android:background="?attr/selectableItemBackgroundBorderless"
+    android:padding="13dp"
+    android:scaleType="centerInside"
+    android:visibility="gone"
+    app:srcCompat="@drawable/ic_build_env_more"
+    app:tint="?attr/colorPrimary" />
+</LinearLayout>

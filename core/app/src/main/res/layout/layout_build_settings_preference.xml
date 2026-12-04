@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  xmlns:app="http://schemas.android.com/apk/res-auto"
+  android:layout_width="match_parent"
+  android:layout_height="wrap_content"
+  android:background="?attr/selectableItemBackground"
+  android:gravity="center_vertical"
+  android:minHeight="60dp"
+  android:orientation="horizontal"
+  android:paddingHorizontal="@dimen/acs_ui_page_padding"
+  android:paddingVertical="@dimen/acs_ui_space_sm">
+
+  <FrameLayout
+    android:id="@+id/icon_frame"
+    android:layout_width="36dp"
+    android:layout_height="36dp"
+    android:layout_marginEnd="12dp">
+    <androidx.appcompat.widget.AppCompatImageView
+      android:id="@android:id/icon"
+      android:layout_width="20dp"
+      android:layout_height="20dp"
+      android:layout_gravity="center"
+      app:tint="?attr/colorPrimary" />
+  </FrameLayout>
+
+  <LinearLayout
+    android:layout_width="0dp"
+    android:layout_height="wrap_content"
+    android:layout_weight="1"
+    android:orientation="vertical">
+    <TextView
+      android:id="@android:id/title"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:fontFamily="sans-serif-medium"
+      android:textAppearance="@style/acs_ui_text_body"
+      android:textStyle="bold" />
+    <TextView
+      android:id="@android:id/summary"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:layout_marginTop="2dp"
+      android:textAppearance="@style/acs_ui_text_caption" />
+  </LinearLayout>
+
+  <FrameLayout
+    android:id="@android:id/widget_frame"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:layout_marginStart="@dimen/acs_ui_space_sm"
+    android:gravity="center" />
+</LinearLayout>

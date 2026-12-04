@@ -1,56 +1,97 @@
 <?xml version="1.0" encoding="utf-8"?>
-<com.google.android.material.card.MaterialCardView xmlns:android="http://schemas.android.com/apk/res/android"
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
   xmlns:app="http://schemas.android.com/apk/res-auto"
-  xmlns:tools="http://schemas.android.com/tools"
-  style="@style/acs_ui_card"
   android:layout_width="match_parent"
   android:layout_height="wrap_content"
-  android:layout_marginVertical="@dimen/acs_ui_space_xs">
+  android:orientation="vertical">
+
+  <LinearLayout
+    android:id="@+id/project_group"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingTop="@dimen/acs_ui_space_lg"
+    android:paddingBottom="@dimen/acs_ui_space_xs">
+    <TextView
+      android:id="@+id/project_group_title"
+      android:layout_width="0dp"
+      android:layout_height="wrap_content"
+      android:layout_weight="1"
+      android:accessibilityHeading="true"
+      android:textAppearance="@style/acs_ui_text_caption"
+      android:textColor="?attr/colorPrimary"
+      android:textStyle="bold" />
+    <TextView
+      android:id="@+id/project_group_count"
+      android:layout_width="wrap_content"
+      android:layout_height="wrap_content"
+      android:textAppearance="@style/acs_ui_text_caption" />
+  </LinearLayout>
 
   <LinearLayout
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:orientation="vertical"
-    android:minHeight="@dimen/acs_ui_preference_min_height"
-    android:paddingHorizontal="@dimen/acs_ui_space_lg"
-    android:paddingVertical="@dimen/acs_ui_space_md">
-
+    android:gravity="center_vertical"
+    android:minHeight="64dp"
+    android:orientation="horizontal">
     <LinearLayout
-      android:layout_width="match_parent"
+      android:id="@+id/project_open"
+      android:layout_width="0dp"
       android:layout_height="wrap_content"
+      android:layout_weight="1"
+      android:background="?attr/selectableItemBackground"
+      android:clickable="true"
+      android:focusable="true"
       android:gravity="center_vertical"
-      android:orientation="horizontal">
-
-      <TextView
-        android:id="@+id/projectName"
+      android:minHeight="64dp"
+      android:orientation="horizontal"
+      android:paddingVertical="@dimen/acs_ui_space_sm">
+      <androidx.appcompat.widget.AppCompatImageView
+        android:id="@+id/project_icon"
+        android:layout_width="36dp"
+        android:layout_height="36dp"
+        android:layout_marginEnd="10dp"
+        android:importantForAccessibility="no"
+        android:padding="8dp"
+        app:srcCompat="@drawable/ic_folder"
+        app:tint="?attr/colorPrimary" />
+      <LinearLayout
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_weight="1"
-        android:textAppearance="@style/acs_ui_text_section"
-        tools:text="Project Name" />
-
-      <TextView
-        android:id="@+id/recentBadge"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginStart="@dimen/acs_ui_space_sm"
-        android:paddingHorizontal="@dimen/acs_ui_space_sm"
-        android:paddingVertical="@dimen/acs_ui_space_xs"
-        android:background="@drawable/acs_ui_badge_background"
-        android:text="@string/recent_badge"
-        android:textAppearance="@style/acs_ui_text_caption"
-        android:textColor="?attr/colorOnPrimaryContainer"
-        android:visibility="gone" />
+        android:orientation="vertical">
+        <TextView
+          android:id="@+id/projectName"
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:ellipsize="end"
+          android:maxLines="1"
+          android:textAppearance="@style/acs_ui_text_body"
+          android:textStyle="bold" />
+        <TextView
+          android:id="@+id/projectPath"
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:layout_marginTop="2dp"
+          android:ellipsize="end"
+          android:maxLines="1"
+          android:textAppearance="@style/acs_ui_text_caption"
+          android:textSize="12sp" />
+      </LinearLayout>
     </LinearLayout>
-
-    <TextView
-      android:id="@+id/projectPath"
-      android:layout_width="match_parent"
-      android:layout_height="wrap_content"
-      android:layout_marginTop="@dimen/acs_ui_space_xs"
-      android:ellipsize="middle"
-      android:maxLines="1"
-      android:textAppearance="@style/acs_ui_text_caption"
-      tools:text="/path/to/project" />
+    <androidx.appcompat.widget.AppCompatImageButton
+      android:id="@+id/project_more"
+      android:layout_width="@dimen/acs_ui_touch_target"
+      android:layout_height="@dimen/acs_ui_touch_target"
+      android:background="?attr/selectableItemBackgroundBorderless"
+      android:padding="13dp"
+      android:scaleType="centerInside"
+      app:srcCompat="@drawable/ic_build_env_more"
+      app:tint="?attr/colorPrimary" />
   </LinearLayout>
-</com.google.android.material.card.MaterialCardView>
+  <com.google.android.material.divider.MaterialDivider
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:importantForAccessibility="no" />
+</LinearLayout>

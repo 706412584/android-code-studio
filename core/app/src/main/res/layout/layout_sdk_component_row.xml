@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  xmlns:app="http://schemas.android.com/apk/res-auto"
+  android:layout_width="match_parent"
+  android:layout_height="wrap_content"
+  android:orientation="vertical">
+
+  <LinearLayout
+    android:id="@+id/component_header"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="?attr/selectableItemBackground"
+    android:clickable="true"
+    android:focusable="true"
+    android:gravity="center_vertical"
+    android:minHeight="56dp"
+    android:orientation="horizontal"
+    android:paddingVertical="@dimen/acs_ui_space_xs">
+
+    <androidx.appcompat.widget.AppCompatImageView
+      android:id="@+id/component_icon"
+      android:layout_width="36dp"
+      android:layout_height="36dp"
+      android:layout_marginEnd="10dp"
+      android:importantForAccessibility="no"
+      android:padding="8dp"
+      app:tint="?attr/colorPrimary" />
+
+    <LinearLayout
+      android:layout_width="0dp"
+      android:layout_height="wrap_content"
+      android:layout_weight="1"
+      android:orientation="vertical">
+
+      <com.google.android.material.textview.MaterialTextView
+        android:id="@+id/component_title"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:textAppearance="@style/acs_ui_text_body"
+        android:textStyle="bold" />
+
+      <com.google.android.material.textview.MaterialTextView
+        android:id="@+id/component_summary"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:textAppearance="@style/acs_ui_text_caption" />
+    </LinearLayout>
+
+    <com.google.android.material.textview.MaterialTextView
+      android:id="@+id/component_installed"
+      android:layout_width="wrap_content"
+      android:layout_height="wrap_content"
+      android:layout_marginStart="@dimen/acs_ui_space_sm"
+      android:textAppearance="@style/acs_ui_text_caption" />
+
+    <androidx.appcompat.widget.AppCompatImageView
+      android:id="@+id/component_chevron"
+      android:layout_width="16dp"
+      android:layout_height="16dp"
+      android:layout_marginStart="@dimen/acs_ui_space_xs"
+      android:importantForAccessibility="no"
+      app:tint="?attr/colorPrimary" />
+  </LinearLayout>
+
+  <LinearLayout
+    android:id="@+id/component_details"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginStart="44dp"
+    android:layout_marginBottom="@dimen/acs_ui_space_xs"
+    android:baselineAligned="false"
+    android:orientation="horizontal"
+    android:visibility="gone">
+
+    <View
+      android:layout_width="1dp"
+      android:layout_height="match_parent"
+      android:background="?attr/colorOutlineVariant"
+      android:importantForAccessibility="no" />
+
+    <LinearLayout
+      android:id="@+id/version_container"
+      android:layout_width="0dp"
+      android:layout_height="wrap_content"
+      android:layout_weight="1"
+      android:orientation="vertical"
+      android:paddingStart="@dimen/acs_ui_space_md" />
+  </LinearLayout>
+</LinearLayout>

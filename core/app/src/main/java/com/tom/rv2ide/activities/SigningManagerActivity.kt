@@ -23,7 +23,6 @@ import android.provider.OpenableColumns
 import android.text.InputType
 import android.util.TypedValue
 import android.view.Gravity
-import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
@@ -33,7 +32,11 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.widget.PopupMenu
+import androidx.core.view.ViewCompat
+import androidx.core.view.isVisible
 import androidx.lifecycle.lifecycleScope
+import com.google.android.material.color.MaterialColors
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.textfield.TextInputLayout
@@ -118,46 +121,112 @@ class SigningManagerActivity : EdgeToEdgeIDEActivity() {
     binding.toolbar.setNavigationOnClickListener { onBackPressedDispatcher.onBackPressed() }
     binding.generateButton.setOnClickListener { showGenerateDialog() }
     binding.importButton.setOnClickListener { showImportDialog() }
-    binding.unapplyButton.setOnClickListener { apply(null) }
+    binding.currentCard.environmentBackground(R.attr.colorSurfaceContainerLow, 16f)
+    binding.backupWarning.environmentBackground(R.attr.colorTertiaryContainer, 12f)
+    binding.scopeBody.isVisible = savedInstanceState?.getBoolean(STATE_SCOPE) ?: false
+    binding.scopeHeader.setOnClickListener {
+      binding.scopeBody.isVisible = !binding.scopeBody.isVisible
+      updateScopeState()
+    }
+    updateScopeState()
     refresh()
+  }
+
+  private fun updateScopeState() {
+    binding.scopeChevron.setImageResource(
+        if (binding.scopeBody.isVisible) R.drawable.ic_chevron_down else R.drawable.ic_chevron_right)
+    ViewCompat.setStateDescription(binding.scopeHeader, getString(
+        if (binding.scopeBody.isVisible) R.string.build_env_expanded else R.string.build_env_collapsed))
   }
 
   private fun refresh() {
     library = store.load()
     val active = library.active
-
-    binding.currentTitle.text =
-        active?.let { getString(R.string.signing_current_format, it.name) }
-            ?: getString(R.string.signing_current_none)
-    binding.currentSummary.text =
-        active?.let { getString(R.string.signing_summary_format, it.alias, it.storeType) }.orEmpty()
-    binding.currentSummary.visibility = if (active != null) View.VISIBLE else View.GONE
-    binding.unapplyButton.visibility = if (active != null) View.VISIBLE else View.GONE
-    binding.emptyText.visibility = if (library.keys.isEmpty()) View.VISIBLE else View.GONE
-
-    val inflater = LayoutInflater.from(this)
-    binding.signingContainer.removeAllViews()
-    for (key in library.keys) {
-      val card = SigningManagerCardBinding.inflate(inflater, binding.signingContainer, false)
-      val inUse = key.id == library.activeId
-      card.signingTitle.text = key.name
-      card.signingStatus.visibility = if (inUse) View.VISIBLE else View.GONE
-      card.signingSummary.text = getString(R.string.signing_summary_format, key.alias, key.storeType)
-      card.signingPath.text = key.file.absolutePath
-      card.signingPath.setOnClickListener {
-        ShareUtils.copyTextToClipboard(this, "signing-keystore-path", key.file.absolutePath, null)
-        toast(getString(R.string.signing_path_copied))
-      }
-      card.signingApplyButton.text =
-          getString(if (inUse) R.string.signing_unapply_action else R.string.signing_use_action)
-      card.signingApplyButton.setOnClickListener { apply(if (inUse) null else key.id) }
-      card.signingDetailsButton.setOnClickListener { showDetails(key) }
-      card.signingShareButton.setOnClickListener {
-        IntentUtils.shareFile(this, key.file, "application/octet-stream")
-      }
-      card.signingDeleteButton.setOnClickListener { confirmDelete(key) }
-      binding.signingContainer.addView(card.root)
+    binding.currentContainer.removeAllViews()
+    binding.currentEmpty.isVisible = active == null
+    binding.currentDetails.isVisible = active != null
+    if (active != null) {
+      addKeyRow(binding.currentContainer, active, true)
+      binding.currentDetailsButton.setOnClickListener { showDetails(active) }
     }
+    val others = library.keys.filterNot { it.id == library.activeId }
+    binding.otherCount.text = resources.getQuantityString(R.plurals.signing_ui_key_count,
+        others.size, others.size)
+    binding.emptyText.isVisible = others.isEmpty()
+    binding.emptyText.setText(if (library.keys.isEmpty()) R.string.signing_empty
+        else R.string.signing_ui_no_other)
+    binding.signingContainer.removeAllViews()
+    for ((index, key) in others.withIndex()) {
+      if (index > 0) binding.signingContainer.addEnvironmentDivider()
+      addKeyRow(binding.signingContainer, key, false)
+    }
+  }
+
+  private fun addKeyRow(container: LinearLayout, key: SigningKey, current: Boolean) {
+    val row = SigningManagerCardBinding.inflate(layoutInflater, container, false)
+    row.signingTitle.text = key.name
+    row.signingSummary.text = getString(R.string.signing_summary_format, key.alias, key.storeType)
+    row.signingIcon.environmentBackground(
+        if (current) R.attr.colorPrimaryContainer else R.attr.colorSurfaceContainerLow)
+    row.signingStatus.isVisible = current
+    if (current) {
+      val success = MaterialColors.getColor(row.root, R.attr.colorSuccess)
+      row.signingStatus.setTextColor(success)
+      row.signingStatus.background = android.graphics.drawable.GradientDrawable().apply {
+        setColor(MaterialColors.layer(MaterialColors.getColor(row.root, R.attr.colorSurface), success, .12f))
+        cornerRadius = 4f * resources.displayMetrics.density
+      }
+    }
+    row.signingApplyButton.isVisible = !current
+    row.signingApplyButton.contentDescription = getString(R.string.build_env_use_item, key.name)
+    row.signingApplyButton.setOnClickListener { apply(key.id) }
+    row.signingMore.contentDescription = getString(R.string.build_env_more_actions, key.name)
+    row.signingMore.setOnClickListener { showKeyMenu(key, it) }
+    container.addView(row.root)
+  }
+
+  private fun showKeyMenu(key: SigningKey, anchor: View) {
+    PopupMenu(this, anchor).apply {
+      menu.add(R.string.signing_ui_details).setOnMenuItemClickListener {
+        showDetails(key)
+        true
+      }
+      menu.add(R.string.signing_share_action).setOnMenuItemClickListener {
+        IntentUtils.shareFile(this@SigningManagerActivity, key.file, "application/octet-stream")
+        true
+      }
+      menu.add(R.string.build_env_view_path).setOnMenuItemClickListener {
+        showPath(key)
+        true
+      }
+      if (key.id == library.activeId) {
+        menu.add(R.string.signing_unapply_action).setOnMenuItemClickListener {
+          apply(null)
+          true
+        }
+      }
+      menu.add(R.string.signing_delete_action).setOnMenuItemClickListener {
+        confirmDelete(key)
+        true
+      }
+    }.show()
+  }
+
+  private fun showPath(key: SigningKey) {
+    MaterialAlertDialogBuilder(this)
+        .setTitle(key.name)
+        .setMessage(key.file.absolutePath)
+        .setPositiveButton(R.string.file_browser_action_copy_path) { _, _ ->
+          ShareUtils.copyTextToClipboard(this, "signing-keystore-path", key.file.absolutePath, null)
+          toast(getString(R.string.signing_path_copied))
+        }
+        .setNegativeButton(android.R.string.cancel, null)
+        .show()
+  }
+
+  override fun onSaveInstanceState(outState: Bundle) {
+    super.onSaveInstanceState(outState)
+    outState.putBoolean(STATE_SCOPE, binding.scopeBody.isVisible)
   }
 
   // ---- 应用 / 取消应用 ----
@@ -704,6 +773,8 @@ class SigningManagerActivity : EdgeToEdgeIDEActivity() {
   }
 
   companion object {
+    private const val STATE_SCOPE = "signing_scope_expanded"
+
     /** 与 Android Studio 新建密钥库的默认值一致。 */
     private const val DEFAULT_VALIDITY_YEARS = 25
     private const val MIN_PASSWORD_LENGTH = 6

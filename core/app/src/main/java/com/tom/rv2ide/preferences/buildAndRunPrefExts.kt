@@ -19,17 +19,13 @@ package com.tom.rv2ide.preferences
 
 import android.content.Context
 import android.content.Intent
-import android.widget.TextView
 import android.widget.Toast
 import androidx.preference.Preference
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.textfield.TextInputLayout
 import com.tom.rv2ide.R as MainR
-import com.tom.rv2ide.activities.JdkManagerActivity
-import com.tom.rv2ide.activities.SdkManagerActivity
+import com.tom.rv2ide.activities.BuildEnvironmentActivity
 import com.tom.rv2ide.activities.SigningManagerActivity
-import com.tom.rv2ide.app.configuration.IJdkDistributionProvider
-import com.tom.rv2ide.models.JdkDistribution
 import com.tom.rv2ide.preferences.internal.BuildPreferences.CUSTOM_GRADLE_INSTALLATION
 import com.tom.rv2ide.preferences.internal.BuildPreferences.ENABLE_BUILD_OUTPUT
 import com.tom.rv2ide.preferences.internal.BuildPreferences.DEPENDENCIES_UPDATER
@@ -38,7 +34,6 @@ import com.tom.rv2ide.preferences.internal.BuildPreferences.GRADLE_CLEAR_CACHE
 import com.tom.rv2ide.preferences.internal.BuildPreferences.GRADLE_COMMANDS
 import com.tom.rv2ide.preferences.internal.BuildPreferences.INSTALL_VIA_SHIZUKU
 import com.tom.rv2ide.preferences.internal.BuildPreferences.LAUNCH_APP_AFTER_INSTALL
-import com.tom.rv2ide.preferences.internal.BuildPreferences.PREF_JAVA_HOME
 import com.tom.rv2ide.preferences.internal.BuildPreferences.SLIM_BUILD_ENABLED
 import com.tom.rv2ide.preferences.internal.BuildPreferences.SLIM_BUILD_MODE
 import com.tom.rv2ide.preferences.internal.BuildPreferences.SLIM_TEMPLATE_EXPORT
@@ -54,17 +49,14 @@ import com.tom.rv2ide.preferences.internal.BuildPreferences.isOfflineEnabled
 import com.tom.rv2ide.preferences.internal.BuildPreferences.isScanEnabled
 import com.tom.rv2ide.preferences.internal.BuildPreferences.isStacktraceEnabled
 import com.tom.rv2ide.preferences.internal.BuildPreferences.isWarningModeAllEnabled
-import com.tom.rv2ide.preferences.internal.BuildPreferences.javaHome
 import com.tom.rv2ide.preferences.internal.BuildPreferences.launchAppAfterInstall
 import com.tom.rv2ide.preferences.internal.BuildPreferences.slimBuildEnabled
-import com.tom.rv2ide.preferences.internal.BuildPreferences.slimBuildMode
 import com.tom.rv2ide.preferences.internal.BuildPreferences.slimTemplateExport
 import com.tom.rv2ide.preferences.internal.BuildPreferences
 import com.tom.rv2ide.resources.R.drawable
 import com.tom.rv2ide.resources.R.string
 import com.tom.rv2ide.services.builder.Aapt2Selector
 import com.tom.rv2ide.templates.GradleMirror
-import com.tom.rv2ide.handlers.system.installer.SdkManagerInstaller
 import com.tom.rv2ide.tasks.executeAsync
 import com.tom.rv2ide.utils.Environment.GRADLE_USER_HOME
 import com.tom.rv2ide.utils.flashError
@@ -81,40 +73,28 @@ import kotlinx.parcelize.Parcelize
 @Parcelize
 class BuildAndRunPreferences(
     override val key: String = "idepref_build_n_run",
-    override val title: Int = string.idepref_build_title,
+    override val title: Int = MainR.string.build_settings_title,
     override val summary: Int? = string.idepref_buildnrun_summary,
     override val icon: Int? = drawable.ic_gradle,
     override val children: List<IPreference> = mutableListOf(),
 ) : IPreferenceScreen() {
 
   init {
+    addPreference(BuildToolsOptions())
     addPreference(GradleOptions())
-    addPreference(SlimBuildOptions())
     addPreference(RunOptions())
+    addPreference(MoreBuildOptions())
   }
 }
 
-/**
- * 「SDK 管理器」入口。
- *
- * <p>此前这里是两个单选对话框（Build-tools 版本 / 平台版本）。改为一处入口进独立界面——
- * 版本项动辄十几个，弹窗既难看又难选，且弹窗表达不了「多个版本共存」。
- *
- * <p>组件清单、已装/可装版本、安装动作都在 [SdkManagerActivity] 里，后端是官方
- * `sdkmanager`（直连 Google 仓库，能装 build-tools 至 37、platforms 至 android-36）。
- */
-// SimpleClickablePreference 是 final（Kotlin 类默认不可继承），故用工厂函数返回实例，
-// 而不是继承它——它的 onClick lambda 参数正是为此设计。
-private fun SdkManagerEntryPreference(): SimpleClickablePreference =
+private fun BuildEnvironmentEntryPreference(): SimpleClickablePreference =
     SimpleClickablePreference(
-        key = "idepref_sdk_manager",
-        title = string.idepref_sdk_manager_title,
-        summary = string.idepref_sdk_manager_summary,
+        key = "idepref_build_environment",
+        title = MainR.string.build_env_title,
+        summary = MainR.string.build_settings_environment_summary,
         icon = drawable.ic_android,
     ) { preference ->
-      preference.context.startActivity(
-          Intent(preference.context, SdkManagerActivity::class.java)
-      )
+      BuildEnvironmentActivity.start(preference.context, BuildEnvironmentActivity.Page.SDK)
       true
     }
 
@@ -128,7 +108,7 @@ private fun SigningManagerEntryPreference(): SimpleClickablePreference =
     SimpleClickablePreference(
         key = "idepref_signing_manager",
         title = string.idepref_signing_manager_title,
-        summary = string.idepref_signing_manager_summary,
+        summary = MainR.string.build_settings_signing_summary,
         icon = drawable.ic_signing_key,
     ) { preference ->
       preference.context.startActivity(
@@ -174,6 +154,21 @@ private class KotlinIndexingNotification(
     )
 
 @Parcelize
+private class BuildToolsOptions(
+    override val key: String = "idepref_build_tools",
+    override val title: Int = MainR.string.build_settings_tools,
+    override val children: List<IPreference> = mutableListOf(),
+) : IPreferenceGroup() {
+
+  init {
+    addPreference(BuildEnvironmentEntryPreference())
+    addPreference(GradleMirrorPreference())
+    addPreference(SigningManagerEntryPreference())
+    addPreference(Aapt2VersionPreference())
+  }
+}
+
+@Parcelize
 private class GradleOptions(
     override val key: String = "idepref_build_gradle",
     override val title: Int = string.gradle,
@@ -181,17 +176,25 @@ private class GradleOptions(
 ) : IPreferenceGroup() {
 
   init {
-    addPreference(EnableBuildOutput())
-    addPreference(DependenciesUpdater())
-    addPreference(KotlinIndexingNotification())
-    addPreference(GradleCommands())
-    addPreference(GradleDistrubution())
-    addPreference(GradleMirrorPreference())
-    addPreference(JdkManagerEntryPreference())
-    addPreference(SdkManagerEntryPreference())
-    addPreference(SigningManagerEntryPreference())
-    addPreference(Aapt2VersionPreference())
-    addPreference(GradleClearCache())
+    addPreference(EnableBuildOutput(title = MainR.string.build_settings_output,
+        summary = MainR.string.build_settings_output_summary, icon = null))
+    addPreference(GradleCommands(summary = MainR.string.build_settings_gradle_summary, icon = null))
+  }
+}
+
+@Parcelize
+private class MoreBuildOptions(
+    override val key: String = "idepref_build_more",
+    override val title: Int = MainR.string.build_settings_more,
+    override val children: List<IPreference> = mutableListOf(),
+) : IPreferenceGroup() {
+
+  init {
+    addPreference(SlimBuildOptions())
+    addPreference(DependenciesUpdater(icon = null))
+    addPreference(KotlinIndexingNotification(icon = null))
+    addPreference(GradleDistrubution(icon = null))
+    addPreference(GradleClearCache(icon = null))
   }
 }
 
@@ -430,13 +433,13 @@ private class GradleClearCache(
 @Parcelize
 private class RunOptions(
     override val key: String = "ide.build.runOptions",
-    override val title: Int = R.string.title_run_options,
+    override val title: Int = MainR.string.build_settings_run,
     override val children: List<IPreference> = mutableListOf(),
 ) : IPreferenceGroup() {
 
   init {
-    addPreference(InstallViaShizuku())
-    addPreference(LaunchAppAfterInstall())
+    addPreference(InstallViaShizuku(summary = null, icon = null))
+    addPreference(LaunchAppAfterInstall(summary = null, icon = null))
   }
 }
 
@@ -459,26 +462,6 @@ private class LaunchAppAfterInstall(
         setValue = ::launchAppAfterInstall::set,
         getValue = ::launchAppAfterInstall::get,
     )
-
-/**
- * 「JDK 管理器」入口。
- *
- * <p>此前这里是单选弹窗，且 `isEnabled = installedDistributions.size > 1`——只有一个 JDK 时
- * 整行灰掉，用户看不出为什么不能点。现在改为独立页面（见 [JdkManagerActivity]）：
- * 既能看/切，也能装/卸（走 Termux 的 apt），并明确标出哪个在用。
- */
-private fun JdkManagerEntryPreference(): SimpleClickablePreference =
-    SimpleClickablePreference(
-        key = "idepref_jdk_manager",
-        title = string.idepref_jdk_manager_title,
-        summary = string.idepref_jdk_manager_summary,
-        icon = drawable.ic_language_java,
-    ) { preference ->
-      preference.context.startActivity(
-          Intent(preference.context, JdkManagerActivity::class.java)
-      )
-      true
-    }
 
 /**
  * 「下载镜像源」：新建项目时 Gradle 发行包与 Maven 依赖的下载来源。
@@ -553,8 +536,9 @@ private class GradleMirrorPreference(
 private class SlimBuildOptions(
     override val key: String = "idepref_slim_build",
     override val title: Int = string.idepref_slim_title,
+    override val summary: Int? = MainR.string.build_settings_slim_summary,
     override val children: List<IPreference> = mutableListOf(),
-) : IPreferenceGroup() {
+) : IPreferenceScreen() {
 
   init {
     addPreference(SlimBuildSwitch())

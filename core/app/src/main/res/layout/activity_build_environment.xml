@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  xmlns:app="http://schemas.android.com/apk/res-auto"
+  android:layout_width="match_parent"
+  android:layout_height="match_parent"
+  android:background="?attr/colorSurface"
+  android:orientation="vertical">
+
+  <com.google.android.material.appbar.MaterialToolbar
+    android:id="@+id/toolbar"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:minHeight="?attr/actionBarSize"
+    app:navigationContentDescription="@string/back"
+    app:navigationIcon="@drawable/ic_arrow_back"
+    app:navigationIconTint="?attr/colorOnSurface"
+    app:title="@string/build_env_title"
+    app:titleTextAppearance="@style/acs_ui_text_title" />
+
+  <com.google.android.material.card.MaterialCardView
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginHorizontal="@dimen/acs_ui_page_padding"
+    android:layout_marginTop="@dimen/acs_ui_space_xs"
+    android:layout_marginBottom="@dimen/acs_ui_space_xs"
+    app:cardBackgroundColor="?attr/colorSurfaceContainerLow"
+    app:cardCornerRadius="14dp"
+    app:cardElevation="0dp"
+    app:cardPreventCornerOverlap="false"
+    app:strokeWidth="0dp">
+
+    <LinearLayout
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:orientation="horizontal"
+      android:padding="@dimen/acs_ui_space_xs">
+
+      <com.google.android.material.button.MaterialButton
+        android:id="@+id/build_environment_sdk"
+        style="@style/acs_ui_button_text"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:checkable="true"
+        android:insetLeft="0dp"
+        android:insetRight="0dp"
+        android:insetTop="0dp"
+        android:insetBottom="0dp"
+        android:paddingHorizontal="@dimen/acs_ui_space_xs"
+        android:saveEnabled="false"
+        android:text="@string/build_env_tab_sdk"
+        app:icon="@drawable/ic_module"
+        app:iconGravity="textStart"
+        app:iconSize="18dp"
+        app:strokeWidth="0dp" />
+
+      <com.google.android.material.button.MaterialButton
+        android:id="@+id/build_environment_jdk"
+        style="@style/acs_ui_button_text"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="@dimen/acs_ui_space_xs"
+        android:layout_weight="1"
+        android:checkable="true"
+        android:insetLeft="0dp"
+        android:insetRight="0dp"
+        android:insetTop="0dp"
+        android:insetBottom="0dp"
+        android:paddingHorizontal="@dimen/acs_ui_space_xs"
+        android:saveEnabled="false"
+        android:text="@string/build_env_tab_jdk"
+        app:icon="@drawable/ic_language_java"
+        app:iconGravity="textStart"
+        app:iconSize="18dp"
+        app:strokeWidth="0dp" />
+    </LinearLayout>
+  </com.google.android.material.card.MaterialCardView>
+
+  <androidx.fragment.app.FragmentContainerView
+    android:id="@+id/build_environment_content"
+    android:layout_width="match_parent"
+    android:layout_height="0dp"
+    android:layout_weight="1" />
+</LinearLayout>

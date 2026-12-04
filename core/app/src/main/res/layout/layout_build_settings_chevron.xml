@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  xmlns:app="http://schemas.android.com/apk/res-auto"
+  android:layout_width="wrap_content"
+  android:layout_height="wrap_content"
+  android:gravity="center_vertical"
+  android:orientation="horizontal">
+  <TextView
+    android:id="@+id/build_settings_value"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:layout_marginEnd="@dimen/acs_ui_space_sm"
+    android:textAppearance="@style/acs_ui_text_caption"
+    android:visibility="gone" />
+  <androidx.appcompat.widget.AppCompatImageView
+    android:id="@+id/build_settings_chevron"
+    android:layout_width="20dp"
+    android:layout_height="20dp"
+    android:importantForAccessibility="no"
+    app:srcCompat="@drawable/ic_chevron_right"
+    app:tint="?attr/colorPrimary" />
+</LinearLayout>

@@ -7,6 +7,81 @@
 -->
 <resources>
 
+  <!-- 构建设置与管理页 -->
+  <string name="build_settings_title">Build and run</string>
+  <string name="build_settings_tools">Environment and tools</string>
+  <string name="build_settings_mirror_summary">Gradle and Maven downloads</string>
+  <string name="build_settings_output">Build output</string>
+  <string name="build_settings_output_summary">Show logs during builds</string>
+  <string name="build_settings_gradle_summary">Additional arguments for build tasks</string>
+  <string name="build_settings_run">Run</string>
+  <string name="build_settings_signing_summary">Release keystores and global signing</string>
+  <string name="build_settings_environment_summary">SDK, JDK, NDK and CMake</string>
+  <string name="build_settings_more">Slim build and more settings</string>
+  <string name="build_settings_less">Collapse additional settings</string>
+  <string name="build_settings_slim_summary">Build options, shrinking modes and template export</string>
+  <string name="signing_ui_global">Global default signing</string>
+  <string name="signing_ui_scope_summary">Used for release builds without their own signing configuration. Project signing takes priority.</string>
+  <string name="signing_ui_other">Other keystores</string>
+  <string name="signing_ui_no_other">No other keystores</string>
+  <string name="signing_ui_none">No global signing selected</string>
+  <string name="signing_ui_active">Applied</string>
+  <string name="signing_ui_details">View details</string>
+  <string name="signing_ui_scope">Where signing applies</string>
+  <string name="signing_ui_scope_body">Global signing is used for non-debug builds without their own signing configuration, usually release. It does not modify build.gradle. A project can override it in Build Variants. Keystores and passwords are stored in app-private storage.</string>
+  <string name="signing_ui_backup_warning">A published app cannot be updated if its release key is lost. Use Share to back up your keystore to a safe location.</string>
+  <plurals name="signing_ui_key_count">
+    <item quantity="one">%d keystore</item>
+    <item quantity="other">%d keystores</item>
+  </plurals>
+  <string name="project_ui_recent">Recently opened</string>
+  <string name="project_ui_other">Other projects</string>
+  <string name="project_ui_search">Search by project name or path</string>
+  <plurals name="project_ui_count">
+    <item quantity="one">%d project</item>
+    <item quantity="other">%d projects</item>
+  </plurals>
+
+  <!-- 构建环境 -->
+  <string name="build_env_title">Build environment</string>
+  <string name="build_env_tab_sdk" translatable="false">Android SDK</string>
+  <string name="build_env_tab_jdk" translatable="false">Java JDK</string>
+  <string name="build_env_platform_tools_group">Platforms and tools</string>
+  <string name="build_env_native_tools_group">Native build</string>
+  <string name="build_env_sdk_platforms" translatable="false">SDK Platforms</string>
+  <string name="build_env_sdk_build_tools" translatable="false">Build-Tools</string>
+  <string name="build_env_sdk_platform_tools" translatable="false">Platform-Tools</string>
+  <string name="build_env_api_level" translatable="false">API %1$s</string>
+  <string name="build_env_version_separator">, </string>
+  <string name="build_env_optional">Optional</string>
+  <string name="build_env_optional_hint">Installs alongside existing versions without changing the default</string>
+  <string name="build_env_optional_installed">Installed · default unchanged</string>
+  <string name="build_env_more_actions">More actions for %1$s</string>
+  <string name="build_env_install_item">Install %1$s</string>
+  <string name="build_env_use_item">Use %1$s</string>
+  <string name="build_env_view_path">View path</string>
+  <string name="build_env_jdk_current">Currently selected</string>
+  <string name="build_env_jdk_other_installed">Other installed versions</string>
+  <string name="build_env_jdk_available">Available to install</string>
+  <string name="build_env_jdk_none_current">No JDK is currently selected.</string>
+  <string name="build_env_jdk_none_other">No other JDK versions are installed.</string>
+  <string name="build_env_jdk_none_available">No other JDK versions are available.</string>
+  <string name="build_env_jdk_loading">Checking JDK versions…</string>
+  <string name="build_env_jdk_mirror">OpenJDK · Gitee mirror</string>
+  <string name="build_env_jdk_mirror_confirm">Download this JDK from the Gitee mirror. Installing it does not change the selected JDK.</string>
+  <string name="build_env_jdk_version" translatable="false">OpenJDK %1$s</string>
+  <string name="build_env_jdk_install_hint">Installing a JDK does not switch the selected version.</string>
+  <plurals name="build_env_version_count">
+    <item quantity="one">%d version</item>
+    <item quantity="other">%d versions</item>
+  </plurals>
+  <string name="build_env_operation_log">Operation log</string>
+  <string name="build_env_no_operations">No operations yet</string>
+  <string name="build_env_log_empty">Installation and removal output will appear here.</string>
+  <string name="build_env_operation_running">Wait for the current operation to finish.</string>
+  <string name="build_env_expanded">Expanded</string>
+  <string name="build_env_collapsed">Collapsed</string>
+
   <!-- 文件浏览器 -->
   <string name="file_browser_goto_project">Goto my project</string>
   <string name="file_browser_file_name">File Name</string>
