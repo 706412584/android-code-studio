@@ -18,6 +18,7 @@ import android.widget.Toast
 import androidx.core.provider.DocumentsContractCompat
 import androidx.databinding.DataBindingUtil
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.lifecycleScope
 import com.google.android.material.color.MaterialColors
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -32,6 +33,7 @@ import com.tom.rv2ide.R
 import com.tom.rv2ide.activities.FolderPickerActivity
 import com.tom.rv2ide.activities.IDEConfigurations
 import com.tom.rv2ide.databinding.DialogAtcWizardBinding
+import com.tom.rv2ide.handlers.system.installer.CMakeOptionalInstaller
 import com.tom.rv2ide.handlers.system.installer.SdkManagerInstaller
 import com.tom.rv2ide.preferences.internal.BuildPreferences
 import com.tom.rv2ide.services.builder.SlimBuildFiles
@@ -119,12 +121,13 @@ class AtcWizardDialog : BottomSheetDialogFragment() {
   private fun setupSwitches() {
     with(binding) {
       useCMakeSwitch.visibility = View.GONE
-      useCMakeSwitch.isChecked = Options.OPT_BUILD_SYSTEM_USE_CMAKE
+      cmakeVersionButton.visibility = View.GONE
+      cmakeVersionButton.setOnClickListener { selectCMakeVersion(requireContext()) }
       useKtsSwitch.isChecked = Options.OPT_USE_GRADLE_KTS
 
       useCMakeSwitch.setOnCheckedChangeListener { _, isChecked ->
         Options.OPT_BUILD_SYSTEM_USE_CMAKE = isChecked
-        if (isChecked) validateAndSelectCMake()
+        bindCMakeVersionButton()
       }
 
       useKtsSwitch.setOnCheckedChangeListener { _, isChecked ->
@@ -289,86 +292,63 @@ class AtcWizardDialog : BottomSheetDialogFragment() {
     binding.createButton.setOnClickListener { createProject(ctx) }
   }
 
-  /**
-   * 校验 CMake 可用性并让用户选版本。
-   *
-   * <p>在后台线程做校验：`validateCMakeVersion` 会**真的执行** `cmake --version`
-   * 并最多等 10 秒，而本方法由 `setOnCheckedChangeListener` 在 UI 线程触发。
-   * 设备上每个版本都要 fork 一次进程，多个版本串行下来主线程会明显卡住。
-   */
-  private fun validateAndSelectCMake() {
-    val cmakeVersions = Check.getAllCMakeVersions()
-    if (cmakeVersions.isEmpty()) {
-      showAlert(
-          "CMake Not Found",
-          "No CMake installation found. Please install CMake from IDE Settings.",
-      ) {
-        startActivity(Intent(requireContext(), IDEConfigurations::class.java))
-      }
-      binding.useCMakeSwitch.isChecked = false
-      return
+  private fun bindCMakeVersionButton() {
+    binding.cmakeVersionButton.apply {
+      visibility =
+          if (Options.OPT_IS_NATIVE_CPP && Options.OPT_BUILD_SYSTEM_USE_CMAKE) View.VISIBLE
+          else View.GONE
+      text = Options.OPT_CMAKE_VERSION?.let { getString(R.string.native_cmake_version_selected, it) }
+          ?: getString(R.string.native_cmake_version_auto)
     }
+  }
 
-    val ctx = requireContext()
-    CoroutineScope(Dispatchers.IO).launch {
-      // 每个版本只校验一次，结果缓存下来。
-      //
-      // 不缓存的话，下面的版本列表（N 次）与 defaultIndex 的 indexOfFirst（再来 N 次）
-      // 会把同一批二进制重复 fork 一遍；用户点某项时还会再校验一次。
-      // 每项 10 秒超时，最坏情况是 UI 冻结几十秒。
-      val runnable =
-          cmakeVersions.associateWith { Check.validateCMakeVersion(it) != null }
-      withContext(Dispatchers.Main) {
-        showCMakeVersionPicker(ctx, cmakeVersions, runnable)
+  private fun selectCMakeVersion(ctx: Context) {
+    checkInBackground(
+        getString(R.string.cfg_cmake_choose_version), getString(R.string.native_cmake_checking),
+        check = {
+          Check.getAllCMakeVersions().associateWith { Check.validateCMakeVersion(it) != null }
+        },
+    ) { runnable ->
+      val versions = runnable.filterValues { it }.keys.toList()
+      if (versions.isEmpty()) showCmakeError(ctx, runnable.keys)
+      else showCMakeVersionPicker(ctx, versions)
+    }
+  }
+
+  private fun <T> checkInBackground(
+      title: String,
+      message: String,
+      check: () -> T,
+      onChecked: (T) -> Unit,
+  ) {
+    val views = binding
+    lifecycleScope.launch {
+      val progress = showProgress(title, message)
+      val result = try {
+        withContext(Dispatchers.IO) { check() }
+      } finally {
+        progress.dismiss()
       }
+      if (_binding === views && dialog?.isShowing == true) onChecked(result)
     }
   }
 
   private fun validateNativeTemplate(ctx: Context) {
-    val progressDialog =
-        showProgress("Checking NDK...", "Please wait while we validate your NDK installation.")
-
-    CoroutineScope(Dispatchers.IO).launch {
-      // 实机排查「装了却提示未安装」：把 SDK/NDK 路径与每个目录的完整性打进日志。
-      com.tom.rv2ide.utils.NdkUtils.logState()
-      val installed = Check.getAllNdkVersions()
-      val hasNdk = installed.isNotEmpty()
-      val highestNdk = installed.firstOrNull()
-      val isValid = highestNdk?.let { Check.validateNdkVersion(it) } ?: false
-
-      // CMake 也一并校验。
-      //
-      // **必须在这里拦住**：模板生成的 build.gradle 写的是
-      // `version = Options.OPT_CMAKE_VERSION ?: getHighestRunnableCMakeVersion()`，
-      // 两者都为 null 时 writer 干脆不写 `version` 这一行，AGP 于是自动挑
-      // 「已注册的最高版本」——而那个版本很可能是跑不起来的 x86-64（见
-      // NativeChecks.getHighestRunnableCMakeVersion 的说明）。结果是用户拿到一个
-      // 必然构建失败的项目，且错误信息（not executable: 64-bit ELF file）
-      // 看起来像 NDK/SDK 版本冲突，排查方向被完全带偏。
-      //
-      // 只有在确实要用 CMake 时才校验；ndk-build 路径不涉及 CMake。
-      val cmakeOk =
-          !Options.OPT_BUILD_SYSTEM_USE_CMAKE ||
-              Options.OPT_CMAKE_VERSION != null ||
-              Check.getHighestRunnableCMakeVersion() != null
-
-      android.util.Log.i(
-          "ACSNdk",
-          "native template: ndk=$highestNdk valid=$isValid useCmake=" +
-              "${Options.OPT_BUILD_SYSTEM_USE_CMAKE} selectedCmake=" +
-              "${Options.OPT_CMAKE_VERSION} cmakeOk=$cmakeOk")
-
-      withContext(Dispatchers.Main) {
-        progressDialog.dismiss()
-
-        when {
-          !hasNdk -> showNdkError(ctx, getString(R.string.error_ndk_not_found_or_incompatible))
-          !isValid -> showNdkError(ctx, getString(R.string.error_ndk_incomplete, highestNdk))
-          !cmakeOk -> showCmakeError(ctx)
-          else -> {
-            Options.OPT_SELECTED_NDK_VERSION = highestNdk
-            proceedToOptionsPage(ctx)
-          }
+    checkInBackground(
+        "Checking NDK...", "Please wait while we validate your NDK installation.",
+        check = {
+          com.tom.rv2ide.utils.NdkUtils.logState()
+          val highest = Check.getHighestNdkVersion()
+          highest to (highest != null && Check.validateNdkVersion(highest))
+        },
+    ) { (highestNdk, valid) ->
+      when {
+        highestNdk == null -> showNdkError(ctx, getString(R.string.error_ndk_not_found_or_incompatible))
+        !valid -> showNdkError(ctx, getString(R.string.error_ndk_incomplete, highestNdk))
+        else -> {
+          Options.OPT_SELECTED_NDK_VERSION = highestNdk
+          // 进入选项后仍可切换到 ndk-build 或明确选择可选的 CMake。
+          proceedToOptionsPage(ctx)
         }
       }
     }
@@ -381,16 +361,12 @@ class AtcWizardDialog : BottomSheetDialogFragment() {
    * **只有 x86-64**，arm64 设备上装了也跑不了；只说「未找到 CMake」会让用户
    * 以为自己没装，于是反复重装同一个跑不起来的版本。
    */
-  private fun showCmakeError(ctx: Context) {
-    val broken = Check.getBrokenCMakeVersions()
-    val detail =
-        if (broken.isEmpty()) {
-          "No CMake installation found."
-        } else {
-          "已安装的 CMake（${broken.joinToString(", ")}）无法在本设备运行——" +
-              "架构不匹配。Android SDK 官方仓库的 CMake 只有 x86-64 构建，" +
-              "arm64 设备需要安装本应用提供的 arm64 版本。"
-        }
+  private fun showCmakeError(ctx: Context, broken: Collection<String>) {
+    val detail = if (broken.isEmpty()) {
+      getString(R.string.native_cmake_not_installed)
+    } else {
+      getString(R.string.native_cmake_versions_unusable, broken.joinToString(", "))
+    }
     showAlert(getString(R.string.native_cmake_error_title), detail) {
       startActivity(Intent(ctx, IDEConfigurations::class.java))
     }
@@ -403,7 +379,9 @@ class AtcWizardDialog : BottomSheetDialogFragment() {
   }
 
   private fun proceedToOptionsPage(ctx: Context) {
-    binding.root.post {
+    val views = binding
+    views.root.post {
+      if (_binding !== views) return@post
       // 返回重选模板时保留输入，只重算目录状态。
       validateInputs()
 
@@ -424,6 +402,8 @@ class AtcWizardDialog : BottomSheetDialogFragment() {
 
       val isNative = Options.OPT_IS_NATIVE_CPP
       binding.useCMakeSwitch.visibility = if (isNative) View.VISIBLE else View.GONE
+      binding.useCMakeSwitch.isChecked = Options.OPT_BUILD_SYSTEM_USE_CMAKE
+      bindCMakeVersionButton()
       binding.nativeLanguageInputLayout.visibility = if (isNative) View.VISIBLE else View.GONE
       binding.ndkVersionButton.visibility = if (isNative) View.VISIBLE else View.GONE
       binding.ndkVersionButton.text = "NDK: ${Options.OPT_SELECTED_NDK_VERSION ?: "Auto"}"
@@ -443,7 +423,46 @@ class AtcWizardDialog : BottomSheetDialogFragment() {
   }
 
   private fun createProject(ctx: Context) {
-    if (!validateInputs()) return
+    if (selectedTemplate == null || !validateInputs()) return
+    if (!Options.OPT_IS_NATIVE_CPP || !Options.OPT_BUILD_SYSTEM_USE_CMAKE) {
+      generateProject(ctx, cmakeVersion = null)
+      return
+    }
+
+    val selected = Options.OPT_CMAKE_VERSION
+    checkInBackground(
+        getString(R.string.cfg_cmake_choose_version), getString(R.string.native_cmake_checking),
+        check = {
+          val versions = Check.getAllCMakeVersions()
+          val version = Check.resolveRunnableCMakeVersion(selected, versions)
+          val optional = CMakeOptionalInstaller.VERSION
+          val needsSelection = version == null && selected == null && optional in versions &&
+              Check.validateCMakeVersion(optional) != null
+          Triple(version, versions, needsSelection)
+        },
+    ) { (version, versions, needsSelection) ->
+      when {
+        version != null -> generateProject(ctx, version)
+        selected != null -> MaterialAlertDialogBuilder(ctx)
+            .setTitle(R.string.native_cmake_error_title)
+            .setMessage(getString(R.string.native_cmake_version_unusable, selected))
+            .setPositiveButton(R.string.cfg_cmake_choose_version) { _, _ -> selectCMakeVersion(ctx) }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+        needsSelection -> MaterialAlertDialogBuilder(ctx)
+            .setTitle(R.string.native_cmake_error_title)
+            .setMessage(R.string.native_cmake_version_required)
+            .setPositiveButton(R.string.cfg_cmake_choose_version) { _, _ ->
+              showCMakeVersionPicker(ctx, listOf(CMakeOptionalInstaller.VERSION))
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+        else -> showCmakeError(ctx, versions)
+      }
+    }
+  }
+
+  private fun generateProject(ctx: Context, cmakeVersion: String?) {
     val proj = binding.projectNameInput.text.toString()
     val displayName = binding.appDisplayNameInput.text.toString()
     val pkg = binding.packageNameInput.text.toString()
@@ -540,7 +559,9 @@ class AtcWizardDialog : BottomSheetDialogFragment() {
               ctx,
               bridge,
               TemplateOptions(
-                  proj, pkg, lang, sdkApi, Options.OPT_USE_GRADLE_KTS, File(savePath), displayName),
+                  proj, pkg, lang, sdkApi, Options.OPT_USE_GRADLE_KTS, File(savePath), displayName,
+                  cmakeVersion = cmakeVersion,
+              ),
           )
         } catch (e: Exception) {
           notifyResult(false, "Error: ${e.message}")
@@ -666,46 +687,27 @@ class AtcWizardDialog : BottomSheetDialogFragment() {
   }
 
   /**
-   * 让用户挑一个 CMake 版本。
-   *
-   * <p>列表里标出每个版本**能否在本设备运行**（✓/✗）。这个标记不是装饰：Android SDK
-   * 仓库里的 CMake 只有 x86-64 构建，设备是 arm64 时它们全都跑不起来——实测
-   * `sdkmanager` 装的 3.22.1 与 3.31.6 都是 x86-64，只有 ACS 自己
-   * `android-cmake` 仓库提供的 arm64 版本可用。不标出来的话，用户会挑一个版本号
-   * 更高、看起来更新的版本，然后在构建时收到 `not executable: 64-bit ELF file`。
-   *
-   * <p>选中的版本写进 [Options.OPT_CMAKE_VERSION]，由模板生成到 build.gradle 的
-   * `cmake { version '…' }`。跑不起来的版本直接拒绝，不写进项目。
+   * 只列能在本机运行的版本。仅有可选版本时不提供「自动」，也不预选任何一项。
    */
-  private fun showCMakeVersionPicker(
-      ctx: Context,
-      versions: List<String>,
-      runnable: Map<String, Boolean>,
-  ) {
-    val versionLabels =
-        versions.map { "$it ${if (runnable[it] == true) "✓" else "✗"}" }.toTypedArray()
-
-    // 默认落在第一个能跑的版本上，而不是永远第一项——第一项可能正是坏的那个。
-    val defaultIndex = versions.indexOfFirst { runnable[it] == true }.coerceAtLeast(0)
+  private fun showCMakeVersionPicker(ctx: Context, versions: List<String>) {
+    val optional = CMakeOptionalInstaller.VERSION
+    val choices: List<String?> = if (versions.any { it != optional }) listOf(null) + versions else versions
+    val labels = choices.map { version ->
+      when (version) {
+        null -> getString(R.string.native_cmake_version_auto)
+        optional -> getString(R.string.cfg_cmake_optional_version, version)
+        else -> version
+      }
+    }.toTypedArray()
 
     MaterialAlertDialogBuilder(ctx)
-        .setTitle("Select CMake Version")
-        .setSingleChoiceItems(versionLabels, defaultIndex) { dialog, which ->
-          val selectedVersion = versions[which]
-          if (runnable[selectedVersion] == true) {
-            Options.OPT_CMAKE_VERSION = selectedVersion
-            Toast.makeText(ctx, "CMake $selectedVersion selected", Toast.LENGTH_SHORT).show()
-            dialog.dismiss()
-          } else {
-            // 不关闭对话框：用户可以就地改选一个能跑的，而不是退出去重来。
-            Toast.makeText(
-                    ctx,
-                    "CMake $selectedVersion 无法在本设备运行（架构不匹配），请选带 ✓ 的版本",
-                    Toast.LENGTH_LONG)
-                .show()
-          }
+        .setTitle(R.string.cfg_cmake_choose_version)
+        .setSingleChoiceItems(labels, choices.indexOf(Options.OPT_CMAKE_VERSION)) { dialog, which ->
+          Options.OPT_CMAKE_VERSION = choices[which]
+          bindCMakeVersionButton()
+          dialog.dismiss()
         }
-        .setNegativeButton("Cancel") { _, _ -> binding.useCMakeSwitch.isChecked = false }
+        .setNegativeButton(R.string.cancel, null)
         .show()
   }
 

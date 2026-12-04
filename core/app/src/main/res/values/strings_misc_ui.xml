@@ -139,6 +139,17 @@
   <string name="cfg_select_cmake_to_remove">Select CMake Version to Remove</string>
   <string name="cfg_select_ndk_first">Please select ndk version from the dropdown first</string>
   <string name="cfg_select_cmake_first">Please select a CMake version from the dropdown first</string>
+  <string name="cfg_cmake_choose_version">Select CMake version</string>
+  <string name="cfg_cmake_optional_version">%1$s (optional)</string>
+  <string name="cfg_cmake_optional_install">Install CMake %1$s alongside your existing versions. The default and existing projects stay unchanged.</string>
+  <string name="cfg_cmake_already_present">CMake %1$s is already present. It was not replaced.</string>
+  <string name="native_cmake_version_auto">CMake: Automatic</string>
+  <string name="native_cmake_checking">Checking installed CMake versions…</string>
+  <string name="native_cmake_not_installed">No CMake installation found. Install a version for your device or switch to ndk-build.</string>
+  <string name="native_cmake_versions_unusable">The installed CMake versions (%1$s) cannot run on this device. Install a compatible version or switch to ndk-build.</string>
+  <string name="native_cmake_version_selected">CMake: %1$s</string>
+  <string name="native_cmake_version_required">Select an installed CMake version for this project. Optional versions are not selected automatically.</string>
+  <string name="native_cmake_version_unusable">CMake %1$s cannot run on this device.</string>
   <string name="cfg_remove_ndk">Remove NDK</string>
   <string name="cfg_remove_cmake">Remove CMake</string>
   <string name="cfg_remove_ndk_message">Are you sure you want to remove NDK version %1$s?</string>

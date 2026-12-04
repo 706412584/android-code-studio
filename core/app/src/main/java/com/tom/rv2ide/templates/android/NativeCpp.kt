@@ -29,7 +29,6 @@ import com.tom.androidcodestudio.project.manager.builder.toplevel.*
 import com.tom.rv2ide.templates.*
 import com.tom.rv2ide.templates.AtcInterface
 import com.tom.rv2ide.templates.android.cpp.CppSources
-import com.tom.rv2ide.templates.android.etc.NativeCpp.Check.getHighestRunnableCMakeVersion
 import com.tom.rv2ide.templates.android.etc.NativeCpp.Check.getHighestNdkVersion
 import com.tom.rv2ide.templates.preferences.Options
 import java.io.File
@@ -338,7 +337,7 @@ class NativeCpp : Template {
                     versionName = "1.0",
                 )
             )
-            if (!Options.OPT_BUILD_SYSTEM_USE_CMAKE) {
+            if (options.cmakeVersion == null) {
               externalNativeBuild(
                   ExternalNativeBuild(ndkBuild = NdkBuildConfig(path = "src/main/cpp/Android.mk"))
               )
@@ -348,11 +347,7 @@ class NativeCpp : Template {
                       cmake =
                           CMakeConfig(
                               path = "src/main/cpp/CMakeLists.txt",
-                              // 用户在向导里选过就用他选的（他可能知道某个版本更稳），否则自动挑一个
-                              // 本设备真能跑的。注意是「能跑」而不是「版本号最高」——
-                              // SDK 仓库的 CMake 只有 x86-64，arm64 设备上装了也跑不了。
-                              version = Options.OPT_CMAKE_VERSION
-                                  ?: getHighestRunnableCMakeVersion(),
+                              version = options.cmakeVersion,
                           )
                   )
               )
@@ -481,7 +476,7 @@ class NativeCpp : Template {
           )
 
           // Create build system files based on option
-          if (Options.OPT_BUILD_SYSTEM_USE_CMAKE) {
+          if (options.cmakeVersion != null) {
             // CMake build system
             val cmakeContent = CppSources.jniBuildSystemCMake()
             activityWriter.createFile(nativeDir, "CMakeLists", "txt", cmakeContent)

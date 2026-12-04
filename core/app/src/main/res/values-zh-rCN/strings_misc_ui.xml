@@ -137,6 +137,17 @@
   <string name="cfg_select_cmake_to_remove">选择要移除的 CMake 版本</string>
   <string name="cfg_select_ndk_first">请先从下拉列表中选择 NDK 版本</string>
   <string name="cfg_select_cmake_first">请先从下拉列表中选择 CMake 版本</string>
+  <string name="cfg_cmake_choose_version">选择 CMake 版本</string>
+  <string name="cfg_cmake_optional_version">%1$s（可选）</string>
+  <string name="cfg_cmake_optional_install">并列安装 CMake %1$s，不改变默认版本和已有项目。</string>
+  <string name="cfg_cmake_already_present">CMake %1$s 已存在，未覆盖。</string>
+  <string name="native_cmake_version_auto">CMake：自动</string>
+  <string name="native_cmake_checking">正在检查已装的 CMake 版本…</string>
+  <string name="native_cmake_not_installed">未找到已装的 CMake。请安装适合本设备的版本，或切换至 ndk-build。</string>
+  <string name="native_cmake_versions_unusable">已装的 CMake（%1$s）无法在本设备运行。请安装兼容的版本，或切换至 ndk-build。</string>
+  <string name="native_cmake_version_selected">CMake：%1$s</string>
+  <string name="native_cmake_version_required">请选择此项目要使用的已装 CMake 版本。可选版本不会自动选中。</string>
+  <string name="native_cmake_version_unusable">CMake %1$s 无法在本设备运行。</string>
   <string name="cfg_remove_ndk">移除 NDK</string>
   <string name="cfg_remove_cmake">移除 CMake</string>
   <string name="cfg_remove_ndk_message">确定要移除 NDK 版本 %1$s 吗？</string>

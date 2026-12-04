@@ -83,4 +83,6 @@ data class TemplateOptions(
     val useKts: Boolean,
     val saveLocation: File,
     val appDisplayName: String = projectName,
+    // 原生模板：已校验的项目级 CMake 版本；null 表示 ndk-build。
+    val cmakeVersion: String? = null,
 )

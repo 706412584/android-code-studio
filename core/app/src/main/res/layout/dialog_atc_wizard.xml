@@ -228,6 +228,18 @@
           android:checked="true"
           android:text="@string/use_cmake" />
 
+        <com.google.android.material.button.MaterialButton
+          android:id="@+id/cmakeVersionButton"
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:layout_marginTop="8dp"
+          android:layout_marginBottom="8dp"
+          android:visibility="gone"
+          android:text="@string/native_cmake_version_auto"
+          style="@style/Widget.Material3.Button.OutlinedButton"
+          app:icon="@drawable/ic_settings"
+          app:iconGravity="start" />
+
       </LinearLayout>
 
     </LinearLayout>

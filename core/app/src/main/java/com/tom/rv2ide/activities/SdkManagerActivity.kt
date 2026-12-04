@@ -13,17 +13,17 @@ import android.os.Bundle
 import android.view.ContextThemeWrapper
 import android.view.LayoutInflater
 import android.view.View
+import androidx.lifecycle.lifecycleScope
 import com.google.android.material.chip.Chip
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import com.google.android.material.textview.MaterialTextView
 import com.tom.rv2ide.R
 import com.tom.rv2ide.app.EdgeToEdgeIDEActivity
 import com.tom.rv2ide.databinding.ActivitySdkManagerBinding
 import com.tom.rv2ide.databinding.LayoutSdkComponentCardBinding
 import com.tom.rv2ide.handlers.system.AcsSdkPackageInstaller
+import com.tom.rv2ide.handlers.system.installer.CMakeOptionalInstaller
 import com.tom.rv2ide.handlers.system.installer.SdkManagerInstaller
 import com.tom.rv2ide.preferences.internal.BuildPreferences
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
@@ -44,7 +44,6 @@ class SdkManagerActivity : EdgeToEdgeIDEActivity() {
     get() = checkNotNull(_binding) { "Activity has been destroyed" }
 
   private val installer = SdkManagerInstaller()
-  private val scope = CoroutineScope(Dispatchers.Main)
 
   /** 每个组件一张卡：组件 id → 其卡片 binding（装完刷新用）。 */
   private val cards = LinkedHashMap<String, LayoutSdkComponentCardBinding>()
@@ -173,16 +172,22 @@ class SdkManagerActivity : EdgeToEdgeIDEActivity() {
     bindDefaultVersion(card, component, installed)
 
     card.availableChips.removeAllViews()
+    val optional = CMakeOptionalInstaller.VERSION
+    val showOptional = isOptionalCMake(component, optional) && optional !in installed
+    if (showOptional) addInstallChip(card, component, optional)
+
     val availableNow = available
     if (availableNow == null) {
-      card.componentHint.visibility = View.VISIBLE
+      card.componentHint.visibility = if (showOptional) View.GONE else View.VISIBLE
       card.componentHint.setText(R.string.sdk_loading_available)
       return
     }
 
     val installedSet = installed.toSet()
-    val all = component.availableOf(availableNow).filterNot { it in installedSet }
-    val latestInstalled = installed.lastOrNull()
+    val all = component.availableOf(availableNow).filterNot {
+      it in installedSet || isOptionalCMake(component, it)
+    }
+    val latestInstalled = installed.lastOrNull { component.id != "cmake" || it != optional }
     val toInstall =
         when {
           // **platforms 是并列目标，不按「比已装最新还新」过滤**。那条规则是为
@@ -202,36 +207,25 @@ class SdkManagerActivity : EdgeToEdgeIDEActivity() {
           else -> all.filter { sdkVersionGreaterThan(it, latestInstalled) }
         }
     if (toInstall.isEmpty()) {
-      card.componentHint.visibility = View.VISIBLE
+      card.componentHint.visibility = if (showOptional) View.GONE else View.VISIBLE
       card.componentHint.setText(R.string.sdk_all_installed)
       return
     }
     card.componentHint.visibility = View.GONE
 
-    // 默认只显示一排（按需展开）——用户明确要求：全展开会把一屏塞满。
+    // 默认只显示一排（按需展开）；ARM64 可选包保持可见，不受官方列表影响。
     val expanded = expandedCards.contains(component.id)
-    val shown = if (expanded) toInstall else toInstall.take(VISIBLE_CHIPS)
-    for (version in shown) {
-      val chip =
-          Chip(ContextThemeWrapper(this, R.style.acs_ui_project_chip_theme)).apply {
-            // platform-tools 的"版本"是占位 latest，对用户没有信息量，改显示动作词。
-            text =
-                if (component.id == "platform-tools") getString(R.string.sdk_platform_tools_action)
-                else version
-            isCheckable = false
-            // 点击**先确认再装**：安装要下几十 MB，误触代价高（实测误点一个就直接开装）。
-            setOnClickListener { confirmInstall(component, version) }
-          }
-      card.availableChips.addView(chip)
-    }
-    if (toInstall.size > VISIBLE_CHIPS) {
+    val visibleRegular = VISIBLE_CHIPS - if (showOptional) 1 else 0
+    val shown = if (expanded) toInstall else toInstall.take(visibleRegular)
+    for (version in shown) addInstallChip(card, component, version)
+    if (toInstall.size > visibleRegular) {
       val more =
           Chip(ContextThemeWrapper(this, R.style.acs_ui_project_chip_theme)).apply {
             text =
                 if (expanded) {
                   getString(R.string.sdk_show_less)
                 } else {
-                  getString(R.string.sdk_show_more, toInstall.size - VISIBLE_CHIPS)
+                  getString(R.string.sdk_show_more, toInstall.size - visibleRegular)
                 }
             isCheckable = false
             setOnClickListener {
@@ -241,6 +235,23 @@ class SdkManagerActivity : EdgeToEdgeIDEActivity() {
           }
       card.availableChips.addView(more)
     }
+  }
+
+  private fun isOptionalCMake(component: Component, version: String): Boolean =
+      component.id == "cmake" && version == CMakeOptionalInstaller.VERSION &&
+          CMakeOptionalInstaller.isSupported()
+
+  private fun addInstallChip(card: LayoutSdkComponentCardBinding, component: Component, version: String) {
+    val chip = Chip(ContextThemeWrapper(this, R.style.acs_ui_project_chip_theme)).apply {
+      text = when {
+        isOptionalCMake(component, version) -> getString(R.string.cfg_cmake_optional_version, version)
+        component.id == "platform-tools" -> getString(R.string.sdk_platform_tools_action)
+        else -> version
+      }
+      isCheckable = false
+      setOnClickListener { confirmInstall(component, version) }
+    }
+    card.availableChips.addView(chip)
   }
 
   /**
@@ -314,7 +325,10 @@ class SdkManagerActivity : EdgeToEdgeIDEActivity() {
     val fullId = packageId(component, version)
     MaterialAlertDialogBuilder(this)
         .setTitle(getString(R.string.sdk_install_confirm_title, fullId))
-        .setMessage(R.string.sdk_install_confirm_message)
+        .setMessage(
+            if (isOptionalCMake(component, version)) getString(R.string.cfg_cmake_optional_install, version)
+            else getString(R.string.sdk_install_confirm_message),
+        )
         .setPositiveButton(android.R.string.ok) { _, _ -> startInstall(component, version) }
         .setNegativeButton(android.R.string.cancel, null)
         .show()
@@ -348,7 +362,7 @@ class SdkManagerActivity : EdgeToEdgeIDEActivity() {
   }
 
   private fun loadAvailable() {
-    scope.launch {
+    lifecycleScope.launch {
       val result =
           withContextIo {
             runCatching { installer.listAvailable() }.getOrNull()
@@ -391,40 +405,32 @@ class SdkManagerActivity : EdgeToEdgeIDEActivity() {
     setOutputExpanded(binding.outputScroll.visibility != View.VISIBLE)
   }
 
+  private fun appendOutput(line: String) {
+    lifecycleScope.launch {
+      val views = _binding ?: return@launch
+      views.outputText.append("$line\n")
+      views.outputScroll.post { views.outputScroll.fullScroll(View.FOCUS_DOWN) }
+    }
+  }
+
   /** 装一个组件，输出实时显示在底部面板。 */
   private fun startInstall(component: Component, version: String) {
     val fullId = packageId(component, version)
     beginOutput(R.string.sdk_installing, fullId)
 
-    scope.launch {
-      val ok =
-          withContextIo {
-            installer.install(fullId) { line ->
-              scope.launch {
-                binding.outputText.append("$line\n")
-                binding.outputScroll.post { binding.outputScroll.fullScroll(View.FOCUS_DOWN) }
-              }
-            }
+    lifecycleScope.launch {
+      val success = if (isOptionalCMake(component, version)) {
+        CMakeOptionalInstaller.install(this@SdkManagerActivity, ::appendOutput)
+      } else {
+        val ok = withContextIo { installer.install(fullId, ::appendOutput) }
+        // 普通 NDK/CMake 版本保留原来的 sdkmanager → ACS 镜像回退。
+        if (!ok && component.id in ACS_FALLBACK_COMPONENTS) {
+          appendOutput("[sdkmanager 失败，改用 Gitee 镜像]")
+          kotlinx.coroutines.withContext(Dispatchers.IO) {
+            AcsSdkPackageInstaller.install(this@SdkManagerActivity, component.id, version, ::appendOutput)
           }
-      // NDK/CMake 的官方源（sdkmanager + dl.google.com）不可达时，改用 Gitee 镜像
-      // （ACS Provider 的分卷包）。build-tools/platforms 没有镜像，不参与兜底。
-      val acsOk =
-          if (!ok && component.id in ACS_FALLBACK_COMPONENTS) {
-            scope.launch {
-              binding.outputText.append("[sdkmanager 失败，改用 Gitee 镜像]\n")
-              binding.outputScroll.post { binding.outputScroll.fullScroll(View.FOCUS_DOWN) }
-            }
-            // install() 是 suspend：withContextIo 的 block 不是 suspend，不能用它。
-            kotlinx.coroutines.withContext(Dispatchers.IO) {
-              AcsSdkPackageInstaller.install(this@SdkManagerActivity, component.id, version) { line ->
-                scope.launch {
-                  binding.outputText.append("$line\n")
-                  binding.outputScroll.post { binding.outputScroll.fullScroll(View.FOCUS_DOWN) }
-                }
-              }
-            }
-          } else false
-      val success = ok || acsOk
+        } else ok
+      }
       binding.outputTitle.text =
           getString(if (success) R.string.sdk_install_ok else R.string.sdk_install_failed, fullId)
       // 成功才折叠：失败时日志里有 sdkmanager 的原因，折叠掉等于让用户自己再点开找。
@@ -441,16 +447,14 @@ class SdkManagerActivity : EdgeToEdgeIDEActivity() {
     val fullId = packageId(component, version)
     beginOutput(R.string.sdk_uninstalling, fullId)
 
-    scope.launch {
-      val ok =
-          withContextIo {
-            installer.uninstall(fullId) { line ->
-              scope.launch {
-                binding.outputText.append("$line\n")
-                binding.outputScroll.post { binding.outputScroll.fullScroll(View.FOCUS_DOWN) }
-              }
-            }
-          }
+    lifecycleScope.launch {
+      val ok = if (component.id == "cmake" && CMakeOptionalInstaller.isManaged(version)) {
+        CMakeOptionalInstaller.uninstall().also {
+          if (!it) appendOutput(getString(R.string.cfg_cmake_remove_failed, version))
+        }
+      } else {
+        withContextIo { installer.uninstall(fullId, ::appendOutput) }
+      }
       binding.outputTitle.text =
           getString(if (ok) R.string.sdk_uninstall_ok else R.string.sdk_uninstall_failed, fullId)
       setOutputExpanded(!ok)
@@ -472,16 +476,9 @@ class SdkManagerActivity : EdgeToEdgeIDEActivity() {
         .setMessage(R.string.sdk_fix_perms_confirm_message)
         .setPositiveButton(android.R.string.ok) { _, _ ->
           beginOutput(R.string.sdk_fix_perms_running)
-          scope.launch {
+          lifecycleScope.launch {
             val ok =
-                withContextIo {
-                  installer.fixPermissions { line ->
-                    scope.launch {
-                      binding.outputText.append("$line\n")
-                      binding.outputScroll.post { binding.outputScroll.fullScroll(View.FOCUS_DOWN) }
-                    }
-                  }
-                }
+                withContextIo { installer.fixPermissions(::appendOutput) }
             binding.outputTitle.setText(
                 if (ok) R.string.sdk_fix_perms_ok else R.string.sdk_fix_perms_failed)
             // 出错时保留展开——失败原因就在日志里，折叠掉用户得自己再点开。

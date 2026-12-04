@@ -137,6 +137,10 @@ public final class ReleaseAssets {
           "aapt2-36.0.0-aarch64",
           "dba2b602107ba2325af43a20c0651c169cabdbdd6ce41d2b331df31c5ef77493");
 
+  /** ARM64 可选 CMake，按 {@code tools/cmake-bundle/build.sh} 构建。 */
+  public static final Asset CMAKE_451 =
+      new Asset("cmake-4.5.1-android-arm64-v8a.tar.xz", "b7808a5d7c78117180c796bb6480c0f0358ec04ca42e1dfa2307617870f88bd4");
+
   private static final long CONNECT_TIMEOUT_MS = 15_000L;
   private static final long READ_TIMEOUT_MS = 60_000L;
   private static final long PROGRESS_INTERVAL_MS = 300L;

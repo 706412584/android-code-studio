@@ -97,8 +97,8 @@ object Options {
   /**
    * 用户在向导里显式选择的 CMake **版本号**（如 "3.31.6"）。
    *
-   * <p>null 表示「自动挑一个当前设备能跑的」，见
-   * [com.tom.rv2ide.templates.android.etc.NativeCpp.Check.getHighestRunnableCMakeVersion]。
+   * <p>null 表示「从常规版本中自动挑一个当前设备能跑的」，见
+   * [com.tom.rv2ide.templates.android.etc.NativeCpp.Check.resolveRunnableCMakeVersion]。
    *
    * <p><b>为什么存版本号而不是可执行文件路径</b>：生成的 build.gradle 里
    * `cmake { version '…' }` 要的是版本号，AGP 自己按版本号去 `$SDK/cmake/<version>/`

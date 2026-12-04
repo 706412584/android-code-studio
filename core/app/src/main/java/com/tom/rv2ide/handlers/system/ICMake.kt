@@ -31,6 +31,7 @@ import com.tom.rv2ide.activities.IDEConfigurations
 import com.tom.rv2ide.activities.IdeConfigurations.*
 import com.tom.rv2ide.fragments.sidebar.utils.showErrorDialog
 import com.tom.rv2ide.handlers.IConfigHandler
+import com.tom.rv2ide.handlers.system.installer.CMakeOptionalInstaller
 import com.tom.rv2ide.handlers.system.installer.IPackageInstaller
 import com.tom.rv2ide.ideconfigurations.utils.IDEUtils
 import com.tom.rv2ide.managers.PreferenceManager
@@ -147,32 +148,47 @@ class ICMake(
   }
 
   override fun onReinstallClick() {
-    if (!isACSProgramExists()) {
-      showErrorDialog(
-          ctx = context,
-          title = context.getString(R.string.no_acs_title),
-          message = context.getString(R.string.no_acs_summary),
-          negativeBtnTitle = context.getString(R.string.common_ok),
-      )
-      return
-    }
-
     // Get the version from the dropdown in IDEConfigurations
     val activity = context as? IDEConfigurations
     val cmakeDropdown =
         activity?.findViewById<android.widget.AutoCompleteTextView>(R.id.cmake_dropdown)
-    val selectedVersion = cmakeDropdown?.text?.toString()?.trim()
-
-    if (
-        selectedVersion.isNullOrEmpty() ||
-            selectedVersion == context.getString(R.string.cfg_loading_versions) ||
-            selectedVersion == context.getString(R.string.cfg_no_versions)
-    ) {
+    val selection = cmakeDropdown?.text?.toString()?.trim()
+    val optional = CMakeOptionalInstaller.VERSION
+    if (selection == context.getString(R.string.cfg_cmake_optional_version, optional)) {
+      installOptionalVersion(optional)
+    } else if (selection != null && selection.matches(Regex("""\d+\.\d+\.\d+"""))) {
+      initializeAcs("android-cmake", selection)
+    } else {
       flashError(R.string.cfg_select_cmake_first)
-      return
     }
+  }
 
-    initializeAcs("android-cmake", selectedVersion)
+  private fun installOptionalVersion(version: String) {
+    MaterialAlertDialogBuilder(context)
+        .setTitle(context.getString(R.string.acs_install_title))
+        .setMessage(context.getString(R.string.cfg_cmake_optional_install, version))
+        .setPositiveButton(R.string.btn_proceed_str) { _, _ ->
+          flashProgress(configure = {
+            message(context.getString(R.string.cfg_downloading_version, "CMake $version"))
+          }) { progress ->
+            lifecycleScope.launch {
+              var lastOutput = ""
+              val installed = try {
+                CMakeOptionalInstaller.install(context) { lastOutput = it }
+              } finally {
+                progress.dismiss()
+              }
+              if (installed) {
+                flashSuccess(R.string.cfg_install_complete)
+                updateStatus()
+              } else {
+                flashError(context.getString(R.string.cfg_install_failed, lastOutput))
+              }
+            }
+          }
+        }
+        .setNegativeButton(R.string.cancel, null)
+        .show()
   }
 
   override fun initialize() {
@@ -188,15 +204,17 @@ class ICMake(
     MaterialAlertDialogBuilder(context)
         .setTitle(R.string.cfg_remove_cmake)
         .setMessage(context.getString(R.string.cfg_remove_cmake_message, version))
-        .setPositiveButton(R.string.cfg_remove) { dialog, _ ->
-          if (utils.deleteCMake(context, version)) {
-            Toast.makeText(context, context.getString(R.string.cfg_cmake_removed, version), Toast.LENGTH_SHORT)
-                .show()
-            updateStatus()
-          } else {
-            Toast.makeText(context, context.getString(R.string.cfg_cmake_remove_failed, version), Toast.LENGTH_SHORT).show()
+        .setPositiveButton(R.string.cfg_remove) { _, _ ->
+          lifecycleScope.launch {
+            val removed = if (CMakeOptionalInstaller.isManaged(version)) {
+              CMakeOptionalInstaller.uninstall()
+            } else {
+              withContext(Dispatchers.IO) { utils.deleteCMake(context, version) }
+            }
+            val message = if (removed) R.string.cfg_cmake_removed else R.string.cfg_cmake_remove_failed
+            Toast.makeText(context, context.getString(message, version), Toast.LENGTH_SHORT).show()
+            if (removed) updateStatus()
           }
-          dialog.dismiss()
         }
         .setNegativeButton(R.string.cancel) { dialog, _ -> dialog.dismiss() }
         .create()
@@ -351,10 +369,6 @@ class ICMake(
           }
         },
     )
-  }
-
-  private fun isACSProgramExists(): Boolean {
-    return true
   }
 
   private fun getInstalledCMakeVersions(): List<String> {

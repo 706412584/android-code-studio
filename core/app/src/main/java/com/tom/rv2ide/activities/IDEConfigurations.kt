@@ -35,6 +35,7 @@ import com.tom.rv2ide.app.BaseApplication
 import com.tom.rv2ide.app.EdgeToEdgeIDEActivity
 import com.tom.rv2ide.databinding.ActivityMainCrashBinding
 import com.tom.rv2ide.handlers.ConfigHandlerRegistry
+import com.tom.rv2ide.handlers.system.installer.CMakeOptionalInstaller
 import com.tom.rv2ide.managers.PreferenceManager
 import com.tom.rv2ide.utils.Environment
 import com.tom.rv2ide.utils.FlashType.SUCCESS
@@ -156,9 +157,32 @@ class IDEConfigurations : EdgeToEdgeIDEActivity() {
 
   private fun setUpDropdown() {
     val dropdown = findViewById<AutoCompleteTextView>(R.id.ndks_dropdown)
-    val cmake_dropdown = findViewById<AutoCompleteTextView>(R.id.cmake_dropdown)
+    val cmakeDropdown = findViewById<AutoCompleteTextView>(R.id.cmake_dropdown)
     dropdown.setText(getString(R.string.cfg_loading_versions), false)
-    cmake_dropdown.setText(getString(R.string.cfg_loading_versions), false)
+    val optional = CMakeOptionalInstaller.VERSION
+    val optionalLabel = optional.takeIf { CMakeOptionalInstaller.isSupported() }
+        ?.let { getString(R.string.cfg_cmake_optional_version, it) }
+
+    fun showCMakeVersions(versions: List<String>, emptyLabel: Int) {
+      val regularVersions = versions.filterNot { it == optional }
+      val labels = if (optionalLabel != null) regularVersions + optionalLabel else versions
+      cmakeDropdown.setAdapter(ArrayAdapter(this, R.layout.dropdown_item, labels))
+      // 刷新源列表时不覆盖已显式选中的可选项，也不自动选它。
+      if (optionalLabel != null && cmakeDropdown.text.toString() == optionalLabel) return
+      val default = regularVersions.lastOrNull()?.let { latest ->
+        GeneralFileUtils.listDirsInDirectory(File(Environment.ANDROID_HOME, "cmake"))
+            .map { it.name }
+            .filterNot { it == optional }
+            .maxOrNull() ?: latest
+      }
+      val placeholder = if (labels.isNotEmpty()) R.string.cfg_cmake_choose_version else emptyLabel
+      cmakeDropdown.setText(default ?: getString(placeholder), false)
+    }
+
+    showCMakeVersions(emptyList(), R.string.cfg_loading_versions)
+    cmakeDropdown.setOnItemClickListener { _, _, _, _ ->
+      ConfigHandlerRegistry.getHandlerByName("CMake")?.updateStatus()
+    }
 
     val cpuArch = getCpuArchitecture()
     val architecture: AcsCommandInterface.Architecture =
@@ -272,40 +296,19 @@ class IDEConfigurations : EdgeToEdgeIDEActivity() {
                         }
                     )
 
-            if (versions.isNotEmpty()) {
-              val adapter = ArrayAdapter(this@IDEConfigurations, R.layout.dropdown_item, versions)
-              cmake_dropdown.setAdapter(adapter)
-
-              val installedVersions =
-                  GeneralFileUtils.listDirsInDirectory(File(Environment.HOME, "android-sdk/cmake"))
-                      .map { it.name }
-                      .sorted()
-
-              cmake_dropdown.setText(
-                  if (installedVersions.isNotEmpty()) installedVersions.last() else versions.last(),
-                  false,
-              )
-
-              cmake_dropdown.setOnItemClickListener { parent, view, position, id ->
-                val selectedVersion = versions[position]
-                ConfigHandlerRegistry.getHandlerByName("CMake")?.let { handler ->
-                  findViewById<CustomizableCardView>(handler.cardHolderId)?.let {
-                    handler.updateStatus()
-                  }
-                }
-              }
-            } else {
-              cmake_dropdown.setText(getString(R.string.cfg_no_versions), false)
+            showCMakeVersions(versions, R.string.cfg_no_versions)
+            if (versions.isEmpty() && optionalLabel == null) {
               flashError(R.string.cfg_no_cmake_versions)
             }
           } else {
-            cmake_dropdown.setText(getString(R.string.cfg_failed_to_load), false)
+            showCMakeVersions(emptyList(), R.string.cfg_failed_to_load)
             flashError(getString(R.string.cfg_fetch_versions_failed, cmakeVersionsResult.errorOutput))
           }
         }
       } catch (e: Exception) {
         withContext(Dispatchers.Main) {
           dropdown.setText(getString(R.string.cfg_error_loading), false)
+          showCMakeVersions(emptyList(), R.string.cfg_error_loading)
           flashError(getString(R.string.cfg_fetch_versions_error, e.message))
         }
         e.printStackTrace()
