@@ -24,6 +24,7 @@ ACS 首装下载源已迁至 Gitee。三个仓库 + 五个 release：
 |---|---|---|
 | `apt-flat-test` | 测试残留（可删） | — |
 | `apt-core-v1` | 首装 apt 闭包 66 包（125MB，2 分卷） | Gitee apt 本地源（`tools/apt-mirror/acs-apt-mirror.sh`） |
+| `jdk-debs-v1` | openjdk-17（单文件）/ 21（105.6MB，95MB×2 卷）/ 25（116.7MB，95MB×2 卷）aarch64 deb | JDK 管理器镜像直装（`utils/JdkMirror.kt`，apt 失败兜底；25 镜像优先——自举源无 openjdk-25 候选包） |
 
 ## 关键机制
 
