@@ -1977,9 +1977,10 @@ public final class AgentOrchestrator {
     registry.register(new com.tom.rv2ide.ai.tool.FileMoveTool());
     registry.register(new com.tom.rv2ide.ai.tool.FileCopyTool());
     registry.register(new GlobTool());
-    // 按内容搜索。设备自带的 BSD grep 2.5.1 不支持 | 交替、-r 行为也不可靠，
-    // 而 ripgrep 没有——本工具在进程内用 java.util.regex 搜索，不依赖任何后端。
-    registry.register(new com.tom.rv2ide.ai.tool.GrepTool());
+    // 按内容搜索。设备自带的 BSD grep 2.5.1 不支持 | 交替、-r 行为也不可靠。
+    // 进程内 java.util.regex 为基线；Termux 前缀装了 rg（tools-debs-v1 镜像）时
+    // 走 ripgrep 加速（大仓库秒级→百毫秒级），rg 不在或失败自动回退进程内。
+    registry.register(new com.tom.rv2ide.ai.tool.GrepTool(new TermuxRgBackend()));
     registry.register(new ListDirectoryTool());
     registry.register(new com.tom.rv2ide.artificial.agent.tool.ConversationReadTool(conversationStore));
     // 编译诊断：经 IDE 语言服务器做静态分析，改完一批文件后一次确认（秒级，

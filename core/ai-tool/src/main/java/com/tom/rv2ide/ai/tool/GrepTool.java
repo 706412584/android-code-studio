@@ -46,6 +46,12 @@ import org.json.JSONObject;
  * 常常静默失配——它拿不到「搜到了但没匹配」与「这个 grep 不支持该语法」的区别。
  * 本工具用 {@link Pattern} 在进程内搜索，语义与模型先验一致。
  *
+ * <p><b>ripgrep 加速路径（2026-12 起）</b>：镜像提供了 aarch64 的 rg deb
+ * （`tools-debs-v1`，自编译同前缀），装上后进程内遍历可被 rg 取代——大仓库
+ * （如本仓库 7000+ 文件）从秒级降到百毫秒级。注入的 {@link RgBackend} 可用时
+ * 走 rg，**任何失败静默回退**进程内实现：搜索语义不因 rg 在不在而变化，
+ * 输出格式由本类统一（rg 只产原始行，分页/截断/suffix 全在 Java 侧做）。
+ *
  * <p><b>语义对齐参考项目 cc-haha 的 GrepTool</b>（它基于 ripgrep）：三种输出模式、
  * 上下文行、行号、大小写、head_limit/offset 分页、自动排除版本控制目录。差异只在
  * 实现层——本工具不依赖外部二进制，因此在任何后端（Termux / Shizuku）下都可用。
@@ -55,6 +61,9 @@ import org.json.JSONObject;
  * 都不在符号索引里，而那恰恰是 grep 的用武之地。两者互补，提示词里也如此分工。
  */
 public final class GrepTool extends BaseTool {
+
+  /** 可选的 ripgrep 加速后端；null = 无（纯进程内，历史行为）。 */
+  private final RgBackend rg;
 
   /** 单次返回给模型的行数上限（content 模式下是行，其它模式是条目）。 */
   private static final int DEFAULT_HEAD_LIMIT = 250;
@@ -85,6 +94,16 @@ public final class GrepTool extends BaseTool {
     OUTPUT_MODES.put("files_with_matches", "只列含匹配的文件路径（默认）。适合「哪些文件提到了 X」");
     OUTPUT_MODES.put("content", "列出匹配行（含行号）。适合「X 具体写在哪一行」");
     OUTPUT_MODES.put("count", "只给每个文件的匹配计数。适合「有多少处」");
+  }
+
+  /** 无后端构造（进程内实现；历史注册点与全部既有单测走这里）。 */
+  public GrepTool() {
+    this(null);
+  }
+
+  /** 注入 ripgrep 加速后端；不可用时 GrepTool 自动回退进程内实现。 */
+  public GrepTool(RgBackend rg) {
+    this.rg = rg;
   }
 
   @Override
@@ -236,6 +255,19 @@ public final class GrepTool extends BaseTool {
 
       List<String> globFilters = parseGlobFilters(input.optString("glob", ""));
 
+      // rg 快路径：仅在 rg 可用且**无上下文行参数**时启用（-A/-B/-C 的输出组装
+      // 进程内已钉住 32 个测试，rg 的分组格式重新拼装风险大于收益；上下文行
+      // 搜索占比低，回退不亏）。失败静默回退，语义不变。
+      boolean wantsContext =
+          input.has("-A") || input.has("-B") || input.has("-C");
+      if (!wantsContext && rg != null && rg.isAvailable()) {
+        ToolResult viaRg =
+            tryRg(root, patternText, input, mode, globFilters, headLimit, offset, context);
+        if (viaRg != null) {
+          return viaRg;
+        }
+      }
+
       Collector collector = new Collector(pattern, mode, globFilters);
       if (root.isFile()) {
         collector.scanFile(root, root.getParentFile());
@@ -250,6 +282,126 @@ public final class GrepTool extends BaseTool {
       ExceptionUtils.restoreInterrupt(e);
       return error("搜索异常: " + ExceptionUtils.describeException(e));
     }
+  }
+
+  // ---- ripgrep 加速路径 ----
+
+  /** rg 单文件/单次扫描的超时：超时即回退（大目录比慢更糟的是没有结果）。 */
+  private static final long RG_TIMEOUT_MS = 30_000;
+
+  /**
+   * 用 rg 执行搜索并渲染成与进程内路径一致的输出。
+   *
+   * @return 成功渲染的 ToolResult；**null 表示本路径不可用/失败，调用方回退**。
+   *     任何异常都吞掉——rg 是优化，不是依赖。
+   */
+  private ToolResult tryRg(
+      File root,
+      String patternText,
+      JSONObject input,
+      String mode,
+      List<String> globFilters,
+      int headLimit,
+      int offset,
+      ToolContext context) {
+    try {
+      StringBuilder cmd = new StringBuilder("rg --no-messages --no-ignore-vcs -0");
+      // rg 的正则是 Rust regex：与 Java 语法在常用子集（交替/字符类/量词/锚点）
+      // 兼容。\d 等默认支持（不像 grep 要 -P）。Java 特有的 lookbehind 等若
+      // rg 不认，退出码 2 + 空输出 → 走下方「错误回退」。
+      cmd.append(" -e ").append(shellQuote(patternText));
+      if (input.optBoolean("-i", false)) {
+        cmd.append(" -i");
+      }
+      if (mode.equals("files_with_matches")) {
+        cmd.append(" -l");
+      } else if (mode.equals("content")) {
+        cmd.append(" -n");
+      } else if (mode.equals("count")) {
+        cmd.append(" -c");
+      } else {
+        return null;
+      }
+      // glob 过滤（多模式 OR 语义与进程内一致：任一命中即保留）。
+      for (String filter : globFilters) {
+        cmd.append(" -g ").append(shellQuote(filter));
+      }
+      // 排除目录（与进程内 EXCLUDED_DIRS 一致；rg 默认跳隐藏文件，不用再排除点开头目录）。
+      for (String dir : EXCLUDED_DIRS) {
+        cmd.append(" -g '!").append(dir).append("'");
+      }
+      // 搜单文件时 rg 需要文件路径而不是目录递归。
+      cmd.append(" -- ").append(shellQuote(root.getAbsolutePath()));
+
+      String out = rg.run(cmd.toString(), root.isDirectory() ? root.getAbsolutePath() : root.getParent(), RG_TIMEOUT_MS);
+      if (out == null) {
+        return null; // 后端失败（超时/异常/退出码 ≥2）→ 回退。
+      }
+
+      // 组装成与进程内一致的输出结构。
+      String displayRoot =
+          context == null ? root.getName() : FileToolPathPolicy.displayPath(context.getHomePath(), root);
+      List<String> rawLines = out.isEmpty() ? new ArrayList<>() : new ArrayList<>(Arrays.asList(out.split("\n", -1)));
+      if (!rawLines.isEmpty() && rawLines.get(rawLines.size() - 1).isEmpty()) {
+        rawLines.remove(rawLines.size() - 1); // 尾部换行产生的空行
+      }
+
+      if (rawLines.isEmpty()) {
+        return ok("No matches found");
+      }
+
+      // 分页与截断复用进程内语义。
+      Page page = page(rawLines, headLimit, offset);
+      StringBuilder sb = new StringBuilder();
+      if (mode.equals("count")) {
+        int total = 0;
+        for (String line : page.items) {
+          int colon = line.lastIndexOf(':');
+          if (colon > 0) {
+            Integer n = tryParse(line.substring(colon + 1));
+            if (n != null) total += n;
+          }
+        }
+        sb.append(String.join("\n", page.items));
+        sb.append("\n\nFound ").append(total).append(" occurrence(s) across ")
+            .append(page.items.size()).append(" file(s).");
+      } else if (mode.equals("content")) {
+        // rg 的超长行同样要截断。
+        for (int i = 0; i < page.items.size(); i++) {
+          int firstColon = page.items.get(i).indexOf(':');
+          int secondColon = page.items.get(i).indexOf(':', firstColon + 1);
+          if (secondColon > 0 && secondColon + 1 < page.items.get(i).length()) {
+            String head = page.items.get(i).substring(0, secondColon + 1);
+            String body = page.items.get(i).substring(secondColon + 1);
+            page.items.set(i, head + abbreviate(body));
+          }
+        }
+        sb.append(String.join("\n", page.items));
+      } else {
+        sb.append("Found ").append(page.items.size()).append(" file(s) in ").append(displayRoot);
+        sb.append('\n');
+        for (String f : page.items) {
+          sb.append(f).append('\n');
+        }
+      }
+      sb.append(page.note);
+      return ok(sb.toString().trim());
+    } catch (Exception e) {
+      return null; // rg 路径的任何意外都回退进程内。
+    }
+  }
+
+  private static Integer tryParse(String s) {
+    try {
+      return Integer.parseInt(s.trim());
+    } catch (NumberFormatException e) {
+      return null;
+    }
+  }
+
+  /** POSIX sh 单引号转义：'\'' 逃生。 */
+  private static String shellQuote(String s) {
+    return "'" + s.replace("'", "'\\''") + "'";
   }
 
   // ---- 结果渲染 ----

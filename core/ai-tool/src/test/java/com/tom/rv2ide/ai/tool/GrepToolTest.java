@@ -19,6 +19,8 @@ package com.tom.rv2ide.ai.tool;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.tom.rv2ide.ai.tool.api.ToolResult;
@@ -486,5 +488,129 @@ final class GrepToolTest {
     assertTrue(modeDesc.contains("count"), modeDesc);
     assertTrue(modeDesc.contains("files_with_matches"), modeDesc);
     assertEquals("pattern", params.getJSONArray("required").getString(0));
+  }
+
+  // ---- ripgrep 加速路径 ----
+
+  /** rg 返回什么就输出什么的可控桩。 */
+  private static final class FakeRg implements RgBackend {
+    String stdout;
+    String command;
+    boolean available = true;
+
+    @Override
+    public boolean isAvailable() {
+      return available;
+    }
+
+    @Override
+    public String run(String command, String cwd, long timeoutMs) {
+      this.command = command;
+      return stdout;
+    }
+  }
+
+  private static Path rgRoot() throws IOException {
+    return Files.createTempDirectory("acs-rgtest");
+  }
+
+  @Test
+  void rgBackendOutputIsPassedThroughWithPagination() throws IOException {
+    // rg 的原始输出（-l 模式，相对 cwd 路径）→ 必须经同一套分页/头部格式渲染。
+    FakeRg fake = new FakeRg();
+    fake.stdout = "a.kt\nb.kt\nc.kt\n";
+    Path root = rgRoot();
+    write(root, "a.kt", "hit\n");
+
+    ToolResult result =
+        new GrepTool(fake)
+            .execute(new JSONObject().put("pattern", "hit").put("head_limit", 2), context(root));
+
+    assertFalse(result.isError(), result.getContent());
+    // 头部格式与进程内一致：Found N file(s) in <root>
+    assertTrue(result.getContent().startsWith("Found 2 file(s)"), result.getContent());
+    // 分页提示必须出现（3 行只显示 2）
+    assertTrue(result.getContent().contains("use offset to paginate"), result.getContent());
+  }
+
+  @Test
+  void rgBackendFailureFallsBackToInProcessSearch() throws IOException {
+    // 后端返回 null（超时/错误）→ 静默回退进程内，结果语义不变。
+    FakeRg fake = new FakeRg();
+    fake.stdout = null;
+    Path root = rgRoot();
+    write(root, "real.kt", "needle here\n");
+
+    ToolResult result =
+        new GrepTool(fake).execute(new JSONObject().put("pattern", "needle"), context(root));
+
+    assertFalse(result.isError(), result.getContent());
+    assertTrue(result.getContent().contains("real.kt"), result.getContent());
+  }
+
+  @Test
+  void rgBackendUnavailableUsesInProcessPath() throws IOException {
+    FakeRg fake = new FakeRg();
+    fake.available = false;
+    Path root = rgRoot();
+    write(root, "x.kt", "target line\n");
+
+    ToolResult result =
+        new GrepTool(fake).execute(new JSONObject().put("pattern", "target"), context(root));
+
+    assertFalse(result.isError(), result.getContent());
+    assertTrue(result.getContent().contains("x.kt"), result.getContent());
+  }
+
+  @Test
+  void rgContentModeTruncatesLongLines() throws IOException {
+    // rg 输出的超长行（压缩 js）必须截断，与进程内 content 模式一致。
+    FakeRg fake = new FakeRg();
+    String longLine = "file.js:1:" + "a".repeat(2000);
+    fake.stdout = longLine + "\n";
+    Path root = rgRoot();
+
+    ToolResult result =
+        new GrepTool(fake)
+            .execute(
+                new JSONObject().put("pattern", "a").put("output_mode", "content"), context(root));
+
+    assertFalse(result.isError(), result.getContent());
+    assertTrue(result.getContent().contains("已截断"), result.getContent());
+    assertTrue(result.getContent().length() < 1000, "长行必须被截断");
+  }
+
+  @Test
+  void contextLineRequestsBypassRg() throws IOException {
+    // 带 -A/-B/-C 的搜索不走上 rg（上下文组装复杂度不值当），必须仍由进程内路径出。
+    FakeRg fake = new FakeRg();
+    fake.stdout = "SHOULD-NOT-APPEAR\n";
+    Path root = rgRoot();
+    write(root, "ctx.kt", "first\nmatch\nafter\n");
+
+    ToolResult result =
+        new GrepTool(fake).execute(
+            new JSONObject().put("pattern", "match").put("-A", 1), context(root));
+
+    assertFalse(result.isError(), result.getContent());
+    assertNull(fake.command, "带上下文参数不应调用 rg");
+    assertTrue(result.getContent().contains("ctx.kt"), result.getContent());
+  }
+
+  @Test
+  void rgCommandQuotesPatternAndAddsExclusions() throws IOException {
+    // 命令组装的纪律：模式必须单引号转义（含单引号的正则不能断命令），
+    // 排除目录必须下传（否则 build/ 产物会淹没结果）。
+    FakeRg fake = new FakeRg();
+    fake.stdout = "";
+    Path root = rgRoot();
+    write(root, "q.kt", "x\n");
+
+    new GrepTool(fake).execute(new JSONObject().put("pattern", "don't"), context(root));
+
+    assertNotNull(fake.command, "rg 应被调用");
+    assertTrue(fake.command.contains("'don'\\''t'"), "含单引号的模式必须转义: " + fake.command);
+    assertTrue(fake.command.contains("-g '!build'"), "必须排除 build 目录: " + fake.command);
+    assertTrue(fake.command.contains("--no-messages"), fake.command);
   }
 }
