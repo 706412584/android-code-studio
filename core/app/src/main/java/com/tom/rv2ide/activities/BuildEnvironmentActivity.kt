@@ -27,12 +27,13 @@ import com.tom.rv2ide.app.EdgeToEdgeIDEActivity
 import com.tom.rv2ide.databinding.ActivityBuildEnvironmentBinding
 import com.tom.rv2ide.services.AssistantOverlayService
 
-/** SDK/JDK 共用宿主。切标签只隐藏页面，不销毁正在输出日志的视图。 */
+/** SDK/JDK/工具链共用宿主。切标签只隐藏页面，不销毁正在输出日志的视图。 */
 class BuildEnvironmentActivity : EdgeToEdgeIDEActivity() {
 
   internal enum class Page(@IdRes val tabId: Int, val tag: String) {
     SDK(R.id.build_environment_sdk, "sdk"),
     JDK(R.id.build_environment_jdk, "jdk"),
+    TOOLS(R.id.build_environment_tools, "tools"),
   }
 
   private lateinit var binding: ActivityBuildEnvironmentBinding
@@ -58,6 +59,7 @@ class BuildEnvironmentActivity : EdgeToEdgeIDEActivity() {
     binding.toolbar.setNavigationOnClickListener { onBackPressedDispatcher.onBackPressed() }
     binding.buildEnvironmentSdk.setOnClickListener { selectPage(Page.SDK) }
     binding.buildEnvironmentJdk.setOnClickListener { selectPage(Page.JDK) }
+    binding.buildEnvironmentTools.setOnClickListener { selectPage(Page.TOOLS) }
     val tag = savedInstanceState?.getString(STATE_PAGE) ?: intent.getStringExtra(EXTRA_PAGE)
     selectPage(Page.entries.firstOrNull { it.tag == tag } ?: Page.SDK)
   }
@@ -75,6 +77,7 @@ class BuildEnvironmentActivity : EdgeToEdgeIDEActivity() {
           val fragment = when (selected) {
             Page.SDK -> SdkManagerFragment()
             Page.JDK -> JdkManagerFragment()
+            Page.TOOLS -> ToolsManagerFragment()
           }
           add(R.id.build_environment_content, fragment, selected.tag)
         } else {

@@ -73,6 +73,26 @@
         app:iconGravity="textStart"
         app:iconSize="18dp"
         app:strokeWidth="0dp" />
+
+      <com.google.android.material.button.MaterialButton
+        android:id="@+id/build_environment_tools"
+        style="@style/acs_ui_button_text"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="@dimen/acs_ui_space_xs"
+        android:layout_weight="1"
+        android:checkable="true"
+        android:insetLeft="0dp"
+        android:insetRight="0dp"
+        android:insetTop="0dp"
+        android:insetBottom="0dp"
+        android:paddingHorizontal="@dimen/acs_ui_space_xs"
+        android:saveEnabled="false"
+        android:text="@string/build_env_tab_tools"
+        app:icon="@drawable/ic_tool_shell"
+        app:iconGravity="textStart"
+        app:iconSize="18dp"
+        app:strokeWidth="0dp" />
     </LinearLayout>
   </com.google.android.material.card.MaterialCardView>
 

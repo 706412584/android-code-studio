@@ -59,6 +59,7 @@
   <string name="settings_root_search_build">SDK JDK NDK CMake Gradle signing keystore</string>
   <string name="settings_root_search_editor">font text size autosave LSP XML Java Kotlin Dart</string>
   <string name="assistant_header_more_permission">More, tool permissions: %1$s</string>
+  <string name="assistant_exit_fullscreen">Exit fullscreen</string>
   <string name="assistant_permission_auto_short">Auto</string>
   <string name="assistant_permission_confirm_short">Ask</string>
   <string name="assistant_permission_readonly_short">Read</string>
@@ -133,6 +134,19 @@
   <string name="build_env_title">Build environment</string>
   <string name="build_env_tab_sdk" translatable="false">Android SDK</string>
   <string name="build_env_tab_jdk" translatable="false">Java JDK</string>
+  <string name="build_env_tab_tools" translatable="false">Tools</string>
+  <string name="tools_python_title" translatable="false">Python 3.14</string>
+  <string name="tools_python_meta">Script runtime for the AI assistant and template toolchains. Includes pip.</string>
+  <string name="tools_rg_title" translatable="false">ripgrep</string>
+  <string name="tools_rg_meta">Speeds up the AI assistant\'s content search on large projects.</string>
+  <string name="tools_installed">Installed</string>
+  <string name="tools_installed_badge" translatable="false">READY</string>
+  <string name="tools_unavailable_arch">Only available on arm64 devices.</string>
+  <string name="tools_install_confirm">Download from the Gitee mirror and install (needs network).</string>
+  <string name="tools_installing">Installing %s…</string>
+  <string name="tools_install_ok">Installed %s</string>
+  <string name="tools_install_failed">Failed to install %s</string>
+  <string name="tools_install_hint">These tools are optional and are downloaded on demand. Not installing them does not affect project builds.</string>
   <string name="build_env_platform_tools_group">Platforms and tools</string>
   <string name="build_env_native_tools_group">Native build</string>
   <string name="build_env_sdk_platforms" translatable="false">SDK Platforms</string>

@@ -56,6 +56,7 @@
   <string name="settings_root_search_build">SDK JDK NDK CMake Gradle 签名 密钥库</string>
   <string name="settings_root_search_editor">字体 字号 自动保存 LSP XML Java Kotlin Dart</string>
   <string name="assistant_header_more_permission">更多，工具权限：%1$s</string>
+  <string name="assistant_exit_fullscreen">退出全屏</string>
   <string name="assistant_permission_auto_short">自动</string>
   <string name="assistant_permission_confirm_short">询问</string>
   <string name="assistant_permission_readonly_short">只读</string>
@@ -146,6 +147,15 @@
   <string name="build_env_jdk_mirror">OpenJDK · Gitee 镜像</string>
   <string name="build_env_jdk_mirror_confirm">将从 Gitee 镜像下载。安装后不会切换当前使用的 JDK。</string>
   <string name="build_env_jdk_install_hint">安装新版本不会切换当前 JDK。</string>
+  <string name="tools_python_meta">AI 助手与模板工具链的脚本运行时，自带 pip。</string>
+  <string name="tools_rg_meta">加速 AI 助手在大项目上的内容搜索。</string>
+  <string name="tools_installed">已安装</string>
+  <string name="tools_unavailable_arch">仅 arm64 设备可用。</string>
+  <string name="tools_install_confirm">将从 Gitee 镜像下载并安装，需要联网。</string>
+  <string name="tools_installing">正在安装 %s…</string>
+  <string name="tools_install_ok">已安装 %s</string>
+  <string name="tools_install_failed">安装 %s 失败</string>
+  <string name="tools_install_hint">这些工具为可选组件，按需下载；不安装不影响项目构建。</string>
   <plurals name="build_env_version_count">
     <item quantity="other">%d 个版本</item>
   </plurals>
