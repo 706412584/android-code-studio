@@ -25,7 +25,7 @@ ACS 首装下载源已迁至 Gitee。三个仓库 + 五个 release：
 | `apt-flat-test` | 测试残留（可删） | — |
 | `apt-core-v1` | 首装 apt 闭包 66 包（125MB，2 分卷） | Gitee apt 本地源（`tools/apt-mirror/acs-apt-mirror.sh`） |
 | `jdk-debs-v1` | openjdk-17（单文件）/ 21（105.6MB，95MB×2 卷）/ 25（116.7MB，95MB×2 卷）aarch64 deb | JDK 管理器镜像直装（`utils/JdkMirror.kt`，apt 失败兜底；25 镜像优先——自举源无 openjdk-25 候选包） |
-| `tools-debs-v1` | python 3.14.10 闭包 5 包（本体+ensurepip wheels+gdbm+libandroid-posix-semaphore+ncurses 6.6）+ ripgrep 16.0.0 aarch64 deb | Python 运行时直装（`utils/PythonMirror.kt`）；rg 供 AI grep 工具提速。均自编译（com.tom.rv2ide 前缀，termux-packages-jdk25 工作区）。ncurses 文件名 `-` 版（Gitee 吃 `+`） |
+| `tools-debs-v1` | python 3.14.10 闭包 8 包（本体+ensurepip wheels+gdbm+libandroid-posix-semaphore+ncurses 6.6+ncurses-ui-libs+libcrypt+libexpat 2.11）+ ripgrep 16.0.0 aarch64 deb | Python 运行时直装（`utils/PythonMirror.kt`）；rg 供 AI grep 工具提速。均自编译（com.tom.rv2ide 前缀，termux-packages-jdk25 工作区）。ncurses 文件名 `-` 版（Gitee 吃 `+`）。libexpat 2.11 为 pyexpat 符号依赖（2.7 缺 XML_SetHashSalt16Bytes） |
 
 ## 关键机制
 
