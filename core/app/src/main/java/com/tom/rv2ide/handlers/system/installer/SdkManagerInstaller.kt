@@ -268,11 +268,25 @@ class SdkManagerInstaller {
         if (fromSdkManager.any { it.substringBefore('.').toIntOrNull()?.let { v -> v >= 37 } == true }) {
           fromSdkManager
         } else {
-          fetchPlatformsFromRepository()?.let { fresh ->
+          fetchFromRepository()?.platforms?.let { fresh ->
             // 用仓库结果与 sdkmanager 结果取并集：仓库给的是官方全集，
             // sdkmanager 那边可能已装了某个被仓库下架的版本（仍应显示为已装）。
             (fromSdkManager + fresh).distinct().sortedWith(versionComparator)
           } ?: fromSdkManager
+        }
+
+    // NDK 同病：设备 cmdline-tools 的解析器不认识 r31 起的 host-arch 字段，
+    // `--list` 列不出 30/31（实测只有 29.0.14206865）。r31 是官方第一个
+    // linux-arm64 host 的 NDK——手机场景最需要的版本，必须从 XML 补。
+    // 合并策略与 platforms 一致：仓库全集 ∪ sdkmanager 结果。
+    val ndkFromSdkManager = versions("ndk", """[0-9][0-9.]*""")
+    val ndk =
+        if (ndkFromSdkManager.any { it.substringBefore('.').toIntOrNull()?.let { v -> v >= 31 } == true }) {
+          ndkFromSdkManager
+        } else {
+          fetchFromRepository()?.ndk?.let { fresh ->
+            (ndkFromSdkManager + fresh).distinct().sortedWith(versionComparator)
+          } ?: ndkFromSdkManager
         }
 
     return AvailableSdk(
@@ -280,24 +294,27 @@ class SdkManagerInstaller {
         platforms = platforms,
         // NDK / CMake 同样由 sdkmanager 管理（实测可列到 ndk;26.x、cmake;4.1.2），
         // 因此把它们也收进同一个界面，替代 IDE 配置里那套走镜像的安装。
-        ndk = versions("ndk", """[0-9][0-9.]*"""),
+        ndk = ndk,
         cmake = versions("cmake", """[0-9][0-9.]*"""),
         // platform-tools 无版本尾巴（就一个包），用固定占位表示"可安装"。
         platformTools = if (text.contains("platform-tools")) listOf("latest") else emptyList(),
     )
   }
 
+  /** 一次仓库 XML 抓取的双产物：platforms 与 ndk 共用同一次网络请求。 */
+  private data class RepositoryVersions(val platforms: List<String>, val ndk: List<String>)
+
   /**
-   * 抓 Google 的仓库索引，解析出可用平台。网络失败返回 null。
+   * 抓 Google 的仓库索引，解析出 platforms 与 NDK 版本。网络失败返回 null。
    *
-   * <p><b>只在必要时调用</b>：`listAvailable()` 会先看 sdkmanager 的结果里有没有
-   * API ≥ 37 的平台，有就不再走这条路——已装新版 cmdline-tools 的设备因此
-   * 不会多一次网络请求（见调用处注释）。
+   * <p><b>只在必要时调用</b>：`listAvailable()` 会先看 sdkmanager 的结果有没有
+   * 缺新版（platforms 缺 API≥37 / ndk 缺 31），不缺就不走这条路——已装新版
+   * cmdline-tools 的设备因此不会多一次网络请求（见调用处注释）。
    *
    * <p><b>超时 15s</b>：这个请求在 UI 线程的协程里跑（`loadAvailable`），
    * 国内网络下 dl.google.com 可能很慢；设短一点让失败尽快发生、回退到 sdkmanager。
    */
-  private fun fetchPlatformsFromRepository(): List<String>? {
+  private fun fetchFromRepository(): RepositoryVersions? {
     return try {
       val url = java.net.URL(REPOSITORY_XML_URL)
       val conn =
@@ -313,9 +330,10 @@ class SdkManagerInstaller {
           return null
         }
         val text = conn.inputStream.bufferedReader().use { it.readText() }
-        val parsed = parseRepositoryXml(text)
-        Log.d(TAG, "repository xml -> ${parsed.size} platforms, latest=${parsed.lastOrNull()}")
-        parsed
+        val platforms = parseRepositoryXml(text)
+        val ndk = parseNdkVersionsFromRepositoryXml(text)
+        Log.d(TAG, "repository xml -> ${platforms.size} platforms, ${ndk.size} ndk, latest ndk=${ndk.lastOrNull()}")
+        RepositoryVersions(platforms, ndk)
       } finally {
         conn.disconnect()
       }
@@ -583,6 +601,29 @@ internal fun parseRepositoryXml(xml: String): List<String> {
       .findAll(xml)
       .map { it.groupValues[1] }
       .map { it.removePrefix("android-") }
+      .distinct()
+      .sortedWith(versionStringComparator)
+      .toList()
+}
+
+/**
+ * [parseRepositoryXml] 的 NDK 版：从同一份 repository XML 抓全部 NDK 版本。
+ *
+ * <p><b>为什么需要</b>：设备 cmdline-tools 的仓库解析器不认识 r31 起的
+ * `<host-arch>aarch64</host-arch>` 字段——实测 `--list` 只有 `ndk;29.0.14206865`
+ * 一条，30/31-beta1 全部消失（与 platforms 的 minor 版本同类坑，见
+ * [listAvailable] 的注释）。而 r31 是官方第一个 linux-arm64 host 的 NDK，
+ * 恰恰是 ACS 手机场景最需要的，必须从 XML 补。
+ *
+ * <p>不按 host-arch 过滤：`--list` 的既有行为就是不过滤（它列出了 x86 host 的
+ * 29.0.14206865），保持一致；安装时的镜像兜底（`ACS_FALLBACK_COMPONENTS`）
+ * 只对 arm64 设备有包，其他架构点装会失败并如实报错。
+ */
+internal fun parseNdkVersionsFromRepositoryXml(xml: String): List<String> {
+  return Regex("""path="ndk;([0-9]+(?:\.[0-9]+)*)"""")
+      .findAll(xml)
+      .map { it.groupValues[1] }
+      .filterNot { it.contains("rc") }
       .distinct()
       .sortedWith(versionStringComparator)
       .toList()

@@ -166,4 +166,38 @@ public class PlatformPackageParseTest {
     assertTrue(SdkManagerInstallerKt.parseRepositoryXml("").isEmpty());
     assertTrue(SdkManagerInstallerKt.parseRepositoryXml("<html>502 Bad Gateway</html>").isEmpty());
   }
+
+  @Test
+  public void ndkVersionsParsedFromRepositoryXml() {
+    // 设备 cmdline-tools 不认识 r31 的 host-arch 字段，`--list` 列不出 30/31——
+    // NDK 版本必须从同一份 XML 补（fixture 加了真实仓库里的三段）。
+    String xml =
+        "<remotePackage path=\"ndk;29.0.14033849\" />\n"
+            + "<remotePackage path=\"ndk;30.0.16248370\"><host-os>linux</host-os></remotePackage>\n"
+            + "<remotePackage path=\"ndk;31.0.16996043\">"
+            + "<archives><archive><complete><url>android-ndk-r31-beta1-linux-arm64.zip</url></complete>"
+            + "<host-os>linux</host-os><host-arch>aarch64</host-arch></archive></archives>\n"
+            + "</remotePackage>\n";
+    List<String> ndk = SdkManagerInstallerKt.parseNdkVersionsFromRepositoryXml(xml);
+    assertEquals(Arrays.asList("29.0.14033849", "30.0.16248370", "31.0.16996043"), ndk);
+  }
+
+  @Test
+  public void ndkParseDeduplicatesAndIgnoresRc() {
+    // 重复 path 与 rc 预发布都要滤掉，升序去重后输出稳定。
+    String xml =
+        "<remotePackage path=\"ndk;27.3.13750724\" />\n"
+            + "<remotePackage path=\"ndk;27.3.13750724\" />\n"
+            + "<remotePackage path=\"ndk;29.0.13846066rc1\" />\n"
+            + "<remotePackage path=\"ndk;28.2.13676358\" />\n";
+    List<String> ndk = SdkManagerInstallerKt.parseNdkVersionsFromRepositoryXml(xml);
+    assertEquals(Arrays.asList("27.3.13750724", "28.2.13676358"), ndk);
+  }
+
+  @Test
+  public void ndkParseOnFixtureXmlYieldsNdk26() {
+    // 共享 fixture 里有 ndk;26.1.10909125——顺带钉住 platforms 解析不会误吞 ndk。
+    List<String> ndk = SdkManagerInstallerKt.parseNdkVersionsFromRepositoryXml(REPOSITORY_XML);
+    assertEquals(List.of("26.1.10909125"), ndk);
+  }
 }
