@@ -45,7 +45,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -134,7 +133,7 @@ import compose.icons.feathericons.Square
 private val INPUT_BAR_MASK_HEIGHT = 110.dp
 
 /** 输入框高度上下限：超过上限后文本在框内滚动，右上角露出「展开」按钮。与 TextField 的 heightIn 一致。 */
-private val INPUT_FIELD_MIN_HEIGHT = 44.dp
+private val INPUT_FIELD_MIN_HEIGHT = 60.dp
 private val INPUT_FIELD_MAX_HEIGHT = 140.dp
 
 /**
@@ -260,7 +259,7 @@ internal fun ChatInputBar(
     val textMeasurer = rememberTextMeasurer()
     val inputDensity = LocalDensity.current
     var inputFieldWidthPx by remember { mutableStateOf(0) }
-    val inputTextStyle = MaterialTheme.typography.bodyLarge
+    val inputTextStyle = MaterialTheme.typography.bodyMedium
     val inputOverflows = remember(value, inputFieldWidthPx, inputDensity, inputTextStyle) {
         val horizontalPaddingPx = with(inputDensity) { INPUT_FIELD_CONTENT_PADDING.toPx() }
         val contentWidthPx = inputFieldWidthPx - (horizontalPaddingPx * 2).toInt()
@@ -275,10 +274,7 @@ internal fun ChatInputBar(
     }
 
     Surface(
-        // 输入栏底 = 顶栏底（colorScheme.background，已被宿主主题覆盖为侧栏同色的
-        // SurfaceDim）。**不能留 Transparent**：那样会继承面板卡片的 colorSurface
-        // （近白），与顶栏/侧栏的偏灰色调对不上——用户反馈的「输入框纯白」正是这个。
-        color = MaterialTheme.colorScheme.background,
+        color = MaterialTheme.colorScheme.surface,
         modifier = modifier.fillMaxWidth()
     ) {
         val imeInset = rememberImeBottomInset()
@@ -327,7 +323,7 @@ internal fun ChatInputBar(
                     // 授权面板的淡出一直是常驻图层，没有这个问题。
                     .graphicsLayer { alpha = contentAlpha }
                     .padding(horizontal = Spacing.lg)
-                    .padding(bottom = Spacing.md)
+                    .padding(bottom = Spacing.lg)
                     .padding(bottom = imeInset)
             ) {
             if (filteredCommands.isNotEmpty()) {
@@ -387,16 +383,12 @@ internal fun ChatInputBar(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(Radius.lg))
-                    // 卡片底 = 栏底同色系：surface 被宿主覆盖成近白（#FFFBFF）时，
-                    // 卡片浮在 ContainerLow 的灰栏底上会白得刺眼（用户反馈的
-                    // 「输入框纯白」残留）。改用 surfaceContainer 系（主题未覆盖时
-                    // 回退栏底同色），与栏底的区分交给 1px 描边，不再靠白底。
+                    .clip(RoundedCornerShape(22.dp))
                     .background(MaterialTheme.colorScheme.surfaceContainerLow)
                     .border(
                         1.dp,
-                        MaterialTheme.colorScheme.outlineVariant,
-                        RoundedCornerShape(Radius.lg)
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f),
+                        RoundedCornerShape(22.dp)
                     )
                     .padding(horizontal = Spacing.sm, vertical = Spacing.xs)
             ) {
@@ -479,9 +471,11 @@ internal fun ChatInputBar(
                             .onSizeChanged { inputFieldWidthPx = it.width }
                             .focusRequester(focusRequester),
                         visualTransformation = referenceStyle,
+                        textStyle = inputTextStyle,
                         placeholder = {
                             Text(
                                 stringResource(if (isBusy) R.string.chat_queue_hint else R.string.chat_input_placeholder),
+                                style = inputTextStyle,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         },
@@ -522,11 +516,11 @@ internal fun ChatInputBar(
                 }
 
                 // 两组作为整体排版：空间不足时明确分成两行，不把单个控件挤到下一行。
-                val modeLabel = stringResource(currentMode.labelRes())
-                val reasoningLabel = stringResource(com.tom.rv2ide.R.string.acs_composer_reasoning,
-                    stringResource(reasoningEffort.labelRes()))
+                val modeLabel = currentMode.chipLabel
+                val reasoningLabel = reasoningEffort.chipLabel.uppercase(java.util.Locale.ROOT)
                 val controls: @Composable () -> Unit = {
                     ModeSelector(currentMode, modeLabel, onToggleMode)
+                    Spacer(Modifier.width(Spacing.xs))
                     ReasoningEffortSelector(
                         effort = reasoningEffort,
                         label = reasoningLabel,
@@ -535,9 +529,11 @@ internal fun ChatInputBar(
                         enabled = !isBusy,
                     )
                 }
-                val actions: @Composable () -> Unit = {
+                val attachment: @Composable () -> Unit = {
                     UploadIconButton(!isBusy, FeatherIcons.Plus, stringResource(R.string.chat_add_attachment),
                         onClick = { showAttachmentSheet = true })
+                }
+                val actions: @Composable () -> Unit = {
                     IconButton(
                         onClick = { onContextUsageClick?.invoke() },
                         enabled = onContextUsageClick != null,
@@ -567,25 +563,28 @@ internal fun ChatInputBar(
                     }
                     SendButton(canSend, hasContent, isBusy, canForceStop, onSend, onStop, onForceStop)
                 }
-                val toolbarStyle = MaterialTheme.typography.labelMedium
+                val toolbarStyle = MaterialTheme.typography.labelSmall
                 val selectorWidth = with(LocalDensity.current) {
-                    val modeWidth = textMeasurer.measure(modeLabel, toolbarStyle.copy(fontWeight = FontWeight.Bold)).size.width.toDp()
+                    val modeWidth = textMeasurer.measure(modeLabel, toolbarStyle).size.width.toDp()
                     val reasoningWidth = textMeasurer.measure(reasoningLabel, toolbarStyle).size.width.toDp()
-                    // 两个选择器各有水平内边距、下拉箭头和箭头前留白。
-                    (modeWidth + ComposerSelectorHorizontalPadding * 2 + ComposerSelectorChevronGap + 12.dp).coerceAtLeast(48.dp) +
-                        (reasoningWidth + ComposerSelectorHorizontalPadding * 2 + ComposerSelectorChevronGap + 12.dp).coerceAtLeast(48.dp)
+                    (modeWidth + ComposerSelectorHorizontalPadding * 2).coerceAtLeast(48.dp) +
+                        (reasoningWidth + ComposerSelectorHorizontalPadding * 2).coerceAtLeast(48.dp) + Spacing.xs
                 }
                 BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = Spacing.xs, vertical = Spacing.xs)) {
                     val actionWidth = TOOLBAR_ACTION_SLOT * 4
                     val splitRows = maxWidth < selectorWidth + actionWidth
                     if (splitRows) {
                         Column {
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) { controls() }
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                attachment()
+                                controls()
+                            }
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End,
                                 verticalAlignment = Alignment.CenterVertically) { actions() }
                         }
                     } else {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            attachment()
                             controls()
                             Spacer(Modifier.weight(1f))
                             actions()
@@ -890,7 +889,7 @@ internal fun SendButton(
                 ),
         contentAlignment = Alignment.Center,
     ) {
-        Box(Modifier.size(36.dp).clip(CircleShape).background(buttonColor), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(36.dp).clip(RoundedCornerShape(Radius.mdLarge)).background(buttonColor), contentAlignment = Alignment.Center) {
             if (showStop) {
                 Icon(
                     FeatherIcons.Square,

@@ -18,14 +18,18 @@
 package com.tom.rv2ide.activities
 
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.text.TextUtils
 import android.widget.FrameLayout
 import android.view.View
+import android.view.WindowManager
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.viewModels
 import androidx.core.graphics.Insets
 import androidx.core.view.isVisible
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.transition.TransitionManager
 import androidx.transition.doOnEnd
 import com.google.android.material.transition.MaterialSharedAxis
@@ -56,6 +60,7 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 
   private lateinit var tomIDEUpdater: TomIDEUpdater
   private val viewModel by viewModels<MainViewModel>()
+  private var defaultSoftInputMode = 0
   private var _binding: ActivityMainBinding? = null
 
   private val onBackPressedCallback =
@@ -94,6 +99,14 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    // Android 10 缓存窗口创建时的模式；UNSPECIFIED 会在页面显隐后重算成 pan。
+    defaultSoftInputMode = window.attributes.softInputMode.let { mode ->
+      if ((mode and WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST) ==
+          WindowManager.LayoutParams.SOFT_INPUT_ADJUST_UNSPECIFIED) {
+        mode or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+      } else mode
+    }
+    window.setSoftInputMode(defaultSoftInputMode)
     tomIDEUpdater = TomIDEUpdater(this)
     // 主页已有小栈入口，悬浮窗在页面可见时让位，避免遮住工具和最近项目。
     com.tom.rv2ide.services.AssistantOverlayService.suppressWhileStarted(this, "main-workspace")
@@ -162,9 +175,35 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 
   override fun onApplySystemBarInsets(insets: Insets) {
     systemBarInsets = insets
-    _binding?.fragmentContainersParent?.setPadding(insets.left,
-        if (viewModel.currentScreen.value == SCREEN_AI) insets.top else 0,
-        insets.right, insets.bottom)
+    val assistantVisible = viewModel.currentScreen.value == SCREEN_AI
+    _binding?.fragmentContainersParent?.setPadding(if (assistantVisible) 0 else insets.left,
+        0, if (assistantVisible) 0 else insets.right, if (assistantVisible) 0 else insets.bottom)
+  }
+
+  override fun onWindowFocusChanged(hasFocus: Boolean) {
+    super.onWindowFocusChanged(hasFocus)
+    if (hasFocus) updateAssistantWindow()
+  }
+
+  private fun updateAssistantWindow() {
+    val assistantVisible = viewModel.currentScreen.value == SCREEN_AI
+    // adjustPan 只保证输入文本可见，会把同卡片的操作行留在键盘下面。
+    val adjust = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
+        WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING else WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+    window.setSoftInputMode(if (assistantVisible)
+        (defaultSoftInputMode and WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST.inv()) or adjust
+        else defaultSoftInputMode)
+    WindowInsetsControllerCompat(window, window.decorView).apply {
+      systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+      if (assistantVisible) hide(WindowInsetsCompat.Type.navigationBars())
+      else show(WindowInsetsCompat.Type.navigationBars())
+    }
+    if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.Q) {
+      val flags = View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+      @Suppress("DEPRECATION")
+      window.decorView.systemUiVisibility = if (assistantVisible) window.decorView.systemUiVisibility or flags
+          else window.decorView.systemUiVisibility and flags.inv()
+    }
   }
 
   private fun onScreenChanged(screen: Int?) {
@@ -221,6 +260,7 @@ class MainActivity : EdgeToEdgeIDEActivity() {
         )) {
       fragment.isVisible = fragment == currentFragment
     }
+    updateAssistantWindow()
   }
 
   override fun bindLayout(): View {

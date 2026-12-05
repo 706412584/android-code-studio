@@ -81,11 +81,6 @@
         tools:text="已完成 · 3 轮 · 4 次工具调用"
         tools:visibility="visible" />
 
-      <View
-        android:layout_width="match_parent"
-        android:layout_height="1dp"
-        android:background="?attr/colorOutline" />
-
       <!-- 对话区 -->
       <FrameLayout
         android:layout_width="match_parent"

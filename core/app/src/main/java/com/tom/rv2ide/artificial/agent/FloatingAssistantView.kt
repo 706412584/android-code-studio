@@ -29,6 +29,8 @@ import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.view.isVisible
 import com.google.android.material.color.MaterialColors
 import androidx.lifecycle.LifecycleCoroutineScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import com.tom.rv2ide.artificial.agent.compose.components.independent.ModelSelector
@@ -799,6 +801,7 @@ class FloatingAssistantView(
   }
 
   /** 把两个视图挂到父容器上。父容器应是 `FrameLayout`（FAB 靠 gravity 定位）。 */
+  @OptIn(ExperimentalLayoutApi::class)
   fun attach() {
     // INLINE/EMBEDDED 是页面本身，没有可收起的宿主：不挂 FAB，也不装拖拽。
     // 其余形态照旧挂 FAB 并装拖拽，行为不变。
@@ -812,6 +815,11 @@ class FloatingAssistantView(
             bottomMargin = dp(16) + defaultBottomOffsetPx
           }
       parent.addView(fabBinding.root)
+    }
+    // 多个 ComposeView 共用窗口 insets，任一根消费后会截断 Android 10 的兄弟分发。
+    listOf(binding.assistantHeaderCompose, binding.assistantInputBarCompose,
+        binding.assistantToolStatusBarCompose, binding.assistantDrawerCompose).forEach {
+      it.consumeWindowInsets = false
     }
     parent.addView(binding.assistantOverlay)
     // 面板触摸即「用户在看」：完成通知的 6s 宽限以此刷新（observe 语义，不消费事件）。
@@ -1462,12 +1470,9 @@ class FloatingAssistantView(
     // acquire，把一个已销毁的视图登记成槽位主人。保留引用只让迟到的写入落回同一份状态。
   }
 
-  /**
-   * 在全屏与「常态」之间切换。
-   *
-   * <p>常态是宿主的初始形态（主页 SIDEBAR、编辑器 DOCKED），不是写死的 SIDEBAR：
-   * 编辑器里退出全屏必须回到贴边形态，回到浮层会让面板又变成盖在代码上的卡片。
-   */
+  /** 仅显式点击主页助手的收起按钮时调用；生命周期隐藏面板不触发导航。 */
+  var onCollapseToHome: (() -> Unit)? = null
+
   /**
    * 拉起沉浸式全屏 Activity（真全屏）。
    *
@@ -4023,15 +4028,13 @@ class FloatingAssistantView(
             onNavigateToTerminal = openTerminal,
             connectionState = null,
             showMenuButton = true,
-            // 图标与描述表达「点击会做什么」，三态由宿主决定：
-            // - 应用外悬浮（OverlayHost）：折叠回 FAB，**不是**全屏（缩小图标）
-            // - 真全屏（Mode.FULLSCREEN）：退出全屏（缩小图标）
-            // - 其余（编辑器/侧栏/内联页）：进入真全屏（放大图标）
+            // 主页内联页直接收起回主页；编辑器仍保留进入独立全屏的入口。
             toggleMode =
                 when {
                   host is com.tom.rv2ide.artificial.agent.host.OverlayHost ->
                       HeaderToggleMode.COLLAPSE_TO_FAB
                   mode == Mode.FULLSCREEN -> HeaderToggleMode.EXIT_FULLSCREEN
+                  onCollapseToHome != null -> HeaderToggleMode.COLLAPSE_TO_HOME
                   else -> HeaderToggleMode.ENTER_FULLSCREEN
                 },
             // 面板拖动：只有应用外悬浮窗需要（它是独立系统窗口，能拖到任意位置）。
@@ -4041,10 +4044,9 @@ class FloatingAssistantView(
                   { dx, dy -> host.onOverlayPanelDrag(dx.toInt(), dy.toInt()) }
                 } else null,
             onToggle = {
-              if (mode == Mode.FULLSCREEN) {
-                // 全屏里「最小化」= 退出这个独立窗口，回到编辑器。
-                // 用 finish 而不是 close()：宿主是 AssistantFullscreenActivity，
-                // 它的 onClosed 已接 finish（见 bindLayout），close() 会走到同一条路。
+              if (onCollapseToHome != null) {
+                onCollapseToHome?.invoke()
+              } else if (mode == Mode.FULLSCREEN) {
                 close()
               } else if (host is com.tom.rv2ide.artificial.agent.host.OverlayHost) {
                 // 应用外悬浮：**禁用真全屏**。悬浮窗点全屏会拉起
@@ -4732,6 +4734,7 @@ class FloatingAssistantView(
    * <p>XML 列表是隐藏而非移除：ConversationListAdapter 与滚动位置等都挂在它上面，移除后
    * 再切回来要全部重建；隐藏则两条路径随时可切。
    */
+  @OptIn(ExperimentalLayoutApi::class)
   private fun installComposePanel() {
     val container = binding.assistantMessages.parent as? android.view.ViewGroup ?: return
     val state = com.tom.rv2ide.artificial.agent.compose.AssistantMessageState(adapter)
@@ -4798,6 +4801,7 @@ class FloatingAssistantView(
               )
             },
         )
+    panel.view.consumeWindowInsets = false
     // 消息区放在跳底按钮下方；Compose 空态已在列表内，不再叠加 XML 提示。
     container.addView(
         panel.view,

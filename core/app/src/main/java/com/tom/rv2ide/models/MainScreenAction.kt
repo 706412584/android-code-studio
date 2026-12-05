@@ -77,7 +77,7 @@ constructor(
         val docs = MainScreenAction(ACTION_DOCS, R.string.btn_docs, R.drawable.ic_docs)
 
         val assistant = MainScreenAction(
-            ACTION_ASSISTANT, R.string.ai_assistant_title, com.tom.rv2ide.R.drawable.ic_robot)
+            ACTION_ASSISTANT, R.string.ai_assistant_title, com.tom.rv2ide.R.drawable.ic_ai_agent)
 
         Collections.addAll(
             this,

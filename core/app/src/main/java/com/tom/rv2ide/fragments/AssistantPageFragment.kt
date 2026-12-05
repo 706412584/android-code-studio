@@ -72,6 +72,9 @@ class AssistantPageFragment : Fragment() {
         FloatingAssistantView.Mode.INLINE,
         viewModel.assistantOrchestrator,
     ).also {
+      it.onCollapseToHome = {
+        viewModel.setScreen(MainViewModel.SCREEN_MAIN, back = true)
+      }
       it.attach()
       it.setWorkspace(currentWorkspace())
       it.workspaceProvider = { currentWorkspace() }

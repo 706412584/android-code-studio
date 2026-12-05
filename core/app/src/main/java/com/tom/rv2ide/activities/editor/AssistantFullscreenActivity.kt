@@ -21,7 +21,9 @@ import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.view.View
+import android.view.WindowManager
 import android.widget.FrameLayout
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.core.graphics.Insets
 import androidx.core.view.WindowCompat
@@ -40,7 +42,7 @@ import com.tom.rv2ide.utils.resolveAttr
 import java.io.File
 
 /**
- * AI 助手的**真全屏**宿主：一个独立 Activity，沉浸式隐藏系统栏。
+ * AI 助手的独立全屏宿主：隐藏底部导航栏，保留状态栏。
  *
  * <p><b>与 [FloatingAssistantView.Mode.FULLSCREEN] 的区别（两个「全屏」不是一回事）</b>：
  *
@@ -48,8 +50,8 @@ import java.io.File
  *   <li>[FloatingAssistantView.Mode.FULLSCREEN] 只是把助手面板在**宿主 parent 内**撑满——
  *       它仍然活在一个带系统栏、带编辑器工具栏、带底部 bottom sheet 的窗口里，
  *       面板只是「窗口内最大化」。「全屏」是相对同一个窗口里的其他控件而言的。
- *   <li>本 Activity 是**独立窗口 + 隐藏系统栏**：状态栏与导航栏整体消失，
- *       助手占据整块屏幕，背后没有编辑器、没有工具栏。这是真正的沉浸式。
+ *   <li>本 Activity 使用独立窗口，背后没有编辑器和工具栏；底部导航键隐藏，
+ *       状态栏保留，顶栏通过 statusBarsPadding 避让。
  * </ul>
  *
  * <p>两者并不冲突：本 Activity 内部仍然用 [FloatingAssistantView.Mode.FULLSCREEN]
@@ -68,18 +70,31 @@ class AssistantFullscreenActivity : EdgeToEdgeIDEActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+      override fun handleOnBackPressed() {
+        if (assistant?.dismissConversationPanel() == true) return
+        isEnabled = false
+        try {
+          onBackPressedDispatcher.onBackPressed()
+        } finally {
+          isEnabled = true
+        }
+      }
+    })
     com.tom.rv2ide.services.AssistantOverlayService.suppressWhileStarted(this, "assistant-fullscreen")
     // 内容延伸到系统栏区域；否则系统栏即使隐藏，布局里也会保留一块黑边。
     // 与 BaseEditorActivity 里同一处调用（`WindowCompat.setDecorFitsSystemWindows`）。
     enableEdgeToEdge()
     WindowCompat.setDecorFitsSystemWindows(window, false)
+    window.setSoftInputMode(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
+        WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING else WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
     // 透明化系统栏背景：隐藏过程中或用户上滑临时唤出时，不会出现一条突兀的色带。
     window.statusBarColor = Color.TRANSPARENT
     window.navigationBarColor = Color.TRANSPARENT
   }
 
   /**
-   * 沉浸式 API 调用点：在 decor view 附加到窗口、拿到系统栏 insets 时隐藏系统栏。
+   * decor view 附加到窗口后隐藏导航栏；状态栏由 Compose 顶栏避让。
    *
    * <p><b>为什么在这里而不是 onCreate</b>：`WindowInsetsControllerCompat` 需要一个已经
    * 附加到窗口的 decor view；基类通过 `decorView.doOnAttach { onApplySystemBarInsets(...) }`
@@ -87,21 +102,20 @@ class AssistantFullscreenActivity : EdgeToEdgeIDEActivity() {
    *
    * <p>两处调用缺一不可：
    * <ol>
-   *   <li>`hide(WindowInsetsCompat.Type.systemBars())` —— 隐藏状态栏 + 导航栏。
+   *   <li>`hide(WindowInsetsCompat.Type.navigationBars())` —— 只隐藏底部导航栏。
    *   <li>`systemBarsBehavior = BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE` —— 用户从屏幕边缘
    *       上滑时可临时唤出系统栏（半透明覆盖在内容上，几秒后自动再隐藏）。不设它的话，
    *       系统栏一旦隐藏就只能靠程序再调 `show()` 才能出来，用户无法返回。
    * </ol>
    *
-   * <p><b>刻意不设置任何 padding</b>：全屏助手的意图就是占满整块屏幕、不避让系统栏。
-   * 基类默认会按 insets 给 decorView 加边距，那是给「系统栏可见」的界面用的。
+   * <p>不再给容器加 padding，避免与 Compose 顶栏的状态栏避让重复。
    */
   override fun onApplySystemBarInsets(insets: Insets) {
-    hideSystemBars()
+    hideNavigationBar()
   }
 
   /**
-   * 再次隐藏系统栏。
+   * 焦点恢复时重新隐藏导航栏，避免系统在弹层关闭后将它恢复。
    *
    * <p><b>为什么不止 `onApplySystemBarInsets` 一处</b>：那个钩子只在 decor view 附加到窗口时
    * 触发一次，而系统会在窗口获得焦点时**重置**系统栏可见性——结果是隐藏请求被吞掉，
@@ -115,13 +129,14 @@ class AssistantFullscreenActivity : EdgeToEdgeIDEActivity() {
   override fun onWindowFocusChanged(hasFocus: Boolean) {
     super.onWindowFocusChanged(hasFocus)
     if (hasFocus) {
-      hideSystemBars()
+      hideNavigationBar()
     }
   }
 
-  private fun hideSystemBars() {
+  private fun hideNavigationBar() {
     WindowInsetsControllerCompat(window, window.decorView).apply {
-      hide(WindowInsetsCompat.Type.systemBars())
+      show(WindowInsetsCompat.Type.statusBars())
+      hide(WindowInsetsCompat.Type.navigationBars())
       systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
     }
     // Android 10 及以下补一份系统 UI 标志位。
@@ -133,12 +148,12 @@ class AssistantFullscreenActivity : EdgeToEdgeIDEActivity() {
     if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.Q) {
       @Suppress("DEPRECATION")
       window.decorView.systemUiVisibility =
-          (View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+          (window.decorView.systemUiVisibility
+              or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
               or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
               or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
               or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-              or View.SYSTEM_UI_FLAG_FULLSCREEN
-              or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY)
+              or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY) and View.SYSTEM_UI_FLAG_FULLSCREEN.inv()
     }
   }
 

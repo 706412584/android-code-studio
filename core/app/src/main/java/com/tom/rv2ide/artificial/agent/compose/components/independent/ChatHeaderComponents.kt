@@ -26,6 +26,7 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -121,6 +122,9 @@ internal enum class HeaderToggleMode {
     /** 已在真全屏、点击退出（缩小图标）。 */
     EXIT_FULLSCREEN,
 
+    /** 主页内联助手：点击收起并返回主页（缩小图标）。 */
+    COLLAPSE_TO_HOME,
+
     /**
      * 应用外悬浮窗：点击折叠回 FAB 图标，不是进入全屏。
      *
@@ -184,15 +188,20 @@ internal fun ChatHeader(
         "readonly" -> R.string.ai_assistant_permission_readonly
         else -> R.string.ai_assistant_permission_confirm
     })
-    Surface(color = MaterialTheme.colorScheme.background) {
-        // 侧栏和系统悬浮窗的定位已由宿主处理；只有沉浸式 Activity 需要处理状态栏。
-        Column(if (toggleMode == HeaderToggleMode.EXIT_FULLSCREEN) Modifier.statusBarsPadding() else Modifier) {
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
+    Surface(color = MaterialTheme.colorScheme.surface) {
+        // 主页助手与独立全屏都延伸到状态栏；编辑器侧栏和系统悬浮窗由宿主定位。
+        Column(if (toggleMode == HeaderToggleMode.EXIT_FULLSCREEN || toggleMode == HeaderToggleMode.COLLAPSE_TO_HOME)
+            Modifier.statusBarsPadding() else Modifier) {
+            BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = Spacing.md, vertical = Spacing.sm)) {
                 // 看面板本身而非屏幕：平板上的窄侧栏也应收起工具。
                 val compact = maxWidth < 480.dp
                 var showTools by remember(compact, workspacePath) { mutableStateOf(false) }
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.xs, vertical = Spacing.xs),
+                    modifier = Modifier.fillMaxWidth()
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f), RoundedCornerShape(20.dp))
+                        .padding(horizontal = Spacing.xs, vertical = Spacing.sm),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (showMenuButton) {
@@ -224,7 +233,8 @@ internal fun ChatHeader(
                     HeaderIconButton(FeatherIcons.MoreHorizontal, optionsLabel, { showTools = true })
                     if (toggleMode != HeaderToggleMode.HIDDEN && onToggle != null) {
                         val label = when (toggleMode) {
-                            HeaderToggleMode.EXIT_FULLSCREEN -> R.string.ai_assistant_minimize
+                            HeaderToggleMode.EXIT_FULLSCREEN -> AppR.string.assistant_exit_fullscreen
+                            HeaderToggleMode.COLLAPSE_TO_HOME -> R.string.ai_assistant_minimize
                             HeaderToggleMode.COLLAPSE_TO_FAB -> R.string.ai_assistant_collapse
                             else -> R.string.ai_assistant_fullscreen
                         }

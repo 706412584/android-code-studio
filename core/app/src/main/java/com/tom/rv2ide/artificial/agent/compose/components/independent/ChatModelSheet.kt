@@ -22,6 +22,7 @@
 package com.tom.rv2ide.artificial.agent.compose.components.independent
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -37,7 +38,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.sizeIn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -134,37 +134,33 @@ internal fun ModelSelector(
 
 // 选择器的横向留白要克制：单行工具栏要同时装下两个选择器和 4 个操作键，
 // 而 354dp 宽的屏上整行只有约 304dp 可用，留白一放宽就会溢出成两行。
-internal val ComposerSelectorHorizontalPadding = 4.dp
-internal val ComposerSelectorChevronGap = 2.dp
+internal val ComposerSelectorHorizontalPadding = 8.dp
 
 @Composable
 internal fun ModeSelector(mode: AgentMode, label: String, onChange: (AgentMode) -> Unit) {
     var showSheet by remember { mutableStateOf(false) }
-    val color = when (mode) {
-        AgentMode.PLAN -> MaterialTheme.colorScheme.primaryContainer
-        AgentMode.AUTO -> MaterialTheme.colorScheme.error
-        AgentMode.BUILD -> MaterialTheme.semanticColors.success
-    }
-    val textColor = when (mode) {
-        AgentMode.PLAN -> MaterialTheme.colorScheme.onPrimaryContainer
-        AgentMode.AUTO -> MaterialTheme.colorScheme.onError
-        AgentMode.BUILD -> MaterialTheme.semanticColors.onSuccess
+    val colors = MaterialTheme.semanticColors
+    val (containerColor, tint) = when (mode) {
+        AgentMode.BUILD -> colors.infoContainer to colors.onInfoContainer
+        AgentMode.PLAN -> colors.warningContainer to colors.onWarningContainer
+        AgentMode.AUTO -> colors.successContainer to colors.onSuccessContainer
     }
     val description = stringResource(when (mode) {
         AgentMode.BUILD -> com.tom.rv2ide.R.string.acs_ui_assistant_build
         AgentMode.PLAN -> com.tom.rv2ide.R.string.acs_ui_assistant_plan
         AgentMode.AUTO -> com.tom.rv2ide.R.string.acs_ui_assistant_auto
     })
-    Box(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-        .clickable { showSheet = true }
-        .semantics { contentDescription = description }, contentAlignment = Alignment.Center) {
-        Row(Modifier.background(color, CircleShape).padding(horizontal = ComposerSelectorHorizontalPadding, vertical = Spacing.xs),
-            verticalAlignment = Alignment.CenterVertically) {
-            Text(label, maxLines = 1, color = textColor,
-                style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-            Icon(FeatherIcons.ChevronDown, contentDescription = null, tint = textColor,
-                modifier = Modifier.padding(start = ComposerSelectorChevronGap).size(12.dp))
-        }
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+            .clip(RoundedCornerShape(Radius.pill))
+            .clickable { showSheet = true }
+            .semantics { contentDescription = description }
+    ) {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = tint, maxLines = 1,
+            modifier = Modifier.background(containerColor, RoundedCornerShape(Radius.pill))
+                .border(1.dp, tint.copy(alpha = 0.2f), RoundedCornerShape(Radius.pill))
+                .padding(horizontal = ComposerSelectorHorizontalPadding, vertical = Spacing.sm))
     }
     if (showSheet) {
         ComposerChoiceSheet(stringResource(R.string.ai_agent_chat_mode_title), { showSheet = false }) {
@@ -199,18 +195,18 @@ internal fun ReasoningEffortSelector(
     var showSheet by remember { mutableStateOf(false) }
     Box {
         val description = stringResource(com.tom.rv2ide.R.string.acs_ui_assistant_reasoning, stringResource(effort.labelRes()))
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
+        Box(
+            contentAlignment = Alignment.Center,
             modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                .clip(RoundedCornerShape(Radius.sm))
+                .clip(RoundedCornerShape(Radius.pill))
                 .clickable(enabled = enabled) { showSheet = true }
                 .semantics { contentDescription = description }
-                .padding(horizontal = ComposerSelectorHorizontalPadding)
         ) {
             val tint = if (enabled) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
-            Text(label, style = MaterialTheme.typography.labelMedium, color = tint, maxLines = 1)
-            Icon(FeatherIcons.ChevronDown, contentDescription = null,
-                modifier = Modifier.padding(start = ComposerSelectorChevronGap).size(12.dp), tint = tint)
+            Text(label, style = MaterialTheme.typography.labelSmall, color = tint, maxLines = 1,
+                modifier = Modifier.background(MaterialTheme.colorScheme.surface, RoundedCornerShape(Radius.pill))
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f), RoundedCornerShape(Radius.pill))
+                    .padding(horizontal = ComposerSelectorHorizontalPadding, vertical = Spacing.sm))
         }
     }
 
