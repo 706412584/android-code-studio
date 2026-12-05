@@ -190,7 +190,6 @@ internal fun ChatHeader(
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 // 看面板本身而非屏幕：平板上的窄侧栏也应收起工具。
                 val compact = maxWidth < 480.dp
-                val overflowNewChat = maxWidth < 360.dp || (onHeaderDrag != null && compact)
                 var showTools by remember(compact, workspacePath) { mutableStateOf(false) }
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.xs, vertical = Spacing.xs),
@@ -217,32 +216,12 @@ internal fun ChatHeader(
                                 .background(MaterialTheme.colorScheme.outlineVariant, CircleShape))
                         }
                     }
-                    if (!overflowNewChat) {
-                        HeaderIconButton(FeatherIcons.Plus, stringResource(R.string.chat_new_session), onNewChat, emphasized = true)
-                    }
                     if (!compact) {
                         onNavigateToGit?.let { HeaderIconButton(FeatherIcons.GitBranch, stringResource(R.string.chat_open_git), it) }
                         onNavigateToTerminal?.let { HeaderIconButton(FeatherIcons.Terminal, stringResource(R.string.chat_open_terminal), it) }
                     }
                     val optionsLabel = stringResource(AppR.string.assistant_header_more_permission, permissionLabel)
-                    val automatic = permissionMode == "auto"
-                    IconButton(onClick = { showTools = true },
-                        modifier = Modifier.size(BUTTON_SIZE).semantics { contentDescription = optionsLabel }) {
-                        Column(
-                            Modifier.clip(RoundedCornerShape(Radius.sm))
-                                .background(if (automatic) MaterialTheme.colorScheme.errorContainer else androidx.compose.ui.graphics.Color.Transparent)
-                                .padding(horizontal = Spacing.xs),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            val tint = if (automatic) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant
-                            Icon(FeatherIcons.MoreHorizontal, contentDescription = null, modifier = Modifier.size(18.dp), tint = tint)
-                            Text(stringResource(when (permissionMode) {
-                                "auto" -> AppR.string.assistant_permission_auto_short
-                                "readonly" -> AppR.string.assistant_permission_readonly_short
-                                else -> AppR.string.assistant_permission_confirm_short
-                            }), style = MaterialTheme.typography.labelSmall, color = tint, maxLines = 1)
-                        }
-                    }
+                    HeaderIconButton(FeatherIcons.MoreHorizontal, optionsLabel, { showTools = true })
                     if (toggleMode != HeaderToggleMode.HIDDEN && onToggle != null) {
                         val label = when (toggleMode) {
                             HeaderToggleMode.EXIT_FULLSCREEN -> R.string.ai_assistant_minimize
@@ -257,7 +236,7 @@ internal fun ChatHeader(
                     HeaderToolsSheet(
                         workspaceTitle = workspaceTitle,
                         workspacePath = workspacePath,
-                        onNewChat = onNewChat.takeIf { overflowNewChat },
+                        onNewChat = onNewChat,
                         onGit = onNavigateToGit.takeIf { compact },
                         onTerminal = onNavigateToTerminal.takeIf { compact },
                         onSettings = onOpenSettings,
@@ -295,7 +274,7 @@ internal fun ChatHeader(
 private fun HeaderToolsSheet(
     workspaceTitle: String,
     workspacePath: String?,
-    onNewChat: (() -> Unit)?,
+    onNewChat: () -> Unit,
     onGit: (() -> Unit)?,
     onTerminal: (() -> Unit)?,
     onSettings: () -> Unit,
@@ -363,15 +342,10 @@ private fun HeaderIconButton(
     contentDescription: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    emphasized: Boolean = false,
 ) {
     IconButton(onClick = onClick, modifier = modifier.size(BUTTON_SIZE)) {
-        Box(modifier = if (emphasized) Modifier.size(32.dp)
-            .background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(Radius.md)) else Modifier,
-            contentAlignment = Alignment.Center) {
-            Icon(icon, contentDescription, modifier = Modifier.size(20.dp),
-                tint = if (emphasized) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+        Icon(icon, contentDescription, modifier = Modifier.size(20.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
