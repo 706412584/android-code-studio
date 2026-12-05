@@ -41,16 +41,36 @@ public class PythonMirrorTest {
   }
 
   @Test
-  public void closureIsFiveDebsInDependencyOrder() throws Exception {
-    // 闭包经 readelf NEEDED 扫描与设备 soname 比对定下：3 个缺库 + 本体 + wheels。
+  public void closureIsEightDebsInDependencyOrder() throws Exception {
+    // 闭包由 NEEDED 扫描 + 黑鲨实机验证共同定下（声明依赖与符号级 ABI 是扫描
+    // 覆盖不到的两个维度）：5 个缺库 + ui-libs + 本体 + wheels。
     // 顺序是 dpkg 解包顺序：库必须先于 python 本体。
     List<Object> pkgs = packages();
-    assertEquals(5, pkgs.size());
+    assertEquals(8, pkgs.size());
     assertEquals("libandroid-posix-semaphore", PythonMirror.debName((String) field(pkgs.get(0), "fileName")));
-    assertEquals("gdbm", PythonMirror.debName((String) field(pkgs.get(1), "fileName")));
-    assertEquals("ncurses", PythonMirror.debName((String) field(pkgs.get(2), "fileName")));
-    assertEquals("python", PythonMirror.debName((String) field(pkgs.get(3), "fileName")));
-    assertEquals("python-ensurepip-wheels", PythonMirror.debName((String) field(pkgs.get(4), "fileName")));
+    assertEquals("libcrypt", PythonMirror.debName((String) field(pkgs.get(1), "fileName")));
+    assertEquals("libexpat", PythonMirror.debName((String) field(pkgs.get(2), "fileName")));
+    assertEquals("gdbm", PythonMirror.debName((String) field(pkgs.get(3), "fileName")));
+    assertEquals("ncurses", PythonMirror.debName((String) field(pkgs.get(4), "fileName")));
+    assertEquals("ncurses-ui-libs", PythonMirror.debName((String) field(pkgs.get(5), "fileName")));
+    assertEquals("python", PythonMirror.debName((String) field(pkgs.get(6), "fileName")));
+    assertEquals("python-ensurepip-wheels", PythonMirror.debName((String) field(pkgs.get(7), "fileName")));
+  }
+
+  @Test
+  public void libexpatCheckIsVersionBasedNotPackageBased() throws Exception {
+    // pyexpat 需要 2.8+ 的 XML_SetHashSalt16Bytes；设备 2.7.1 同包名，按包名
+    // 跳过会让 pip 整链瘫。第 3 个 deb 的判装必须按版本（>=2.8），不能 isDpkgInstalled。
+    Object libexpatDeb = packages().get(2);
+    assertTrue(((String) field(libexpatDeb, "fileName")).startsWith("libexpat"));
+    // 判装函数存在且为 libexpat 专用版本判读——通过反射确认 KDoc 提到的语义仍在。
+    // Kotlin object 的成员方法非 static：必须传 INSTANCE。
+    java.lang.reflect.Method m =
+        PythonMirror.class.getDeclaredMethod("currentLibexpatVersion");
+    m.setAccessible(true);
+    Object instance = PythonMirror.INSTANCE;
+    // 无 dpkg status 的 JVM 环境（Termux 前缀不存在）必须返回 0f = 「旧到必须升级」
+    assertEquals(0f, (float) (Float) m.invoke(instance), 0.0001f);
   }
 
   @Test

@@ -26,23 +26,26 @@ import java.util.concurrent.TimeUnit
  * （与 JDK 25 同一工作区、同一 `com.tom.rv2ide` 前缀），产出本应用可直接
  * `dpkg -i` 的 deb。消费方：AI 助手的 python 执行能力、模板脚本工具链。
  *
- * <p><b>闭包怎么定的</b>：对 `libpython3.14.so` 与全部 lib-dynload 下的 `.so` 做
- * `readelf -d` NEEDED 扫描，与设备 `$PREFIX/lib` 逐一比对 soname——设备已有
- * 11 个依赖随 bootstrap 就位（zlib/zstd/libffi/libexpat/liblzma/readline/
- * libbz2/openssl/libsqlite/ncursesw/libandroid-support），**缺 4 个**：
- * `libgdbm.so`、`libgdbm_compat.so`（gdbm 包）、`libandroid-posix-semaphore.so`、
- * `libpanelw.so.6`（ncurses 6.6 才有，设备 6.5）。因此镜像只装 5 个 deb：
- * 底层 3 个缺库 + python 本体 + ensurepip wheels（pip）。
+ * <p><b>闭包怎么定的</b>：先对 `libpython3.14.so` 与全部 lib-dynload 下的 `.so` 做
+ * `readelf -d` NEEDED 扫描、与设备 `$PREFIX/lib` 比对 soname；再经黑鲨实机验证
+ * （2026-12-06）补上两个 NEEDED 扫描覆盖不到的维度——dpkg **声明依赖**
+ * （`libcrypt`、`ncurses-ui-libs`：不装则 `dpkg --configure python` 直接拒绝）与
+ * **符号级 ABI**（设备 libexpat 2.7.1 缺 `XML_SetHashSalt16Bytes`，`pyexpat.so`
+ * dlopen 失败 → xmlrpc → distlib → pip 整链瘫，ensurepip 装不上）。最终
+ * **8 个 deb**：5 个缺库（libcrypt/libexpat/gdbm/libandroid-posix-semaphore/
+ * ncurses 6.6）+ ui-libs + python 本体 + ensurepip wheels；其余 10 个依赖
+ * （zlib/zstd/libffi/liblzma/readline/libbz2/openssl/libsqlite/libandroid-support/
+ * ncursesw 等）随 bootstrap 就位且 ABI 兼容。
  *
  * <p><b>ncurses 的坑</b>：文件名含 `+`（`6.6.20260307+really6.5.20250830`），
  * Gitee 上传接口会把 `+` 变空格（libc++ → `libc  ` 同款问题）。镜像登记的是
  * 重命名后的 `-` 版；**deb 内的 Package 名不受影响**（仍是 `ncurses`），dpkg
  * 按包名判「已装」不受文件名影响。
  *
- * <p><b>同包名不同版本的判装</b>：设备的 ncurses 是 6.5（dpkg 可见包名同样是
- * `ncurses`），按包名跳过会漏装 6.6——`libpanelw.so.6` 起不来。与
- * [com.tom.rv2ide.artificial.agent.codegraph.NodeMirror] 的 libicu 同理，
- * ncurses 用**文件级判据**（`libpanelw.so.6` 存在性）。
+ * <p><b>同包名不同版本的判装</b>：ncurses（设备 6.5，文件级判 `libpanelw.so.6`）
+ * 与 libexpat（设备 2.7.1，**按 dpkg 版本 ≥ 2.8 判**——按文件名判不出符号缺失）
+ * 都不能用包名跳过。与 [com.tom.rv2ide.artificial.agent.codegraph.NodeMirror]
+ * 的 libicu 同理。
  *
  * <p><b>为什么用 dpkg 而不是 apt</b>：与 [JdkMirror] 同理由——apt 仍会去连
  * 同一个不可达的自举源；`dpkg -i` 只处理本地文件，依赖闭包已在镜像清单里。
@@ -59,7 +62,7 @@ object PythonMirror {
   /**
    * 按依赖从底层到顶层排列（dpkg 按此顺序解包）。
    *
-   * <p>installedCheck 的判据各不相同，见各条目注释；默认按 dpkg status 判包名。
+   * <p>installedCheck 的判据各不相同，见各条目注释。
    */
   private val PACKAGES =
       listOf(
@@ -68,6 +71,19 @@ object PythonMirror {
           Deb("libandroid-posix-semaphore_0.1-4_aarch64.deb",
               "f13ded38b6b788114828549c7f5595c151599e67e5b661728b0b2aaa2aa3f493") { marker ->
             isDpkgInstalled(marker)
+          },
+          // libcrypt：python deb 的声明依赖（NEEDED 扫描不可见——运行时不被
+          // libpython 直接链接）。不装则 dpkg --configure python 直接拒绝（实机踩过）。
+          Deb("libcrypt_0.2-6_aarch64.deb",
+              "0b41e109cdebfb22fc9371ac260cf3b4c2b464213eb8697a3cd9fad0aed57908") { marker ->
+            isDpkgInstalled(marker)
+          },
+          // libexpat 2.11：**符号级 ABI**——pyexpat.so 引用 `XML_SetHashSalt16Bytes`，
+          // 设备自举源的 2.7.1 没有，dlopen 失败让 xmlrpc→distlib→pip 整链瘫。
+          // 包名判装会跳过旧版，必须按 dpkg 版本 ≥ 2.8 判（同 NodeMirror libicu 的坑）。
+          Deb("libexpat_2.11.0_aarch64.deb",
+              "45f328012daefc9b848fc96a08896dddc557f52de2c72dff0a734f30f3df2e73") { _ ->
+            currentLibexpatVersion() >= 2.8f
           },
           // gdbm：提供 libgdbm.so / libgdbm_compat.so（`_gdbm` 动态模块的 NEEDED）。
           // Depends: readline（设备已有 8.3.1）。按包名判装。
@@ -80,6 +96,12 @@ object PythonMirror {
           Deb("ncurses_6.6.20260307-really6.5.20250830_aarch64.deb",
               "ba37a196e394799dc2d334f35a969db21fdbec6120f35b33774c6e27508f19ca") { _ ->
             File(prefixDir(), "lib/libpanelw.so.6").isFile
+          },
+          // ncurses-ui-libs：ncurses 6.6 的声明依赖（menu/form 库），python 的
+          // 声明依赖链要求它。按包名判装。
+          Deb("ncurses-ui-libs_6.6.20260307-really6.5.20250830_aarch64.deb",
+              "7cb969e220e022753e14e4e469cc0f225d42c2ae443ba7f7f9886ef06f4c555a") { marker ->
+            isDpkgInstalled(marker)
           },
           // python 本体：libpython3.14.so + 解释器 + 标准库。按包名判装。
           Deb("python_3.14.10-1_aarch64.deb",
@@ -164,6 +186,39 @@ object PythonMirror {
   @JvmStatic fun debName(fileName: String): String = fileName.substringBefore("_")
 
   private fun prefixDir(): File = File(TermuxConstants.TERMUX_PREFIX_DIR_PATH)
+
+  /**
+   * 设备已装 libexpat 的版本（dpkg status 里 `Package: libexpat` 的 Version 段，
+   * 如 `2.7.1-1` → 2.7）。
+   *
+   * <p>pyexpat 需要的 `XML_SetHashSalt16Bytes` 在 2.8+ 才有；读不了返回 0f
+   * （代表「旧到必须升级」——宁可多装一次无害的幂等升级）。
+   */
+  private fun currentLibexpatVersion(): Float {
+    val status = File(prefixDir(), "var/lib/dpkg/status")
+    if (!status.isFile) return 0f
+    return try {
+      status
+          .bufferedReader()
+          .lineSequence()
+          .run {
+            var inPkg = false
+            var version = 0f
+            for (line in this) {
+              if (line.startsWith("Package:")) {
+                inPkg = line.substringAfter(':').trim() == "libexpat"
+              } else if (inPkg && line.startsWith("Version:")) {
+                val v = line.substringAfter(':').trim().substringBefore('-').substringBefore('+')
+                version = v.toFloatOrNull() ?: 0f
+                break
+              }
+            }
+            version
+          }
+    } catch (_: Exception) {
+      0f
+    }
+  }
 
   private fun pythonBinary(): File = File(prefixDir(), "bin/python3.14")
 
