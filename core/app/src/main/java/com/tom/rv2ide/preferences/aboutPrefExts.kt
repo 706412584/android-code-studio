@@ -43,6 +43,7 @@ val changelog =
         key = KEY_CHANGELOG,
         title = R.string.pref_changelog,
         summary = R.string.idepref_changelog_summary,
+        icon = R.drawable.ic_history,
     ) {
       // 应用内弹窗展示本版更新内容（不跳转浏览器——国内设备常挂代理，一跳就白屏）。
       TomIDEUpdater(it.context).showChangelogDialog()
@@ -60,6 +61,7 @@ val checkUpdate =
         key = KEY_CHECK_UPDATE,
         title = R.string.pref_check_update,
         summary = R.string.idepref_check_update_summary,
+        icon = com.tom.rv2ide.R.drawable.ic_update,
     ) { preference ->
       TomIDEUpdater(preference.context).checkForUpdatesManually()
       true
@@ -71,6 +73,7 @@ val joinGroup =
         key = KEY_JOIN_GROUP,
         title = R.string.idepref_join_group_title,
         summary = R.string.idepref_join_group_summary,
+        icon = R.drawable.ic_qq,
     ) { preference ->
       openQqGroup(preference.context)
       true
@@ -80,6 +83,7 @@ val about =
         key = KEY_ABOUT,
         title = R.string.idepref_about_title,
         summary = R.string.idepref_about_summary,
+        icon = R.drawable.ic_info,
     ) {
       it.context.startActivity(Intent(it.context, AboutActivity::class.java))
       true

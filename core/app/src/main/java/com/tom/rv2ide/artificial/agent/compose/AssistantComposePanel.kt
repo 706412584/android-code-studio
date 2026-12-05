@@ -206,6 +206,7 @@ internal fun AssistantComposePanel(
      *   把取消也塞成空列表会让模型把「用户没答」当成「用户选了空」继续往下做。
      */
     onQuestionDone: (UserQuestionAnswer?) -> Unit = {},
+    emptyContent: @Composable () -> Unit = {},
 ) {
   // 把两个 compat 提供的「宿主能力」包在面板外层。**必须在组件树内、消息渲染之外**：
   //   - ProvideAcsImageViewer：消息里的图片点击走它 → ACS 已有的 ToolResultImageSupport
@@ -215,7 +216,27 @@ internal fun AssistantComposePanel(
   // 两者都由 compat 写好，本层只决定「包不包」——这正是它们设计成可选接线的原因。
   ProvideAcsImageViewer(fileAccess = fileAccess) {
     ProvideAcsToolOpeners {
-      PanelContent(state, listState, callbacks, darkTheme, modifier, conversationEpoch, question, onQuestionDone)
+      PanelContent(state, listState, callbacks, darkTheme, modifier, conversationEpoch, question, onQuestionDone, emptyContent)
+    }
+  }
+}
+
+@Composable
+internal fun AssistantEmptyConversation(showSuggestions: Boolean, onSuggestion: (String) -> Unit) {
+  Column(Modifier.fillMaxWidth().padding(vertical = Spacing.xl),
+      verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
+    Text(stringResource(R.string.ai_assistant_empty_hint),
+        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (showSuggestions) {
+      listOf(com.tom.rv2ide.R.string.acs_ui_assistant_example_structure,
+          com.tom.rv2ide.R.string.acs_ui_assistant_example_build).forEach { label ->
+        val suggestion = stringResource(label)
+        androidx.compose.material3.SuggestionChip(
+            onClick = { onSuggestion(suggestion) },
+            label = { Text(suggestion) },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        )
+      }
     }
   }
 }
@@ -230,6 +251,7 @@ private fun PanelContent(
     conversationEpoch: androidx.compose.runtime.State<Int>,
     question: PendingUserQuestion?,
     onQuestionDone: (UserQuestionAnswer?) -> Unit,
+    emptyContent: @Composable () -> Unit,
 ) {
   AssistantMessageTheme(darkTheme) {
     // 读一次快照：列表变化时本函数重组，而 LazyColumn 按 key 只重组变化的条目
@@ -377,6 +399,9 @@ private fun PanelContent(
           contentPadding =
               PaddingValues(horizontal = Spacing.lg, vertical = Spacing.sm),
       ) {
+        if (renderItems.isEmpty()) {
+          item(key = "empty-conversation", contentType = "empty") { emptyContent() }
+        }
         items(
             items = renderItems,
             key = { it.key },
@@ -917,6 +942,7 @@ internal class AssistantComposePanelHost(
     callbacks: AssistantPanelCallbacks,
     /** 容器路径解析用；透传给面板里的图像查看器。null 时容器路径的图看不了（其余仍可看）。 */
     fileAccess: FileAccessProvider? = null,
+    emptyContent: @Composable () -> Unit = {},
 ) {
 
   /**
@@ -1003,6 +1029,7 @@ internal class AssistantComposePanelHost(
               fileAccess = fileAccess,
               question = pendingQuestion.value,
               onQuestionDone = { finishQuestion(it) },
+              emptyContent = emptyContent,
           )
         }
       }

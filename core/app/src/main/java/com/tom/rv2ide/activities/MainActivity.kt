@@ -61,6 +61,11 @@ class MainActivity : EdgeToEdgeIDEActivity() {
   private val onBackPressedCallback =
       object : OnBackPressedCallback(true) {
         override fun handleOnBackPressed() {
+          if (viewModel.currentScreen.value == SCREEN_AI &&
+              (supportFragmentManager.findFragmentById(R.id.assistant_page) as?
+                  com.tom.rv2ide.fragments.AssistantPageFragment)?.dismissConversationPanel() == true) {
+            return
+          }
           viewModel.apply {
 
             if (creatingProject.value == true) {
@@ -90,6 +95,11 @@ class MainActivity : EdgeToEdgeIDEActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     tomIDEUpdater = TomIDEUpdater(this)
+    // 主页已有小栈入口，悬浮窗在页面可见时让位，避免遮住工具和最近项目。
+    com.tom.rv2ide.services.AssistantOverlayService.suppressWhileStarted(this, "main-workspace")
+    binding.homeSettings.setOnClickListener {
+      startActivity(Intent(this, PreferencesActivity::class.java))
+    }
     // 启动时序：先让更新检查跑完，再打开上次项目。
     //
     // 反过来的话（先 openLastProject）会立刻 startActivity(EditorActivity)，
@@ -145,11 +155,23 @@ class MainActivity : EdgeToEdgeIDEActivity() {
     com.tom.rv2ide.services.AssistantOverlayService.restoreIfEnabled(this)
   }
 
+  override fun onApplyWindowInsets(insets: androidx.core.view.WindowInsetsCompat) {
+    super.onApplyWindowInsets(insets)
+    systemBarInsets?.let(::onApplySystemBarInsets)
+  }
+
   override fun onApplySystemBarInsets(insets: Insets) {
-    _binding?.fragmentContainersParent?.setPadding(insets.left, 0, insets.right, insets.bottom)
+    systemBarInsets = insets
+    _binding?.fragmentContainersParent?.setPadding(insets.left,
+        if (viewModel.currentScreen.value == SCREEN_AI) insets.top else 0,
+        insets.right, insets.bottom)
   }
 
   private fun onScreenChanged(screen: Int?) {
+    binding.appbar.isVisible = screen != SCREEN_AI
+    binding.homeBrandHeader.isVisible = screen == SCREEN_MAIN
+    binding.appToolBar.title = if (screen == SCREEN_MAIN) null else getString(R.string.app_name)
+    systemBarInsets?.let(::onApplySystemBarInsets)
     val previous = viewModel.previousScreen
     if (previous != -1) {
       val setAxisToX =

@@ -47,6 +47,7 @@ constructor(
     const val ACTION_PREFERENCES = 4
     const val ACTION_DONATE = 5
     const val ACTION_DOCS = 6
+    const val ACTION_ASSISTANT = 7
 
     /** Get all main screen actions. */
     @JvmStatic
@@ -75,10 +76,9 @@ constructor(
 
         val docs = MainScreenAction(ACTION_DOCS, R.string.btn_docs, R.drawable.ic_docs)
 
-        // AI 助手不在这里：它的入口只在**项目已打开**的编辑器界面。
-        //
-        // 理由：助手的主要用途是改当前项目的代码，脱离项目打开它只能聊天，反而让用户
-        // 以为「在主页就能让它干活」。放在编辑器内使入口与能力一致。
+        val assistant = MainScreenAction(
+            ACTION_ASSISTANT, R.string.ai_assistant_title, com.tom.rv2ide.R.drawable.ic_robot)
+
         Collections.addAll(
             this,
             createProject,
@@ -88,6 +88,7 @@ constructor(
             preferences,
             donate,
             docs,
+            assistant,
         )
       }
     }

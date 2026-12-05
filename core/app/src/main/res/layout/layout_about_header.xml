@@ -15,66 +15,62 @@
   ~   along with AndroidIDE.  If not, see <https://www.gnu.org/licenses/>.
   -->
 
-<androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
   xmlns:app="http://schemas.android.com/apk/res-auto"
   xmlns:tools="http://schemas.android.com/tools"
   android:layout_width="match_parent"
-  android:layout_height="wrap_content">
+  android:layout_height="wrap_content"
+  android:orientation="vertical"
+  android:paddingHorizontal="@dimen/acs_ui_page_padding"
+  android:paddingVertical="@dimen/acs_ui_space_sm">
 
-  <androidx.constraintlayout.widget.Constraints
-    android:id="@+id/ide_bottom_padding"
-    android:layout_width="0dp"
-    android:layout_height="0dp"
-    android:layout_marginBottom="16dp"
-    app:layout_constraintBottom_toBottomOf="parent"
-    app:layout_constraintEnd_toEndOf="parent"
-    app:layout_constraintStart_toStartOf="parent"
-    app:layout_constraintTop_toBottomOf="@id/ide_version" />
-
-  <com.google.android.material.imageview.ShapeableImageView
-    android:id="@+id/icon"
-    android:layout_width="64dp"
-    android:layout_height="64dp"
-    android:layout_margin="16dp"
-    app:layout_constraintEnd_toEndOf="parent"
-    app:layout_constraintStart_toStartOf="parent"
-    app:layout_constraintTop_toTopOf="parent"
-    app:srcCompat="@drawable/ic_acs" />
-
-  <com.google.android.material.textview.MaterialTextView
-    android:id="@+id/description"
-    android:layout_width="wrap_content"
+  <LinearLayout
+    android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:paddingStart="@dimen/content_padding"
-    android:paddingEnd="@dimen/content_padding"
-    android:gravity="center"
-    android:text="@string/greeting_subtitle"
-    android:textAppearance="@style/TextAppearance.Material3.BodyLarge"
-    app:layout_constraintEnd_toEndOf="parent"
-    app:layout_constraintStart_toStartOf="parent"
-    app:layout_constraintTop_toBottomOf="@id/title" />
+    android:gravity="center_vertical"
+    android:orientation="horizontal">
+
+    <com.google.android.material.imageview.ShapeableImageView
+      android:id="@+id/icon"
+      android:layout_width="48dp"
+      android:layout_height="48dp"
+      android:layout_marginEnd="@dimen/acs_ui_space_md"
+      android:importantForAccessibility="no"
+      app:srcCompat="@drawable/ic_acs" />
+
+    <LinearLayout
+      android:layout_width="0dp"
+      android:layout_height="wrap_content"
+      android:layout_weight="1"
+      android:orientation="vertical">
+
+      <com.google.android.material.textview.MaterialTextView
+        android:id="@+id/title"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:accessibilityHeading="true"
+        android:text="@string/app_name"
+        android:textAppearance="@style/acs_ui_text_section" />
+
+      <com.google.android.material.textview.MaterialTextView
+        android:id="@+id/description"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="@dimen/acs_ui_space_xs"
+        android:text="@string/greeting_subtitle"
+        android:textAppearance="@style/acs_ui_text_settings_caption" />
+    </LinearLayout>
+  </LinearLayout>
 
   <com.google.android.material.textview.MaterialTextView
     android:id="@+id/ide_version"
-    android:layout_width="wrap_content"
+    android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_margin="16dp"
-    android:textAppearance="@style/TextAppearance.Material3.BodySmall"
-    app:layout_constraintBottom_toTopOf="@id/ide_bottom_padding"
-    app:layout_constraintEnd_toEndOf="parent"
-    app:layout_constraintStart_toStartOf="parent"
-    app:layout_constraintTop_toBottomOf="@id/description"
-    tools:text="v2.6.1-beta for arm64 (dev/offcial)" />
+    android:layout_marginTop="@dimen/acs_ui_space_sm"
+    android:minHeight="48dp"
+    android:gravity="center_vertical"
+    android:paddingVertical="@dimen/acs_ui_space_sm"
+    android:textAppearance="@style/acs_ui_text_settings_caption"
+    tools:text="v1.0.0-arm64-v8a (debug/unofficial)" />
 
-  <com.google.android.material.textview.MaterialTextView
-    android:id="@+id/title"
-    android:layout_width="wrap_content"
-    android:layout_height="wrap_content"
-    android:layout_marginTop="16dp"
-    android:text="@string/app_name"
-    android:textAppearance="@style/TextAppearance.Material3.TitleLarge"
-    app:layout_constraintEnd_toEndOf="parent"
-    app:layout_constraintStart_toStartOf="parent"
-    app:layout_constraintTop_toBottomOf="@id/icon" />
-
-</androidx.constraintlayout.widget.ConstraintLayout>
+</LinearLayout>

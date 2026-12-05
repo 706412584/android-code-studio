@@ -1,58 +1,44 @@
 <?xml version="1.0" encoding="utf-8"?>
-<com.google.android.material.card.MaterialCardView xmlns:android="http://schemas.android.com/apk/res/android"
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
   xmlns:app="http://schemas.android.com/apk/res-auto"
   xmlns:tools="http://schemas.android.com/tools"
   android:id="@+id/actionButton"
-  style="@style/acs_ui_card"
   android:layout_width="match_parent"
   android:layout_height="wrap_content"
-  android:layout_margin="4dp"
+  android:minHeight="80dp"
+  android:background="?attr/selectableItemBackground"
   android:clickable="true"
   android:focusable="true"
-  android:stateListAnimator="@animator/acs_home_card_press"
-  app:cardBackgroundColor="?attr/colorSurfaceContainerLow"
-  app:cardCornerRadius="16dp"
-  app:strokeWidth="0dp">
+  android:gravity="center_horizontal"
+  android:orientation="vertical"
+  android:paddingHorizontal="3dp"
+  android:paddingVertical="4dp">
 
-  <LinearLayout
-    android:layout_width="match_parent"
-    android:layout_height="wrap_content"
-    android:minHeight="80dp"
-    android:gravity="center_vertical"
-    android:orientation="horizontal"
-    android:padding="12dp">
-
+  <com.google.android.material.card.MaterialCardView
+    android:layout_width="44dp"
+    android:layout_height="44dp"
+    android:importantForAccessibility="no"
+    app:cardBackgroundColor="?attr/colorSurfaceContainerLow"
+    app:cardCornerRadius="14dp"
+    app:cardElevation="0dp"
+    app:strokeWidth="0dp">
     <ImageView
       android:id="@+id/actionIcon"
-      android:layout_width="22dp"
-      android:layout_height="22dp"
-      android:importantForAccessibility="no"
+      android:layout_width="match_parent"
+      android:layout_height="match_parent"
+      android:padding="11dp"
       app:tint="?attr/colorPrimary"
       tools:src="@drawable/ic_terminal" />
+  </com.google.android.material.card.MaterialCardView>
 
-    <LinearLayout
-      android:layout_width="0dp"
-      android:layout_height="wrap_content"
-      android:layout_marginStart="12dp"
-      android:layout_weight="1"
-      android:orientation="vertical">
-
-      <TextView
-        android:id="@+id/actionTitle"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:textAppearance="@style/acs_ui_text_body"
-        android:textStyle="bold"
-        tools:text="@string/title_terminal" />
-
-      <TextView
-        android:id="@+id/actionSummary"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
-        android:textAppearance="@style/acs_ui_text_caption"
-        android:textSize="12sp"
-        tools:text="@string/acs_ui_home_terminal_hint" />
-    </LinearLayout>
-  </LinearLayout>
-</com.google.android.material.card.MaterialCardView>
+  <TextView
+    android:id="@+id/actionTitle"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginTop="10dp"
+    android:gravity="center"
+    android:textAppearance="@style/acs_ui_text_caption"
+    android:textColor="?attr/colorOnSurface"
+    android:textSize="12sp"
+    tools:text="@string/title_terminal" />
+</LinearLayout>

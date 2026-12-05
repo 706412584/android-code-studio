@@ -18,6 +18,7 @@ package com.tom.rv2ide.activities
 
 import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.os.Bundle
 import android.text.SpannableStringBuilder
 import android.text.style.ForegroundColorSpan
@@ -28,6 +29,7 @@ import androidx.annotation.StringRes
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.Insets
 import androidx.core.view.updatePaddingRelative
+import androidx.core.view.updateLayoutParams
 import com.blankj.utilcode.util.ClipboardUtils
 import com.blankj.utilcode.util.SizeUtils
 import com.tom.rv2ide.BuildConfig
@@ -101,12 +103,12 @@ class AboutActivity : EdgeToEdgeIDEActivity() {
 
   override fun onApplySystemBarInsets(insets: Insets) {
     binding.toolbar.apply {
-      setPaddingRelative(
-          paddingStart + insets.left,
-          paddingTop,
-          paddingEnd + insets.right,
-          paddingBottom,
-      )
+      val horizontalPadding = resources.getDimensionPixelSize(R.dimen.acs_ui_space_sm)
+      setPadding(horizontalPadding + insets.left, paddingTop,
+          horizontalPadding + insets.right, paddingBottom)
+    }
+    binding.scrollView.apply {
+      setPadding(insets.left, paddingTop, insets.right, paddingBottom)
     }
   }
 
@@ -324,11 +326,15 @@ class AboutActivity : EdgeToEdgeIDEActivity() {
       val item = getItem(position) as SimpleIconTitleDescriptionItem
       val dp8 = SizeUtils.dp2px(8f)
       binding.icon.updatePaddingRelative(dp8, dp8, dp8, dp8)
-      binding.title.setTextAppearance(R.style.TextAppearance_Material3_TitleSmall)
-
-      binding.description.maxLines = 3
-      binding.description.setTextAppearance(R.style.TextAppearance_Material3_BodySmall)
-      binding.description.setTextColor(binding.description.context.resolveAttr(R.attr.colorPrimary))
+      binding.icon.imageTintList = ColorStateList.valueOf(binding.root.context.resolveAttr(R.attr.colorPrimary))
+      binding.root.minimumHeight = SizeUtils.dp2px(60f)
+      binding.title.updateLayoutParams<androidx.constraintlayout.widget.ConstraintLayout.LayoutParams> {
+        marginStart = SizeUtils.dp2px(12f)
+      }
+      binding.title.maxLines = Int.MAX_VALUE
+      binding.title.setTextAppearance(R.style.acs_ui_text_settings_body)
+      binding.description.maxLines = Int.MAX_VALUE
+      binding.description.setTextAppearance(R.style.acs_ui_text_settings_caption)
 
       binding.root.isClickable = true
       binding.root.isFocusable = true

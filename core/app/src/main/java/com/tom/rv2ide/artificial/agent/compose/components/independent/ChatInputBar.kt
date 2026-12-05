@@ -60,9 +60,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.ui.platform.LocalContext
-import compose.icons.feathericons.Shield
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -130,7 +127,7 @@ import compose.icons.feathericons.Square
  * - ProviderDashboardBar 调用分支移除——ACS 无 Runner 数据源（组件已移植但无生产者）；
  * - ToolPermissionPanel / PlanApprovalPanel 不搬——ACS 的授权走 host.dialogs 原生弹窗；
  * - slashCommands 形状改为 ACS 的 `SlashCommandCatalog.Definition`（Java，name/description）。
- * 模型选择与上下文用量在顶部配置行；输入区保留正文、引用和固定操作行。
+ * 模型选择合并进顶栏；输入区保留正文、引用和固定操作行，用量与权限操作收进更多面板。
  */
 
 /** 输入框区域蒙版高度：盖住圆角容器，滚动内容滑入时被渐变遮罩；随键盘（IME）上移。 */
@@ -141,11 +138,10 @@ private val INPUT_FIELD_MIN_HEIGHT = 44.dp
 private val INPUT_FIELD_MAX_HEIGHT = 140.dp
 
 /**
- * 工具栏操作键（上下文用量 / 附件 / 优化 / 发送）的布局槽位。
+ * 工具栏操作键（附件 / 上下文 / 提示词优化 / 发送）的布局槽位。
  *
- * <p>单行工具栏在 354dp 宽的屏上只有约 304dp：两个选择器约 117dp，4 个操作键若各占 48dp
- * 就放不下，选择器会被整组顶到上一行。收到 40dp（M3 IconButton 的状态层尺寸）后单行能装下；
- * 点击热区仍是 48dp——Compose 命中测试对小于 48dp 的可点击节点会向外扩展触摸边界。
+ * <p>使用 40dp 状态层为窄面板保留选择器空间；Compose 向外扩展至 48dp 点击热区。
+ * 两个选择器和操作组的实际总宽度决定是否换行。
  */
 private val TOOLBAR_ACTION_SLOT = 40.dp
 
@@ -233,31 +229,14 @@ internal fun ChatInputBar(
     tokenProgress: Float = 0f,
     tokenEstimated: Boolean = false,
     onContextUsageClick: (() -> Unit)? = null,
-    onPermissionClick: () -> Unit,
     todoItems: List<ParsedTodoItem> = emptyList(),
     sessionId: String = "",
     onTodoExpandedChange: (Boolean) -> Unit = {},
     forceCollapseDashboard: Boolean = false,
-    promptSuggestions: List<String> = emptyList(),
     /** 消息列表正在滚动时内容区淡出到 40%，停止滚动恢复；用于长列表阅读时降低底部干扰（同 git 页 tab 栏）。 */
     isScrolling: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
-    val permissionPrefs = remember(context) { context.getSharedPreferences("ai_agent_tools", android.content.Context.MODE_PRIVATE) }
-    var permissionMode by remember(permissionPrefs) { mutableStateOf(permissionPrefs.getString("permission_mode", "confirm")) }
-    DisposableEffect(permissionPrefs) {
-        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
-            if (key == "permission_mode") permissionMode = prefs.getString(key, "confirm")
-        }
-        permissionPrefs.registerOnSharedPreferenceChangeListener(listener)
-        onDispose { permissionPrefs.unregisterOnSharedPreferenceChangeListener(listener) }
-    }
-    val permissionLabel = stringResource(when (permissionMode) {
-        "auto" -> R.string.ai_assistant_permission_auto
-        "readonly" -> R.string.ai_assistant_permission_readonly
-        else -> R.string.ai_assistant_permission_confirm
-    })
     val value = fieldValue.text
     val inputFieldValue = fieldValue
     val onValueChange: (String) -> Unit = { onFieldValueChange(TextFieldValue(it, TextRange(it.length))) }
@@ -351,16 +330,6 @@ internal fun ChatInputBar(
                     .padding(bottom = Spacing.md)
                     .padding(bottom = imeInset)
             ) {
-            if (value.isBlank() && !isBusy && pendingAttachments.isEmpty() && promptSuggestions.isNotEmpty()) {
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                    promptSuggestions.forEach { suggestion ->
-                        androidx.compose.material3.SuggestionChip(
-                            onClick = { if (value.isBlank() && !isBusy) onValueChange(suggestion) },
-                            label = { Text(suggestion, maxLines = 1) })
-                    }
-                }
-            }
             if (filteredCommands.isNotEmpty()) {
                 SlashMenuList(
                     items = filteredCommands,
@@ -415,21 +384,6 @@ internal fun ChatInputBar(
                 )
             }
 
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                androidx.compose.material3.TextButton(onClick = onPermissionClick) {
-                    Icon(FeatherIcons.Shield, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(Spacing.xs))
-                    Text(permissionLabel, style = MaterialTheme.typography.labelMedium)
-                }
-                Spacer(Modifier.weight(1f))
-                onContextUsageClick?.let { openUsage ->
-                    androidx.compose.material3.TextButton(onClick = openUsage) {
-                        Text(stringResource(com.tom.rv2ide.R.string.settings_assistant_context),
-                            style = MaterialTheme.typography.labelMedium)
-                        ContextUsageButton(tokenProgress, tokenEstimated)
-                    }
-                }
-            }
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -584,17 +538,29 @@ internal fun ChatInputBar(
                 val actions: @Composable () -> Unit = {
                     UploadIconButton(!isBusy, FeatherIcons.Plus, stringResource(R.string.chat_add_attachment),
                         onClick = { showAttachmentSheet = true })
-                    val optimizeLabel = stringResource(if (onCancelOptimize != null)
-                        com.tom.rv2ide.R.string.acs_prompt_cancel else com.tom.rv2ide.R.string.acs_prompt_optimize)
+                    IconButton(
+                        onClick = { onContextUsageClick?.invoke() },
+                        enabled = onContextUsageClick != null,
+                        modifier = Modifier.size(TOOLBAR_ACTION_SLOT),
+                    ) {
+                        ContextUsageButton(tokenProgress, tokenEstimated)
+                    }
+                    val optimizeLabel = stringResource(
+                        if (onCancelOptimize != null) com.tom.rv2ide.R.string.acs_prompt_cancel
+                        else com.tom.rv2ide.R.string.acs_prompt_optimize)
                     IconButton(
                         onClick = { (onCancelOptimize ?: onOptimizePrompt)?.invoke() },
                         enabled = onOptimizePrompt != null || onCancelOptimize != null,
-                        modifier = Modifier.size(TOOLBAR_ACTION_SLOT).semantics { contentDescription = optimizeLabel },
+                        modifier = Modifier.size(TOOLBAR_ACTION_SLOT)
+                            .semantics { contentDescription = optimizeLabel },
                     ) {
                         if (onCancelOptimize != null) {
                             CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                         } else {
-                            Icon(promptWandIcon(), contentDescription = null, modifier = Modifier.size(20.dp),
+                            Icon(
+                                promptWandIcon(),
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp),
                                 tint = if (onOptimizePrompt != null) MaterialTheme.colorScheme.primary
                                     else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f))
                         }
@@ -610,7 +576,7 @@ internal fun ChatInputBar(
                         (reasoningWidth + ComposerSelectorHorizontalPadding * 2 + ComposerSelectorChevronGap + 12.dp).coerceAtLeast(48.dp)
                 }
                 BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = Spacing.xs, vertical = Spacing.xs)) {
-                    val actionWidth = TOOLBAR_ACTION_SLOT * 3
+                    val actionWidth = TOOLBAR_ACTION_SLOT * 4
                     val splitRows = maxWidth < selectorWidth + actionWidth
                     if (splitRows) {
                         Column {

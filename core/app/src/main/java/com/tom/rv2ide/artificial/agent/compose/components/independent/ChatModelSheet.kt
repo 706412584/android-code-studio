@@ -75,9 +75,10 @@ import compose.icons.feathericons.ChevronDown
 import compose.icons.feathericons.Zap
 import compose.icons.feathericons.X
 
-/** 顶部配置行：服务商与当前模型共用一个选择入口。 */
+/** 会话标题与当前模型共用一个顶栏选择入口。 */
 @Composable
 internal fun ModelSelector(
+    sessionTitle: String,
     provider: ProviderSelectionTarget?,
     providers: List<ProviderSelectionTarget>,
     modelMetadata: Map<String, ModelMetadata>,
@@ -102,10 +103,12 @@ internal fun ModelSelector(
             .padding(horizontal = Spacing.sm),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        ModelLogoIcon(modelName = model, size = 20.dp)
-        Spacer(Modifier.width(Spacing.sm))
-        Text(model.ifBlank { stringResource(R.string.common_model) }, modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column(Modifier.weight(1f).padding(vertical = Spacing.xs)) {
+            Text(sessionTitle, style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(model.ifBlank { stringResource(R.string.common_model) }, style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
         Icon(FeatherIcons.ChevronDown, contentDescription = null,
             modifier = Modifier.padding(start = Spacing.xs).size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
@@ -225,7 +228,7 @@ internal fun ReasoningEffortSelector(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ComposerChoiceSheet(title: String, onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+internal fun ComposerChoiceSheet(title: String, onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     AdaptiveModalBottomSheet(onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())

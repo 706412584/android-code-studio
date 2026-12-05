@@ -20,9 +20,6 @@ package com.tom.rv2ide.fragments
 import android.animation.ValueAnimator
 import android.content.Intent
 import android.os.Bundle
-import android.text.SpannableString
-import android.text.Spanned
-import android.text.style.ForegroundColorSpan
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -42,7 +39,7 @@ import com.google.android.material.progressindicator.LinearProgressIndicator
 import com.google.android.material.textfield.TextInputEditText
 import com.termux.shared.termux.TermuxConstants.TERMUX_APP.TERMUX_ACTIVITY
 import com.tom.rv2ide.R
-import com.tom.rv2ide.activities.IDEConfigurations
+import com.tom.rv2ide.activities.BuildEnvironmentActivity
 import com.tom.rv2ide.activities.MainActivity
 import com.tom.rv2ide.activities.PreferencesActivity
 import com.tom.rv2ide.activities.TerminalActivity
@@ -85,6 +82,7 @@ class MainFragment : BaseFragment() {
 
   private val viewModel by viewModels<MainViewModel>(ownerProducer = { requireActivity() })
   private var binding: FragmentMainBinding? = null
+  private var recentProjectsJob: kotlinx.coroutines.Job? = null
 
   private fun <T : android.app.Dialog> showWithOverlaySuppression(dialog: T, name: String): T =
       com.tom.rv2ide.services.AssistantOverlayService
@@ -136,10 +134,10 @@ class MainFragment : BaseFragment() {
                   startActivity(Intent(requireActivity(), TerminalActivity::class.java))
 
               MainScreenAction.ACTION_PREFERENCES -> gotoPreferences()
-              MainScreenAction.ACTION_DONATE -> {
-                startActivity(Intent(requireActivity(), IDEConfigurations::class.java))
-              }
+              MainScreenAction.ACTION_DONATE ->
+                  BuildEnvironmentActivity.start(requireContext(), BuildEnvironmentActivity.Page.SDK)
               MainScreenAction.ACTION_DOCS -> BaseApplication.getBaseInstance().openDocs()
+              MainScreenAction.ACTION_ASSISTANT -> viewModel.setScreen(MainViewModel.SCREEN_AI)
             }
           }
 
@@ -160,16 +158,6 @@ class MainFragment : BaseFragment() {
         }
 
     val home = binding!!.homeContent
-    home.getStarted.text =
-        SpannableString(home.getStarted.text).apply {
-          setSpan(
-              ForegroundColorSpan(
-                  MaterialColors.getColor(home.getStarted, R.attr.colorPrimary)),
-              indexOf('\n') + 1,
-              length,
-              Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
-          )
-        }
     val projectActions =
         listOf(
             MainScreenAction.ACTION_CREATE_PROJECT to home.homeCreateProject,
@@ -180,13 +168,26 @@ class MainFragment : BaseFragment() {
       val action = actions.first { it.id == id }
       target.setOnClickListener { action.onClick?.invoke(action, it) }
     }
-    home.actions.adapter =
-        MainActionsListAdapter(actions.filter { action -> projectActions.none { it.first == action.id } })
+    val toolIds = listOf(MainScreenAction.ACTION_OPEN_TERMINAL, MainScreenAction.ACTION_DONATE,
+        MainScreenAction.ACTION_ASSISTANT, MainScreenAction.ACTION_PREFERENCES)
+    home.actions.adapter = MainActionsListAdapter(toolIds.map { id -> actions.first { it.id == id } })
+    val docs = actions.first { it.id == MainScreenAction.ACTION_DOCS }
+    home.homeDocs.setOnClickListener { docs.onClick?.invoke(docs, it) }
+    home.homeAllProjects.setOnClickListener { showProjectsBottomSheet() }
+    home.homeRecentProjects.adapter = ProjectsListAdapter(emptyList(), emptySet(),
+        onProjectClick = ::openProject,
+        onProjectOptions = { project -> showProjectOptionsDialog(project, ::refreshRecentProjects) },
+        showGroups = false)
+    viewModel.currentScreen.observe(viewLifecycleOwner) { screen ->
+      if (screen == MainViewModel.SCREEN_MAIN) refreshRecentProjects()
+    }
 
     val configuration = resources.configuration
-    val useColumns = configuration.screenWidthDp / configuration.fontScale >= 320
+    val contentWidth = minOf((configuration.screenWidthDp - 40).toFloat(),
+        resources.getDimension(R.dimen.acs_ui_content_max_width) / resources.displayMetrics.density)
+    val useColumns = contentWidth / configuration.fontScale >= 280
     (home.actions.layoutManager as androidx.recyclerview.widget.GridLayoutManager).spanCount =
-        if (useColumns) 2 else 1
+        if (useColumns) 4 else 2
     if (!useColumns) {
       home.projectActions.orientation = android.widget.LinearLayout.VERTICAL
       listOf(home.homeOpenProject, home.homeCloneProject).forEach { card ->
@@ -221,13 +222,39 @@ class MainFragment : BaseFragment() {
     }
   }
 
+  override fun onResume() {
+    super.onResume()
+    refreshRecentProjects()
+  }
+
+  private fun recentProjects(paths: List<String>): List<File> =
+      paths.map(::File).filter { isValidAndroidProject(it) }.distinctBy {
+        runCatching { it.canonicalPath }.getOrDefault(it.absolutePath)
+      }
+
+  private fun refreshRecentProjects() {
+    val home = binding?.homeContent ?: return
+    val context = requireContext()
+    recentProjectsJob?.cancel()
+    recentProjectsJob = viewLifecycleOwner.lifecycleScope.launch {
+      val projects = withContext(Dispatchers.IO) {
+        recentProjects(WizardPreferences.getRecentProjects(context)).take(2)
+      }
+      (home.homeRecentProjects.adapter as ProjectsListAdapter).updateProjects(projects, emptySet())
+      home.homeRecentProjects.visibility = if (projects.isEmpty()) View.GONE else View.VISIBLE
+      home.homeRecentEmpty.visibility = if (projects.isEmpty()) View.VISIBLE else View.GONE
+    }
+  }
+
   private val homeSections: List<View>
     get() = binding?.homeContent?.run {
-      listOf(homeIntro, homeCreateProject, projectActions, homeTools)
+      listOf(homeCreateProject, projectActions, actions, homeRecent)
     }.orEmpty()
 
   override fun onDestroyView() {
     homeSections.forEach { it.animate().cancel() }
+    recentProjectsJob?.cancel()
+    recentProjectsJob = null
     super.onDestroyView()
     binding = null
   }
@@ -245,7 +272,7 @@ class MainFragment : BaseFragment() {
     recyclerView.layoutManager = LinearLayoutManager(requireContext())
 
     fun readProjects(recentPaths: List<String>): List<File> {
-      val recent = recentPaths.map(::File).filter { it.isDirectory && isValidAndroidProject(it) }
+      val recent = recentProjects(recentPaths)
       val local = GeneralFileUtils.listDirsInDirectory(Environment.PROJECTS_DIR)
           .filter { isValidAndroidProject(it) }
       return (recent + local).distinctBy {
@@ -268,6 +295,7 @@ class MainFragment : BaseFragment() {
             val updatedPaths = WizardPreferences.getRecentProjects(requireContext())
             adapter.updateProjects(
                 readProjects(updatedPaths), updatedPaths.take(3).toSet())
+            refreshRecentProjects()
           }
         })
     recyclerView.adapter = adapter
@@ -829,6 +857,7 @@ class MainFragment : BaseFragment() {
       private var recentPaths: Set<String>,
       private val onProjectClick: (File) -> Unit,
       private val onProjectOptions: (File) -> Unit,
+      private val showGroups: Boolean = true,
   ) : RecyclerView.Adapter<ProjectsListAdapter.ProjectViewHolder>() {
 
     private var query = ""
@@ -867,7 +896,7 @@ class MainFragment : BaseFragment() {
           R.string.acs_ui_project_description, project.name, project.absolutePath)
       holder.more.contentDescription = context.getString(R.string.build_env_more_actions, project.name)
       val recent = project.absolutePath in recentPaths
-      val showGroup = position == 0 || position == recentCount
+      val showGroup = showGroups && (position == 0 || position == recentCount)
       holder.group.visibility = if (showGroup) View.VISIBLE else View.GONE
       if (showGroup) {
         holder.groupTitle.setText(if (recent) R.string.project_ui_recent else R.string.project_ui_other)

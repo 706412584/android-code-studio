@@ -55,6 +55,10 @@
   <string name="settings_root_assistant_summary">模型、工具权限、扩展能力与消息外观</string>
   <string name="settings_root_search_build">SDK JDK NDK CMake Gradle 签名 密钥库</string>
   <string name="settings_root_search_editor">字体 字号 自动保存 LSP XML Java Kotlin Dart</string>
+  <string name="assistant_header_more_permission">更多，工具权限：%1$s</string>
+  <string name="assistant_permission_auto_short">自动</string>
+  <string name="assistant_permission_confirm_short">询问</string>
+  <string name="assistant_permission_readonly_short">只读</string>
   <string name="settings_assistant_context">上下文</string>
   <string name="settings_assistant_current_model">当前对话模型</string>
   <string name="settings_assistant_appearance_advanced">外观与高级</string>

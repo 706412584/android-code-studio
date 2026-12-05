@@ -90,6 +90,7 @@ import compose.icons.feathericons.Menu
 import compose.icons.feathericons.Minimize2
 import compose.icons.feathericons.Plus
 import compose.icons.feathericons.Settings
+import compose.icons.feathericons.Shield
 import compose.icons.feathericons.Terminal
 
 /**
@@ -141,8 +142,8 @@ internal fun ChatHeader(
     onNavigateToGit: (() -> Unit)?,
     workspaceTitle: String,
     workspacePath: String?,
-    sessionTitle: String,
     onOpenSettings: () -> Unit,
+    onPermissionClick: () -> Unit,
     modelConfiguration: @Composable RowScope.() -> Unit,
     connectionState: ConnectionState? = null,
     showMenuButton: Boolean = true,
@@ -168,6 +169,21 @@ internal fun ChatHeader(
      */
     onHeaderDrag: ((dx: Float, dy: Float) -> Unit)? = null,
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val permissionPrefs = remember(context) { context.getSharedPreferences("ai_agent_tools", android.content.Context.MODE_PRIVATE) }
+    var permissionMode by remember(permissionPrefs) { mutableStateOf(permissionPrefs.getString("permission_mode", "confirm")) }
+    androidx.compose.runtime.DisposableEffect(permissionPrefs) {
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
+            if (key == "permission_mode") permissionMode = prefs.getString(key, "confirm")
+        }
+        permissionPrefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { permissionPrefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    val permissionLabel = stringResource(when (permissionMode) {
+        "auto" -> R.string.ai_assistant_permission_auto
+        "readonly" -> R.string.ai_assistant_permission_readonly
+        else -> R.string.ai_assistant_permission_confirm
+    })
     Surface(color = MaterialTheme.colorScheme.background) {
         // 侧栏和系统悬浮窗的定位已由宿主处理；只有沉浸式 Activity 需要处理状态栏。
         Column(if (toggleMode == HeaderToggleMode.EXIT_FULLSCREEN) Modifier.statusBarsPadding() else Modifier) {
@@ -176,7 +192,6 @@ internal fun ChatHeader(
                 val compact = maxWidth < 480.dp
                 val overflowNewChat = maxWidth < 360.dp || (onHeaderDrag != null && compact)
                 var showTools by remember(compact, workspacePath) { mutableStateOf(false) }
-                Column {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.xs, vertical = Spacing.xs),
                     verticalAlignment = Alignment.CenterVertically,
@@ -185,13 +200,7 @@ internal fun ChatHeader(
                         HeaderIconButton(FeatherIcons.Menu, stringResource(R.string.chat_open_sidebar),
                             onOpenDrawer, Modifier.onboardingTarget(OnboardingStep.OPEN_SIDEBAR))
                     }
-                    Column(Modifier.weight(1f).padding(horizontal = Spacing.xs)) {
-                        Text(sessionTitle, style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(workspaceTitle, style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
+                    modelConfiguration()
                     if (onHeaderDrag != null) {
                         // 独立的命中区，不与模型选择、用量和按钮抢手势。
                         val drag by rememberUpdatedState(onHeaderDrag)
@@ -215,7 +224,25 @@ internal fun ChatHeader(
                         onNavigateToGit?.let { HeaderIconButton(FeatherIcons.GitBranch, stringResource(R.string.chat_open_git), it) }
                         onNavigateToTerminal?.let { HeaderIconButton(FeatherIcons.Terminal, stringResource(R.string.chat_open_terminal), it) }
                     }
-                    HeaderIconButton(FeatherIcons.MoreHorizontal, stringResource(R.string.ai_assistant_more), { showTools = true })
+                    val optionsLabel = stringResource(AppR.string.assistant_header_more_permission, permissionLabel)
+                    val automatic = permissionMode == "auto"
+                    IconButton(onClick = { showTools = true },
+                        modifier = Modifier.size(BUTTON_SIZE).semantics { contentDescription = optionsLabel }) {
+                        Column(
+                            Modifier.clip(RoundedCornerShape(Radius.sm))
+                                .background(if (automatic) MaterialTheme.colorScheme.errorContainer else androidx.compose.ui.graphics.Color.Transparent)
+                                .padding(horizontal = Spacing.xs),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            val tint = if (automatic) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant
+                            Icon(FeatherIcons.MoreHorizontal, contentDescription = null, modifier = Modifier.size(18.dp), tint = tint)
+                            Text(stringResource(when (permissionMode) {
+                                "auto" -> AppR.string.assistant_permission_auto_short
+                                "readonly" -> AppR.string.assistant_permission_readonly_short
+                                else -> AppR.string.assistant_permission_confirm_short
+                            }), style = MaterialTheme.typography.labelSmall, color = tint, maxLines = 1)
+                        }
+                    }
                     if (toggleMode != HeaderToggleMode.HIDDEN && onToggle != null) {
                         val label = when (toggleMode) {
                             HeaderToggleMode.EXIT_FULLSCREEN -> R.string.ai_assistant_minimize
@@ -226,12 +253,6 @@ internal fun ChatHeader(
                             stringResource(label), onToggle)
                     }
                 }
-                Row(Modifier.fillMaxWidth().padding(start = Spacing.md, end = Spacing.xs),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    modelConfiguration()
-                    HeaderIconButton(FeatherIcons.Settings, stringResource(R.string.ai_agent_settings), onOpenSettings)
-                }
-                }
                 if (showTools) {
                     HeaderToolsSheet(
                         workspaceTitle = workspaceTitle,
@@ -239,6 +260,9 @@ internal fun ChatHeader(
                         onNewChat = onNewChat.takeIf { overflowNewChat },
                         onGit = onNavigateToGit.takeIf { compact },
                         onTerminal = onNavigateToTerminal.takeIf { compact },
+                        onSettings = onOpenSettings,
+                        permissionLabel = permissionLabel,
+                        onPermission = onPermissionClick,
                         onDismiss = { showTools = false },
                     )
                 }
@@ -274,6 +298,9 @@ private fun HeaderToolsSheet(
     onNewChat: (() -> Unit)?,
     onGit: (() -> Unit)?,
     onTerminal: (() -> Unit)?,
+    onSettings: () -> Unit,
+    permissionLabel: String,
+    onPermission: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     AdaptiveModalBottomSheet(onDismissRequest = onDismiss,
@@ -304,6 +331,18 @@ private fun HeaderToolsSheet(
             HeaderToolItem(FeatherIcons.Plus, R.string.chat_new_session, onNewChat, onDismiss)
             HeaderToolItem(FeatherIcons.GitBranch, R.string.chat_open_git, onGit, onDismiss)
             HeaderToolItem(FeatherIcons.Terminal, R.string.chat_open_terminal, onTerminal, onDismiss)
+            DropdownMenuItem(
+                text = {
+                    Column {
+                        Text(stringResource(AppR.string.settings_tools_permission))
+                        Text(permissionLabel, style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                },
+                leadingIcon = { Icon(FeatherIcons.Shield, null, Modifier.size(20.dp)) },
+                onClick = { onDismiss(); onPermission() },
+            )
+            HeaderToolItem(FeatherIcons.Settings, R.string.ai_agent_settings, onSettings, onDismiss)
         }
     }
 }

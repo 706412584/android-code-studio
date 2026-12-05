@@ -58,6 +58,10 @@
   <string name="settings_root_assistant_summary">Models, tool permissions, extensions and message appearance</string>
   <string name="settings_root_search_build">SDK JDK NDK CMake Gradle signing keystore</string>
   <string name="settings_root_search_editor">font text size autosave LSP XML Java Kotlin Dart</string>
+  <string name="assistant_header_more_permission">More, tool permissions: %1$s</string>
+  <string name="assistant_permission_auto_short">Auto</string>
+  <string name="assistant_permission_confirm_short">Ask</string>
+  <string name="assistant_permission_readonly_short">Read</string>
   <string name="settings_assistant_context">Context</string>
   <string name="settings_assistant_current_model">Current conversation model</string>
   <string name="settings_assistant_appearance_advanced">Appearance and advanced</string>

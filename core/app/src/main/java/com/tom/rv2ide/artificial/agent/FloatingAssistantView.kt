@@ -3757,11 +3757,6 @@ class FloatingAssistantView(
                 presetOverride = AppThemePreset.DEFAULT,
             ) {
         val bridge = inputBar
-        val promptSuggestions = androidx.compose.runtime.remember {
-          listOf(
-              context.getString(com.tom.rv2ide.R.string.acs_ui_assistant_example_structure),
-              context.getString(com.tom.rv2ide.R.string.acs_ui_assistant_example_build))
-        }
         com.tom.rv2ide.artificial.agent.compose.components.independent.ChatInputBar(
             fieldValue = bridge.fieldValue,
             onFieldValueChange = { bridge.edit(it) },
@@ -3782,9 +3777,6 @@ class FloatingAssistantView(
               setRunningUi(false)
             },
             isBusy = bridge.isBusy,
-            promptSuggestions = if (bridge.conversationEmpty && mode == Mode.FULLSCREEN) {
-              promptSuggestions
-            } else emptyList(),
             canForceStop = bridge.canForceStop,
             currentMode = bridge.mode,
             onToggleMode = { next ->
@@ -3845,7 +3837,6 @@ class FloatingAssistantView(
             tokenProgress = bridge.tokenProgress,
             tokenEstimated = bridge.tokenEstimated,
             onContextUsageClick = if (bridge.contextWindowSize > 0) ::showContextUsage else null,
-            onPermissionClick = ::showPermissionPicker,
             todoItems = bridge.todoItems,
             sessionId = displayedConversationId ?: "",
         )
@@ -4005,12 +3996,13 @@ class FloatingAssistantView(
             workspaceTitle = path?.let { cwd -> File(cwd).name.ifEmpty { cwd } }
                 ?: context.getString(com.tom.rv2ide.R.string.acs_ui_assistant_no_project),
             workspacePath = path,
-            sessionTitle = drawerSessions.value.firstOrNull { it.id == drawerActiveId.value }?.title
-                ?: context.getString(string.ai_assistant_title),
             onOpenSettings = ::openAssistantSettings,
+            onPermissionClick = ::showPermissionPicker,
             modelConfiguration = {
               val bridge = inputBar
               ModelSelector(
+                  sessionTitle = drawerSessions.value.firstOrNull { it.id == drawerActiveId.value }?.title
+                      ?: context.getString(string.ai_assistant_title),
                   provider = bridge.currentProvider ?: bridge.modelName?.let {
                     ProviderSelectionTarget(id = "", name = it, isEnabled = true, models = listOf(it), effectiveModel = it)
                   },
@@ -4202,6 +4194,12 @@ class FloatingAssistantView(
     return sessions
         .filter { it.parentId != null && it.parentId in rootIds }
         .groupBy { it.parentId!! }
+  }
+
+  fun dismissConversationPanel(): Boolean {
+    if (!binding.assistantDrawerOverlay.isVisible) return false
+    toggleConversationPanel()
+    return true
   }
 
   private fun toggleConversationPanel() {
@@ -4784,11 +4782,23 @@ class FloatingAssistantView(
         }
     val panel =
         com.tom.rv2ide.artificial.agent.compose.AssistantComposePanelHost(
-            context, state, callbacks, fileAccess)
-    // 插到**索引 0**，而不是 append 到末尾：该 FrameLayout 里还有「无消息时的提示文案」
-    // 与「回到底部」按钮，它们必须盖在消息区之上。append 会让消息区排在它们后面，
-    // 把提示文案整块遮住——「没有消息」的提示就永远看不见了。
-    // 插到 0 同时也在 RecyclerView（已 GONE）之下，层级与 XML 路径一致。
+            context, state, callbacks, fileAccess,
+            emptyContent = {
+              val bridge = inputBar
+              val canSuggest = bridge.conversationEmpty && bridge.text.isBlank() &&
+                  !bridge.isBusy && bridge.pendingAttachments.isEmpty() && mode == Mode.FULLSCREEN
+              com.tom.rv2ide.artificial.agent.compose.AssistantEmptyConversation(
+                  showSuggestions = canSuggest,
+                  onSuggestion = { suggestion ->
+                    if (bridge.conversationEmpty && bridge.text.isBlank() &&
+                        !bridge.isBusy && bridge.pendingAttachments.isEmpty()) {
+                      bridge.text = suggestion
+                    }
+                  },
+              )
+            },
+        )
+    // 消息区放在跳底按钮下方；Compose 空态已在列表内，不再叠加 XML 提示。
     container.addView(
         panel.view,
         0,
@@ -4799,6 +4809,7 @@ class FloatingAssistantView(
     )
     binding.assistantMessages.visibility = android.view.View.GONE
     composePanel = panel
+    updateEmptyState()
   }
 
   /**
@@ -4831,11 +4842,12 @@ class FloatingAssistantView(
     (panel.view.parent as? android.view.ViewGroup)?.removeView(panel.view)
     binding.assistantMessages.visibility = android.view.View.VISIBLE
     composePanel = null
+    updateEmptyState()
   }
 
   private fun updateEmptyState() {
     val empty = adapter.isEmpty()
-    binding.assistantEmpty.isVisible = empty
+    binding.assistantEmpty.isVisible = empty && composePanel == null
     inputBar.conversationEmpty = empty
   }
 
