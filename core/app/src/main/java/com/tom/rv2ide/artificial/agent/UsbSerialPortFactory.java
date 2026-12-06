@@ -69,10 +69,16 @@ public final class UsbSerialPortFactory implements SerialPortFactory {
   @Override
   public com.tom.rv2ide.ai.tool.mcu.EspFlasher.UsbStyle usbStyleOf(String device) {
     // CDC ACM 驱动命中的设备是芯片原生 USB（S2/S3/C3）；其余是 USB-UART 桥。
+    // device 为空时按「唯一设备 / 首个 CDC 设备」推断（与 open 的空语义一致）。
     if (usbManager == null) return com.tom.rv2ide.ai.tool.mcu.EspFlasher.UsbStyle.UART_BRIDGE;
-    for (UsbSerialDriver driver : UsbSerialProber.getDefaultProber().findAllDrivers(usbManager)) {
-      if (deviceId(driver.getDevice()).equals(device)
-          && driver instanceof CdcAcmSerialDriver) {
+    java.util.List<UsbSerialDriver> drivers =
+        UsbSerialProber.getDefaultProber().findAllDrivers(usbManager);
+    if (drivers.isEmpty()) return com.tom.rv2ide.ai.tool.mcu.EspFlasher.UsbStyle.UART_BRIDGE;
+    boolean singleDevice = device == null || device.isEmpty();
+    for (UsbSerialDriver driver : drivers) {
+      boolean match = singleDevice ? drivers.size() == 1
+          : deviceId(driver.getDevice()).equals(device);
+      if (match && driver instanceof CdcAcmSerialDriver) {
         return com.tom.rv2ide.ai.tool.mcu.EspFlasher.UsbStyle.NATIVE_CDC;
       }
     }
