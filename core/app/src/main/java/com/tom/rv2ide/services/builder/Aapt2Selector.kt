@@ -22,6 +22,7 @@ import androidx.annotation.StringRes
 import com.tom.rv2ide.R
 import com.tom.rv2ide.app.BaseApplication
 import com.tom.rv2ide.preferences.internal.BuildPreferences
+import com.tom.rv2ide.tooling.api.Aapt2Config
 import com.tom.rv2ide.utils.Environment
 import com.tom.rv2ide.utils.ReleaseAssets
 import java.io.File
@@ -145,6 +146,7 @@ object Aapt2Selector {
         logger.info("Using aapt2 {}", choice.version)
       }
       cached = choice
+      publishForShellBuilds(choice)
       return choice
     }
   }
@@ -233,6 +235,82 @@ object Aapt2Selector {
   /** 设置变化后清掉缓存，下一次构建重新选。 */
   fun invalidate() {
     cached = null
+  }
+
+  /** 写在属性行上方的说明；撤掉属性时连同它一起移除。 */
+  private const val SHELL_OVERRIDE_COMMENT =
+      "# 由 Android Code Studio 管理：终端和 AI shell 里的 gradlew 使用的 aapt2（与 IDE 构建一致）。"
+
+  /** gradle.properties 里的属性行（不含行尾）；`=` 与 `:` 两种分隔符都认。 */
+  private val shellOverrideLine =
+      Regex("[ \\t]*${Regex.escape(Aapt2Config.PROPERTY_AAPT2_FROM_MAVEN_OVERRIDE)}[ \\t]*[:=].*")
+
+  /**
+   * 把选中的 aapt2 同步给**不经** [GradleBuildService] 的构建：用户终端与 AI shell 里的
+   * `gradlew` 没有 `-Pandroid.aapt2FromMavenOverride`，AGP 会从 Maven 取 x86-64 的 aapt2，
+   * 在手机上起不来（真机实测：`Daemon startup failed`）。
+   *
+   * 写进用户级 gradle.properties 即可：AGP 在所有构建里都读它（真机实测，不带 `-P` 也生效），
+   * IDE 构建照旧显式传 `-P`，两者取值相同。
+   *
+   * 回退到 [LEGACY_VERSION] 时撤掉这一项而不是写入它的路径：那条路径靠 IDE 构建专用的
+   * 兼容层（`acs-compat`）兜着，shell 构建没有它，与其静默产出缺资源的 APK，不如让构建明确失败。
+   * 同步失败只记日志——它只是让 shell 构建少传一个参数，不该影响 IDE 自己的构建。
+   */
+  private fun publishForShellBuilds(choice: Choice) {
+    val home = Environment.GRADLE_USER_HOME ?: return
+    runCatching {
+        val file = File(home, "gradle.properties")
+        val current = if (file.isFile) file.readText() else ""
+        val updated =
+            mergeShellOverride(
+                current,
+                choice.file.absolutePath.takeIf { choice.version != LEGACY_VERSION },
+            )
+        if (updated != current) {
+          file.parentFile?.mkdirs()
+          file.writeText(updated)
+          logger.info("Published aapt2 {} for shell builds", choice.version)
+        }
+      }
+      .onFailure { logger.warn("Unable to publish the aapt2 override for shell builds", it) }
+  }
+
+  /**
+   * 把 [path] 合并进 gradle.properties 的文本；无需改动时返回 [existing] 本身。
+   *
+   * [path] 为 null 表示撤掉这一项。只动这一项（连同紧挨其上的 [SHELL_OVERRIDE_COMMENT]），
+   * 其余每一行连同各自的行尾原样保留。
+   */
+  internal fun mergeShellOverride(existing: String, path: String?): String {
+    // 在换行符之后切开，每一段都带着自己的行尾，拼回去时文件其余部分逐字节不变。
+    val lines = existing.split(Regex("(?<=\\n)")).toMutableList()
+    val index = lines.indexOfFirst { shellOverrideLine.matches(it.trimEnd('\r', '\n')) }
+    if (path == null) {
+      if (index < 0) {
+        return existing
+      }
+      val from =
+          if (index > 0 && lines[index - 1].trimEnd('\r', '\n') == SHELL_OVERRIDE_COMMENT) {
+            index - 1
+          } else {
+            index
+          }
+      return lines.filterIndexed { i, _ -> i !in from..index }.joinToString("")
+    }
+    val entry = "${Aapt2Config.PROPERTY_AAPT2_FROM_MAVEN_OVERRIDE}=$path"
+    if (index < 0) {
+      val eol = if (existing.contains("\r\n")) "\r\n" else "\n"
+      val separator = if (existing.isEmpty() || existing.endsWith("\n")) "" else eol
+      return existing + separator + SHELL_OVERRIDE_COMMENT + eol + entry + eol
+    }
+    val body = lines[index].trimEnd('\r', '\n')
+    val updated = entry + lines[index].substring(body.length)
+    if (lines[index] == updated) {
+      return existing
+    }
+    lines[index] = updated
+    return lines.joinToString("")
   }
 
   /** 纯决策，不碰设备：顺序就是优先级。 */

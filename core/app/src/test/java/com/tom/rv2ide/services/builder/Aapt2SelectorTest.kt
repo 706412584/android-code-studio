@@ -18,9 +18,11 @@
 package com.tom.rv2ide.services.builder
 
 import com.tom.rv2ide.R
+import com.tom.rv2ide.tooling.api.Aapt2Config
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -89,5 +91,62 @@ class Aapt2SelectorTest {
 
     assertFalse(probed)
     assertEquals(legacy, choice.file)
+  }
+
+  // ---- 同步给 shell 构建（终端、AI shell 里的 gradlew）的 gradle.properties ----
+
+  private val overrideKey = Aapt2Config.PROPERTY_AAPT2_FROM_MAVEN_OVERRIDE
+
+  @Test
+  fun shellOverrideIsAppendedAfterWhatTheUserAlreadyHas() {
+    val merged = Aapt2Selector.mergeShellOverride("org.gradle.jvmargs=-Xmx2g", "/home/aapt2-37/aapt2")
+
+    assertTrue(merged.startsWith("org.gradle.jvmargs=-Xmx2g\n"))
+    assertTrue(merged.endsWith("$overrideKey=/home/aapt2-37/aapt2\n"))
+  }
+
+  @Test
+  fun shellOverrideFollowsTheSelectedPath() {
+    val first = Aapt2Selector.mergeShellOverride("", "/home/aapt2-37/aapt2")
+
+    val second = Aapt2Selector.mergeShellOverride(first, "/home/aapt2-36/aapt2")
+
+    assertEquals(first.replace("/home/aapt2-37/aapt2", "/home/aapt2-36/aapt2"), second)
+  }
+
+  @Test
+  fun mergingTheSamePathAgainChangesNothing() {
+    val merged = Aapt2Selector.mergeShellOverride("a=1\n", "/home/aapt2/aapt2")
+
+    assertEquals(merged, Aapt2Selector.mergeShellOverride(merged, "/home/aapt2/aapt2"))
+  }
+
+  @Test
+  fun aLineTheUserWroteByHandIsUpdatedInPlace() {
+    val merged = Aapt2Selector.mergeShellOverride("$overrideKey: /old/aapt2\nb=2", "/new/aapt2")
+
+    assertEquals("$overrideKey=/new/aapt2\nb=2", merged)
+  }
+
+  @Test
+  fun theFallbackRemovesTheOverrideButKeepsEverythingElse() {
+    val merged = Aapt2Selector.mergeShellOverride("# my settings\na=1\n", "/home/aapt2/aapt2")
+
+    assertEquals("# my settings\na=1\n", Aapt2Selector.mergeShellOverride(merged, null))
+  }
+
+  @Test
+  fun removingAnAbsentOverrideChangesNothing() {
+    val text = "a=1\n"
+
+    assertEquals(text, Aapt2Selector.mergeShellOverride(text, null))
+  }
+
+  @Test
+  fun windowsLineEndingsAreKept() {
+    val merged = Aapt2Selector.mergeShellOverride("a=1\r\n", "/home/aapt2/aapt2")
+
+    assertTrue(merged.startsWith("a=1\r\n#"))
+    assertTrue(merged.endsWith("$overrideKey=/home/aapt2/aapt2\r\n"))
   }
 }
