@@ -40,6 +40,9 @@ object TemplateRegistry {
     register(ComposeMultiplatform())
     register(ReactNative())
     register(Flutter())
+    // 单片机固件工程：纯 C + 烧录指引（无 Gradle），烧录走 AI 助手 mcu_* 工具族
+    register(McuEsp32Template())
+    register(McuStm32Template())
     // register(FullscreenActivity())
     // register(TabbedActivity())
     // register(ScrollingActivity())

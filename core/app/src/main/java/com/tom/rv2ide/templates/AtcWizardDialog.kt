@@ -843,7 +843,8 @@ class TemplateAdapter(
     visibleTemplates = templates.filter { template ->
       val group = when {
         template.isCrossPlatform -> 2
-        template.javaClass.simpleName in setOf("GameActivity", "NativeCpp", "LibGdx") -> 1
+        template.javaClass.simpleName in setOf(
+            "GameActivity", "NativeCpp", "LibGdx", "McuEsp32Template", "McuStm32Template") -> 1
         else -> 0
       }
       (category == null || group == category) &&
