@@ -168,43 +168,56 @@ public final class EspFlasher {
     }
   }
 
-  /** esptool 经典进入序列（USB-UART 桥）：组合脉冲复位进 bootloader。 */
+  /**
+   * esptool 经典进入序列（USB-UART 桥）——{@code classic_bootloader_reset}
+   * 逐句翻译。极性同 [enterBootloaderUsbJtag]（true=线有效=低）。
+   *
+   * <pre>
+   *   (F,T) IO0 释放 + EN=LOW 复位
+   *   (T,F) IO0=LOW + EN 释放（芯片带着 IO0=LOW 启动）
+   *   (F,F) IO0 释放（bootloader 已接管）
+   * </pre>
+   */
   private void enterBootloaderBridge() throws IOException {
-    // IO0=LOW（DTR=true）+ EN 脉冲（RTS 翻转）。
-    port.setControlLines(true, false);
+    port.setControlLines(false, true);  // EN=LOW 复位
     sleep(100);
-    port.setControlLines(true, true);
+    port.setControlLines(true, false);  // IO0=LOW，EN 释放
     sleep(100);
-    port.setControlLines(true, false);
+    port.setControlLines(false, false); // IO0 释放
     sleep(50);
   }
 
   /**
    * USB-JTAG-Serial（S2/S3/C3/P4，PID 0x1001）的进入序列：DTR/RTS 脉冲。
    *
-   * <p>照 esptool 的 {@code usb_jtag_bootloader_reset}：USB-JTAG 外设对
-   * 特定脉冲序列敏感（与外置 UART 桥的经典序列**不同**——DTR/RTS 写入
-   * 顺序要经过 (1,1) 态）。进入后 bootloader 在**同一 USB 设备**上应答
-   * ——不重新枚举，串口保持打开，直接 SYNC。
+   * <p>照 esptool 的 {@code usb_jtag_bootloader_reset} 逐句翻译。极性注意：
+   * esptool 的 {@code PIN_HIGH=False}（线无效/高）、{@code PIN_LOW=True}
+   * （线有效/低）——即 pyserial 布尔 {@code true} = 线有效。本接口的
+   * {@code setControlLines(dtr, rts)} 同语义（true=有效=线低）。
    *
-   * <p>时序（esptool 同款 0.1s settle）：
+   * <p>序列（0.1s settle；复位脉冲时 (dtr,rts)=(T,T)，IO0 释放时 (F,T)）：
    * <pre>
-   *   RTS=1 DTR=1  (idle)
-   *   DTR=0        (IO0=LOW)
-   *   RTS=0 DTR=1  (EN 复位脉冲，途经 (1,1))
-   *   RTS=0        (RTS 重写让控制线状态下发)
-   *   DTR=1 RTS=1  (出复位，IO0 释放)
+   *   (F,F) idle
+   *   (T,F) IO0=LOW（DTR 有效）
+   *   (T,F) RTS 重申（值同上，触发 SET_CONTROL_LINE_STATE 下发）
+   *   (T,T) EN 复位脉冲（RTS 有效）
+   *   (F,T) IO0 释放（DTR 无效）
+   *   (F,T) RTS 重写（Windows usbser.sys 的下发 hack，无害于其它栈）
+   *   (F,F) 出复位
    * </pre>
+   * 进入后 bootloader 在**同一 USB 设备**上应答——不重新枚举，直接 SYNC。
    */
   private void enterBootloaderUsbJtag() throws IOException {
-    port.setControlLines(true, true);   // DTR=1 RTS=1 idle
+    port.setControlLines(false, false);  // idle
     sleep(100);
-    port.setControlLines(false, true);  // DTR=0 (IO0=LOW) RTS=1
+    port.setControlLines(true, false);   // IO0=LOW
+    port.setControlLines(true, false);   // RTS 重申
     sleep(100);
-    port.setControlLines(true, false);  // DTR=1 RTS=0 (EN 复位，途经 (1,1))
-    port.setControlLines(true, false);  // RTS 重写（部分主机栈仅在 RTS 变化时下发状态）
+    port.setControlLines(true, true);    // EN 复位脉冲
+    port.setControlLines(false, true);   // IO0 释放
+    port.setControlLines(false, true);   // RTS 重写
     sleep(100);
-    port.setControlLines(true, true);   // 出复位
+    port.setControlLines(false, false);  // 出复位
   }
 
   /** 进下载模式 + SYNC（不走烧录序列）：备份工具上 stub 前用。 */

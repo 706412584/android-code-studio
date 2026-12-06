@@ -145,11 +145,12 @@ final class McuToolsTest {
     RecordingFactory factory = new RecordingFactory("303A:0002");
     factory.nativeCdc = true;
     runFlash(flashTool(factory), new JSONObject().put("firmware_path", "app.bin"));
-    assertTrue(factory.controlLines.size() >= 4, "USB-JTAG 脉冲至少 4 步");
-    // 编码 D=dtr 置位, R=rts 置位：序列 (1,1)→(0,1)→(1,0)→(1,0)→(1,1)
-    assertEquals("DR", factory.controlLines.get(0), "第一步 idle (1,1)");
-    assertEquals("-R", factory.controlLines.get(1), "第二步 IO0=LOW (0,1)");
-    assertEquals("D-", factory.controlLines.get(2), "第三步 EN 复位 (1,0)");
+    assertTrue(factory.controlLines.size() >= 5, "USB-JTAG 脉冲至少 5 步");
+    // 编码 D=dtr 有效, R=rts 有效：序列 (F,F)→(T,F)→(T,T)→(F,T)→(F,F)
+    assertEquals("--", factory.controlLines.get(0), "第一步 idle (F,F)");
+    assertEquals("D-", factory.controlLines.get(1), "第二步 IO0=LOW (T,F)");
+    assertEquals("DR", factory.controlLines.get(3), "第四步 EN 复位脉冲 (T,T)");
+    assertEquals("-R", factory.controlLines.get(4), "第五步 IO0 释放 (F,T)");
   }
 
   @Test
@@ -161,10 +162,11 @@ final class McuToolsTest {
     factory.nativeCdc = true;
     runFlash(flashTool(factory), new JSONObject().put("firmware_path", "app.bin"));
     java.util.List<String> c = factory.controlLines;
-    if (c.size() >= 4) {
-      assertEquals("DR", c.get(0));
-      assertEquals("-R", c.get(1));
-      assertEquals("D-", c.get(2));
+    if (c.size() >= 5) {
+      assertEquals("--", c.get(0));
+      assertEquals("D-", c.get(1));
+      assertEquals("DR", c.get(3));
+      assertEquals("-R", c.get(4));
     }
   }
 
@@ -175,9 +177,9 @@ final class McuToolsTest {
     Files.write(fw, new byte[1024]);
     RecordingFactory factory = new RecordingFactory("10C4:EA60");
     runFlash(flashTool(factory), new JSONObject().put("firmware_path", "app.bin"));
-    // 经典序列首步 (DTR=1, RTS=0)="D-"——与 USB-JTAG 的 (1,1) idle 不同。
+    // 经典序列首步 (F,T)="-R"（EN=LOW 复位）——与 USB-JTAG 的 (F,F) idle 不同。
     assertTrue(factory.controlLines.size() >= 3, "桥也走控制线序列");
-    assertEquals("D-", factory.controlLines.get(0), "经典序列首步 (1,0)");
+    assertEquals("-R", factory.controlLines.get(0), "经典序列首步 EN 复位 (F,T)");
   }
 
   // ---- mcu_flash 输入校验 ----

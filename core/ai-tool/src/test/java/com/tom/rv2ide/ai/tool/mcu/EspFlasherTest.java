@@ -231,8 +231,9 @@ final class EspFlasherTest {
   void enterBootloaderPulsesControlLines() throws Exception {
     FakeChip chip = healthyChip(new byte[64], 0x10000);
     new EspFlasher(chip).flash(new byte[64], 0x10000, 4 * 1024 * 1024, null);
-    // 进入序列后 DTR 保持 true（IO0 拉低），最后状态是 dtr=true rts=false。
-    assertTrue(chip.lastDtr);
+    // 经典序列尾态 (F,F)：IO0 已释放（bootloader 接管后不需要按住）。
+    org.junit.jupiter.api.Assertions.assertFalse(chip.lastDtr);
+    org.junit.jupiter.api.Assertions.assertFalse(chip.lastRts);
   }
 
   @Test
