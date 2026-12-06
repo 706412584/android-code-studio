@@ -38,10 +38,11 @@ import com.tom.rv2ide.templates.TemplateNames
  *
  * <h3>版本组合（2026-10-12，flutter create 实测产物）</h3>
  *
- * Flutter 3.47.7 stable × Dart 3.13.5 × Gradle 9.3.1 × AGP 9.1.0 ×
- * Kotlin 2.4.0。这些是 flutter create 自动写入的值（模板变量
- * templateDefaultGradleVersion 等），**不要手改**——Flutter 工具链
- * 对版本组合有强校验。
+ * Flutter 3.51.0-0.2.pre（工具链镜像）× Gradle 9.5.0 × AGP 9.3.1 ×
+ * Kotlin 2.4.20（SDK 的 `gradle_utils.dart` 默认值）。**不要手改回旧组合**：
+ * 3.47.7 的 Gradle 9.3.1 / AGP 9.1.0 会被 3.51 的 Flutter Gradle 插件拒绝
+ * （最低 AGP 9.1.1、最低 Gradle 9.5.0，真机实测），Flutter 工具链对版本
+ * 组合有强校验。
  *
  * <h3>trimIndent 陷阱</h3>
  *
@@ -56,14 +57,14 @@ object FlutterSources {
   /** Dart 版本（pubspec 的 sdk 约束来源）。 */
   const val DART_VERSION = "3.13.5"
 
-  /** 模板默认的 Gradle 版本（flutter create 写入的 gradle-wrapper.properties 值）。 */
-  const val GRADLE_VERSION = "9.3.1"
+  /** 模板默认的 Gradle 版本（SDK 3.51 的 `templateDefaultGradleVersion`）。 */
+  const val GRADLE_VERSION = "9.5.0"
 
-  /** 模板默认的 AGP 版本。 */
-  const val AGP_VERSION = "9.1.0"
+  /** 模板默认的 AGP 版本（SDK 3.51 要求最低 9.1.1，模板默认 9.3.1）。 */
+  const val AGP_VERSION = "9.3.1"
 
   /** 模板默认的 Kotlin 版本。 */
-  const val KOTLIN_VERSION = "2.4.0"
+  const val KOTLIN_VERSION = "2.4.20"
 
   // ---------------------------------------------------------------------------
   // Android 侧（flutter create 产物固化）
@@ -166,16 +167,45 @@ object FlutterSources {
    */
   fun appBuildGradleKts(packageId: String): String =
       """
+      import java.io.File
+
       plugins {
           id("com.android.application")
           // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
           id("dev.flutter.flutter-gradle-plugin")
       }
 
+      // 设备端构建：Flutter 插件会用空 CMake 工程迫使 AGP 准备 NDK
+      //（打包前剥离 libflutter.so 符号）。AGP 默认的 CMake 3.22.1 与
+      // NDK 28.2 只带 x86-64 主机工具，在 Android arm64 设备上无法执行。
+      // 若本机是 arm64 且 IDE 的 SDK 管理器已装 arm64 版 CMake/NDK，
+      // 显式指向它们；云端 CI（x86-64）不满足条件，保持 Flutter 默认组合。
+      val isArm64Host = System.getProperty("os.arch") in listOf("aarch64", "arm64")
+      val sdkRootDir = System.getenv("ANDROID_HOME") ?: System.getenv("ANDROID_SDK_ROOT")
+      val hasCmake: (String) -> Boolean = { v ->
+          sdkRootDir?.let { File(it, "cmake/${'$'}v/bin/cmake").isFile } ?: false
+      }
+      val hasNdk: (String) -> Boolean = { v ->
+          sdkRootDir?.let { File(it, "ndk/${'$'}v").isDirectory } ?: false
+      }
+      val deviceCmake =
+          if (isArm64Host) listOf("4.1.2", "4.5.1").firstOrNull(hasCmake) else null
+      // NDK 29 的设备版在 linux-x86_64/ 下也放了 arm64 工具（AGP 的 host tag
+      // 固定找那个目录）；31 只有 linux-arm64/，AGP 找不到 llvm-strip，因此 29 优先。
+      val deviceNdk =
+          if (isArm64Host) listOf("29.0.14033849", "31.0.16996043").firstOrNull(hasNdk) else null
+
       android {
           namespace = "$packageId"
           compileSdk = flutter.compileSdkVersion
-          ndkVersion = flutter.ndkVersion
+          deviceCmake?.let { cmakeVersion ->
+              externalNativeBuild {
+                  cmake {
+                      version = cmakeVersion
+                  }
+              }
+          }
+          deviceNdk?.let { ndkVersion = it }
 
           compileOptions {
               sourceCompatibility = JavaVersion.VERSION_17
@@ -649,14 +679,14 @@ object FlutterSources {
   /**
    * `android/gradle/wrapper/gradle-wrapper.properties`。
    *
-   * distributionUrl 用腾讯镜像（与 CMP/RN 模板同策略）——云端 CI 无所谓，
+   * distributionUrl 用阿里云镜像（与其它模板同策略）——云端 CI 无所谓，
    * 但用户若在有网络的环境尝试构建（如桌面 Flutter），镜像更快。
    * 注意 Flutter 模板默认是 `-all.zip`（IDE 需要源码），保留 all 分发。
    */
   fun gradleWrapperProperties(): String {
     // 与 13 份 assets 模板一致：有官方哈希就钉住。
-    // 不钉哈希时，Gradle 8.9 wrapper 在 zip 解压失败后会去拉镜像的 `.sha256`，
-    // 而腾讯镜像不提供该文件（实测 404），真实网络错误会被掩盖成「发行包不存在」。
+    // 不钉哈希时，Gradle wrapper 在 zip 解压失败后会去拉镜像的 `.sha256`，
+    // 而国内镜像不提供该文件（实测 404），真实网络错误会被掩盖成「发行包不存在」。
     val checksum =
         com.tom.rv2ide.utils.GradleDistributionChecksums
             .sha256For(GRADLE_VERSION, allVariant = true)
@@ -863,19 +893,28 @@ object FlutterSources {
    * 用法（本地装了 SDK → 设备直接构建；没装 → 编辑 Dart → 推 GitHub →
    * 下载 artifact）。
    */
-  fun projectReadme(packageId: String, projectName: String, flutterInstalled: Boolean): String {
+  @JvmOverloads
+  fun projectReadme(
+      packageId: String,
+      projectName: String,
+      flutterInstalled: Boolean = false,
+  ): String {
     val localSection = if (flutterInstalled) {
       """
       ## 本地构建（已就绪）
 
-      本机已安装 Flutter SDK（TermuxVoid 预编译，bionic 原生）。两种出包方式：
+      本机已安装 Flutter SDK（TermuxVoid 预编译，bionic 原生）。
 
-      - **本地**：对 AI 助手说「构建这个 Flutter 工程」——助手调
-        `flutter build apk`（debug 出包快，release 走 AOT 全优化）。
-        产物在 `build/app/outputs/flutter-apk/`。
+      - **首次**：工程根目录执行 `flutter pub get` 拉依赖。
+      - **出 APK**：进入 `android/`，执行 `bash gradlew assembleDebug`（Maven 镜像与
+        aapt2 由 IDE 自动配置，无需额外参数）。产物在工程根的
+        `build/app/outputs/apk/debug/`（以及 `flutter-apk/`）。
+      - **release**：把任务换成 `assembleRelease`（AOT 编译，耗时更长）。
+      - **交给 AI 助手**：说「构建这个 Flutter 工程」，它会按上述步骤执行。
       - **云端**：推 GitHub，Actions 出 APK + Web。
 
-      首次构建需 `flutter pub get` 拉依赖（AI 助手会自动处理）。
+      > 不要用 `flutter build apk`：工程默认位于 `/sdcard`（FUSE），不支
+      > 持可执行位，Flutter 工具内部调用 `android/gradlew` 会 Permission denied。
       """.trimIndent()
     } else {
       """
@@ -914,7 +953,7 @@ object FlutterSources {
       由 **Android Code Studio** 的 *Flutter* 模板生成：
       用 Dart 写一份代码，构建 Android APK 与 Web 站点。
 
-      $localSection$cloudSection
+      @BUILD_SECTIONS@
 
       ## 代码补全与诊断（Dart LSP）
 
@@ -931,16 +970,17 @@ object FlutterSources {
 
       ### 满屏红色波浪线是预期行为（不是代码错误）
 
-      打开 Flutter 项目时会看到大量红色波浪线（`package:flutter/material.dart`
-      未解析、类型未知等），**这是设备端缺 Flutter 工具链的必然结果，不是你的
-      代码有问题**：
+      打开 Flutter 项目时，若 `.dart_tool/package_config.json` 尚未生成（没执行
+      过 `flutter pub get`），会看到大量红色波浪线（`package:flutter/material.dart`
+      未解析、类型未知等）——**这是缺包解析数据的必然结果，不是你的代码有问题**：
 
       - Dart 分析器依赖项目内的 `.dart_tool/package_config.json` 做包解析
-      - 该文件由 `flutter pub get` 生成——设备上装不了 Flutter SDK，跑不了
-      - 结果：`package:flutter/...` 全部「未解析」→ 连锁导致所有 Flutter 类型报错
+      - 该文件由 `flutter pub get` 生成；缺失时 `package:flutter/...` 全部
+        「未解析」→ 连锁导致所有 Flutter 类型报错
+      - 若已装 Flutter SDK（见上文），在工程根目录跑一次 `flutter pub get` 即可消除
 
       **云端 CI 构建不受影响**（runner 上有完整 Flutter SDK，会先跑 `pub get`）。
-      判断代码是否真有错：以云端构建结果为准，或本地装了 Flutter 后 `flutter analyze`。
+      判断代码是否真有错：以构建结果为准，或 `flutter analyze`。
       如需减少设备端噪声，可临时关闭 Dart LSP（设置 → 语言服务器）。
 
       ## 项目结构
@@ -993,5 +1033,9 @@ object FlutterSources {
       | Kotlin | $KOTLIN_VERSION |
       | 包名 | $packageId |
       """
-          .trimIndent() + "\n"
+          .trimIndent()
+          .replace(
+              "@BUILD_SECTIONS@",
+              if (cloudSection.isEmpty()) localSection else "$localSection\n$cloudSection",
+          ) + "\n"
 }

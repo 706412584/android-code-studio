@@ -40,36 +40,35 @@ import kotlinx.coroutines.withContext
 /**
  * Flutter 模板：用 Dart 写一份代码，构建 Android APK 与 Web 站点。
  *
- * <h3>设备端不构建（本模板与其它模板的根本差异）</h3>
+ * <h3>两条出包路径</h3>
  *
- * Flutter 的构建必须有完整 Flutter SDK（Dart 编译器 + 引擎工具链）：
- * - `settings.gradle.kts` 的 `require(flutterSdkPath != null)` 缺 SDK 即失败
- * - Dart 产物（kernel_blob.bin / app.so）必须由 SDK 内 `flutter assemble`
- *   生成，任何 Maven 都没有
- * - 官方 HostPlatform 枚举不含 Android/bionic（flutter issue #75864 至今 open）
+ * Dart 产物（kernel_blob.bin / app.so）必须由 Flutter SDK 内的 `flutter assemble`
+ * 生成，任何 Maven 都没有；官方 HostPlatform 枚举也不含 Android/bionic
+ * （flutter issue #75864 至今 open）。因此：
  *
- * 因此本模板生成**完整工程骨架**（flutter create 3.47.7 产物固化到 assets）
- * + **GitHub Actions workflow**：设备端只编辑 Dart 代码（纯文本打开——
- * ACS 编辑器暂未内置 Dart 语言支持），推送到 GitHub 后云端出 APK 与
- * Web 站点。README 显著说明了这一点。
+ * - **本地**：在「构建环境 → 工具链」装好 Flutter SDK（`FlutterMirror`，TermuxVoid
+ *   的 aarch64 预编译包）后，在 shell 里 `flutter pub get`，再进 `android/` 执行
+ *   `bash gradlew assembleDebug` 即可出 APK（README 写了步骤）。
+ * - **云端**：模板自带 GitHub Actions workflow，推送到 GitHub 后出 APK 与 Web 站点。
  *
- * <h3>版本组合（flutter create 实测产物）</h3>
+ * IDE 的构建按钮不走本地这条链路：Flutter 的 Gradle 根在 `android/` 子目录，
+ * 根目录没有 settings 文件，Tooling API 建不了连接——本地构建走 shell。
  *
- * Flutter 3.47.7 × Dart 3.13.5 × Gradle 9.3.1 × AGP 9.1.0 × Kotlin 2.4.0。
- * 这些值由 Flutter 工具链写入（templateDefaultGradleVersion 等），不要手改。
+ * <h3>版本组合</h3>
+ *
+ * 见 `FlutterSources` 文件头（Gradle / AGP / Kotlin 取自 SDK 3.51 的默认值，不要手改）。
  *
  * <h3>工程形态</h3>
  *
  * 标准 Flutter 布局：Gradle 根在 `android/` 子目录（Flutter 工具链的固定
  * 约定——`flutter build` 从 android/ 启动 gradle），项目根是 Dart 包根
- * （pubspec.yaml）。ACS 的设备端构建服务虽然只认项目根的 gradlew，但本
- * 模板设备端本来就不构建，所以这个布局差异无影响。
+ * （pubspec.yaml）。
  */
 class Flutter : Template {
   override val displayName = "Flutter"
   override val description =
-      "跨平台：一份 Dart 代码出 Android、iOS、网页。编辑器内置 Dart 补全，" +
-          "APK 与网页产物由「云编译」云端出包"
+      "跨平台：一份 Dart 代码出 Android、iOS、网页。编辑器内置 Dart 补全；" +
+          "装了 Flutter SDK 可在手机上本地出 APK，也可云端出包"
   override val isCrossPlatform = true
   override val templateType = Template.TemplateType.OTHER
 

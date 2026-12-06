@@ -38,13 +38,14 @@ public class FlutterSourcesTest {
 
   @Test
   public void versionMatrix_matchesFlutterCreateOutput() {
-    // 这些值来自 flutter create 3.47.7 的真实产物（templateDefault* 常量），
-    // 升级 Flutter 时全套一起换。
+    // 构建版本来自 SDK 3.51 的 gradle_utils.dart 默认值（templateDefault*）。
+    // 旧组合 9.3.1/9.1.0 会被 3.51 的 Gradle 插件拒绝（最低 AGP 9.1.1、
+    // 最低 Gradle 9.5.0），升级 Flutter 时全套一起换。
     assertEquals("3.47.7", FlutterSources.FLUTTER_VERSION);
     assertEquals("3.13.5", FlutterSources.DART_VERSION);
-    assertEquals("9.3.1", FlutterSources.GRADLE_VERSION);
-    assertEquals("9.1.0", FlutterSources.AGP_VERSION);
-    assertEquals("2.4.0", FlutterSources.KOTLIN_VERSION);
+    assertEquals("9.5.0", FlutterSources.GRADLE_VERSION);
+    assertEquals("9.3.1", FlutterSources.AGP_VERSION);
+    assertEquals("2.4.20", FlutterSources.KOTLIN_VERSION);
   }
 
   // ------------------------------------------------------------------ settings.gradle.kts

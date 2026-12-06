@@ -174,6 +174,14 @@ public final class GradleBuildTool extends BaseTool {
       // 区分两种「不可用」：项目没打开 vs 该项目还没有构建连接。
       // 混为一谈会让模型反复重试同一个调用。
       if (projectPath != null && !projectPath.trim().isEmpty()) {
+        // Flutter 工程：Gradle 根在 android/ 子目录，根目录没有 settings 文件，
+        // Tooling API 建不了连接。这条路径只能走 shell（实测可用配方）。
+        if (isFlutterProject(projectPath)) {
+          return error(
+              "Flutter 工程的 Gradle 根在 android/ 子目录，无法建立 Tooling API 连接。"
+                  + "请改用 shell_execute：先 `flutter pub get`，然后 "
+                  + "`cd android && bash gradlew assembleDebug`。");
+        }
         return error(
             "项目 " + projectPath + " 尚未建立构建连接。"
                 + "请先在 IDE 中打开该项目并等待初始化完成、"
@@ -374,6 +382,12 @@ public final class GradleBuildTool extends BaseTool {
       return;
     }
     sb.append(detail);
+  }
+
+  /** 根目录有 pubspec.yaml 且 android/ 下有 gradlew，即 Flutter 工程。 */
+  private static boolean isFlutterProject(String projectPath) {
+    File root = new File(projectPath);
+    return new File(root, "pubspec.yaml").isFile() && new File(root, "android/gradlew").isFile();
   }
 
   /**

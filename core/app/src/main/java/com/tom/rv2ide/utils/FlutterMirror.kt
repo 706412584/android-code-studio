@@ -13,6 +13,7 @@ import android.os.Build
 import com.termux.shared.termux.TermuxConstants
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
@@ -152,6 +153,14 @@ object FlutterMirror {
         .filter { it.isFile && it.name == "gen_snapshot" || it.name == "flutter-dev" }
         .forEach { it.setExecutable(true) }
 
+    // ---- shebang 改写 ----
+    // Android 没有 /usr/bin/env，而 Flutter Gradle 插件（build.gradle 的
+    // `executable("$flutterSdk/bin/flutter")`）由 Gradle daemon 直接 exec 脚本。
+    // daemon 由 App 进程拉起，不带 termux-exec 的 LD_PRELOAD，shebang 必须是
+    // Termux 绝对路径才能启动；终端里有 login 注入的预载，两条路径都应成立。
+    val rewritten = rewriteShebangs(sdkRoot(), onOutput)
+    onOutput("[镜像] 已改写 $rewritten 个脚本的 shebang（Termux bash 绝对路径）。")
+
     // ---- PATH 注入：Termux 的 login shell 会 source $PREFIX/etc/profile.d/*.sh ----
     // 比 Java 侧改 PATH 干净：AI 的 shell_execute（Termux 后端）、用户终端
     // 都自动生效。dart 的 pub 缓存走 HOME。
@@ -176,6 +185,62 @@ object FlutterMirror {
       onOutput("[镜像] 解压完成但 ${flutterBin.absolutePath} 不可执行。")
       false
     }
+  }
+
+  /**
+   * 把 SDK 内可执行脚本的 bash shebang 改写成 Termux 的 bash 绝对路径，返回改写的文件数。
+   *
+   * <p>为什么需要：Flutter 的 Gradle 插件由 Gradle daemon 直接 exec
+   * `$flutterSdk/bin/flutter`，daemon 继承的是 App 进程环境（没有 termux-exec
+   * 的 LD_PRELOAD），Android 又没有 `/usr/bin/env`——不改写时构建以
+   * "bad interpreter" 失败。
+   *
+   * <p><b>只改 bash 系列</b>（`/usr/bin/env bash`、`/bin/bash`、`/usr/bin/bash`）：
+   * 前两种写法里的 `/usr/bin/…` 在 Android 上不存在，`/bin/bash` 要 Android 10 才有。
+   * `#!/bin/sh` 原生就能解析，保持原样——真机 SDK 里有 13 个这样的脚本，不改写时
+   * 构建照样成功，换了解释器反而没有验证过。
+   *
+   * <p><b>只看有执行位的文件</b>：shebang 只在脚本被直接 exec 时才起作用；没有执行位的
+   * 脚本总是经解释器调用（如被 source 的 `bin/internal/shared.sh`），改了也没有意义。
+   * 范围限于 SDK 自身（安装器所有，升级时整体覆盖）。
+   */
+  internal fun rewriteShebangs(sdkRoot: File, onOutput: (String) -> Unit = {}): Int {
+    val shebang = "#!${TermuxConstants.TERMUX_PREFIX_DIR_PATH}/bin/bash"
+    var count = 0
+    sdkRoot
+        .walkTopDown()
+        .filter { it.isFile && it.canExecute() }
+        .forEach { file ->
+          try {
+            if (rewriteShebang(file, shebang)) count++
+          } catch (e: IOException) {
+            onOutput("[镜像] shebang 改写失败：${file.absolutePath}（${e.message}）")
+          }
+        }
+    return count
+  }
+
+  /** Android 上解析不了的 bash shebang（首行，已去掉行尾的回车与空白）。 */
+  private val BASH_SHEBANGS = setOf("#!/usr/bin/env bash", "#!/bin/bash", "#!/usr/bin/bash")
+
+  /** 首行不是 [BASH_SHEBANGS] 之一时原样返回 false；否则把首行换成 [shebang]。 */
+  private fun rewriteShebang(file: File, shebang: String): Boolean {
+    val head =
+        file.inputStream().use { input ->
+          val buffer = ByteArray(256)
+          val n = input.read(buffer)
+          if (n > 2) String(buffer, 0, n, Charsets.UTF_8) else ""
+        }
+    val original = head.substringBefore('\n').trimEnd('\r', ' ', '\t')
+    if (original !in BASH_SHEBANGS) return false
+    val bytes = file.readBytes()
+    FileOutputStream(file).use { out ->
+      out.write(shebang.toByteArray(Charsets.UTF_8))
+      // 匹配到的 shebang 是纯 ASCII，字符数即字节数；其后的内容（行尾空白、换行、正文）
+      // 逐字节照搬。
+      out.write(bytes, original.length, bytes.size - original.length)
+    }
+    return true
   }
 
   /** tar.xz 解压（纯 Java XZ + tar：Android 无 xz 命令的兜底走 shell tar -xJ）。 */

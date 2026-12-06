@@ -118,10 +118,15 @@ public final class TermuxShellBackend implements ShellBackend {
 
   @Override
   public String capabilitySummary() {
-    // Flutter SDK 装了（构建环境→工具链的镜像直装）就把它列出来——
-    // 模型据此知道可以在本机跑 flutter pub get / flutter build。
-    String flutter = com.tom.rv2ide.utils.FlutterMirror.isInstalled()
-        ? "，flutter（本地出 APK，含 release AOT）" : "";
+    // Flutter SDK 装了（构建环境→工具链的镜像直装）就把它列出来，并给出**实测可用**
+    // 的本地构建配方：直接 `flutter build apk` 在 /sdcard 工程上会因 FUSE 不支持
+    // 可执行位而 Permission denied（Flutter 内部 exec android/gradlew），必须
+    // `bash gradlew`。Maven 镜像与 aapt2 由 IDE 写进 Gradle 用户目录，无需额外参数。
+    String flutter =
+        com.tom.rv2ide.utils.FlutterMirror.isInstalled()
+            ? "，flutter（本地出 APK：工程根 flutter pub get，然后 android/ 下 "
+                + "bash gradlew assembleDebug）"
+            : "";
     return "命令行工具链齐全（git/node/python" + flutter + "），但没有 adb/root 权限。";
   }
 
