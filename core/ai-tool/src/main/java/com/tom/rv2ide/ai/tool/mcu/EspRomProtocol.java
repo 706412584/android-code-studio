@@ -57,6 +57,8 @@ public final class EspRomProtocol {
   public static final int CMD_SPI_FLASH_MD5 = 0x13;
   /** stub loader 的读 flash 命令（上传 stub 后可用；ROM 不认识）。 */
   public static final int CMD_READ_FLASH_STUB = 0xD2;
+  /** ROM 自带慢速读（每命令 64B；esptool 在 stub 不可用时的 fallback）。 */
+  public static final int CMD_READ_FLASH_SLOW = 0x0E;
 
   /** ESP32 ROM loader 的 SPI flash 寄存器基址（芯片识别用）。 */
   public static final long ESP32_SPI_BASE = 0x3FF42000L;
@@ -166,6 +168,22 @@ public final class EspRomProtocol {
     java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream(8);
     writeIntLE(out, entryPoint == 0 ? 1 : 0);
     writeIntLE(out, (int) entryPoint);
+    return out.toByteArray();
+  }
+
+  /** READ_FLASH_SLOW（ROM）参数：偏移 + 长度（响应 data 直接带 64 字节块）。 */
+  public static byte[] readFlashSlowData(long offset, int length) {
+    ByteArrayOutputStream out = new ByteArrayOutputStream(8);
+    writeIntLE(out, (int) offset);
+    writeIntLE(out, length);
+    return out.toByteArray();
+  }
+
+  /** CHANGE_BAUDRATE 参数：新波特率 + 0（对 ROM）。 */
+  public static byte[] changeBaudData(int baud) {
+    ByteArrayOutputStream out = new ByteArrayOutputStream(8);
+    writeIntLE(out, baud);
+    writeIntLE(out, 0);
     return out.toByteArray();
   }
 

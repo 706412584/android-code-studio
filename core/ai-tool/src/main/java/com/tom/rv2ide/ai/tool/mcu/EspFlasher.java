@@ -159,6 +159,61 @@ public final class EspFlasher {
   }
 
   /**
+   * ROM 慢速读 flash（READ_FLASH_SLOW 0x0E）：每命令最多 64 字节，
+   * 响应的 data 段直接带数据 + 4 字节状态。
+   *
+   * <p>esptool 的 fallback 路径——不依赖 stub。慢（115200 下约
+   * 8KB/min）但确定可靠；配合 {@link #changeBaud} 提速。
+   *
+   * @param progress 每 4KB 回调一次（可 null）
+   */
+  public byte[] romReadFlash(long offset, int length, Progress progress)
+      throws IOException, ProtocolException {
+    java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream(length);
+    int block = 0;
+    while (out.size() < length) {
+      int want = Math.min(64, length - out.size());
+      Response response = command(EspRomProtocol.CMD_READ_FLASH_SLOW,
+          EspRomProtocol.readFlashSlowData(offset + out.size(), 64), 0, CMD_TIMEOUT_MS * 3);
+      EspRomProtocol.checkStatus(response);
+      // data = 64 字节块（不足部分 ROM 补 0/FF）+ 4 状态字节。
+      byte[] payload = response.data;
+      if (payload.length < 64) {
+        throw new ProtocolException("READ_FLASH_SLOW 响应过短: " + payload.length);
+      }
+      byte[] blockData = java.util.Arrays.copyOfRange(payload, 0, Math.min(want, 64));
+      out.write(blockData, 0, blockData.length);
+      block++;
+      if (progress != null && (out.size() % 4096 == 0 || out.size() >= length)) {
+        progress.onProgress((int) (100L * out.size() / Math.max(1, length)),
+            "已读 " + out.size() + "/" + length);
+      }
+    }
+    return out.toByteArray();
+  }
+
+  /** SPI 初始化（ROM 命令 SPI_ATTACH + SPI_SET_PARAMS；备份读取前调）。 */
+  public void attachSpi() throws IOException, ProtocolException {
+    command(EspRomProtocol.CMD_SPI_ATTACH, EspRomProtocol.spiAttachData(), 0, CMD_TIMEOUT_MS);
+    command(EspRomProtocol.CMD_SPI_SET_PARAMS,
+        EspRomProtocol.spiSetParamsData(4 * 1024 * 1024L), 0, CMD_TIMEOUT_MS);
+  }
+
+  /** ROM 的 SPI_FLASH_MD5 命令（返回 Response，含 32 hex ASCII + 状态）。 */
+  public com.tom.rv2ide.ai.tool.mcu.EspRomProtocol.Response md5Of(long offset, int length)
+      throws IOException, ProtocolException {
+    return command(EspRomProtocol.CMD_SPI_FLASH_MD5,
+        EspRomProtocol.md5Data(offset, length), 0, CMD_TIMEOUT_MS * 5);
+  }
+
+  /** 提速：CHANGE_BAUDRATE（ROM 支持；烧录/读取前调）。 */
+  public void changeBaud(int baud) throws IOException, ProtocolException {
+    command(EspRomProtocol.CMD_CHANGE_BAUDRATE, EspRomProtocol.changeBaudData(baud), 0,
+        CMD_TIMEOUT_MS);
+    sleep(50);
+  }
+
+  /**
    * 按串口代际选择进入下载模式的序列。
    *
    * <p><b>USB-JTAG 注意</b>：复位会导致芯片 USB 重新枚举——当前连接

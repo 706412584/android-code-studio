@@ -160,11 +160,6 @@ public final class McuBackupTool extends BaseTool {
             + String.join(", ", devices));
       }
 
-      EspStubLoader.StubImage stub = stubProvider.stubFor(chip);
-      if (stub == null) {
-        return error("不支持的芯片: " + chip + "（当前支持 esp32/esp32s2/esp32s3/esp32c3）");
-      }
-
       EspFlasher.UsbStyle style = portFactory.usbStyleOf(device);
       SerialPort port = portFactory.open(device);
       try {
@@ -186,23 +181,22 @@ public final class McuBackupTool extends BaseTool {
         flasher = new EspFlasher(port);
         flasher.setUsbStyle(EspFlasher.UsbStyle.UART_BRIDGE); // 已进入，不再复位
         flasher.syncOnly();
+        // SPI 初始化（ROM 要求：不 attach 则读 flash 直接失败）。
+        flasher.attachSpi();
 
-        EspStubLoader loader = new EspStubLoader(port, style == EspFlasher.UsbStyle.NATIVE_CDC);
-        loader.runStub(stub);
-
-        // SPI 初始化：flash controller 不 attach，stub 的 SPIRead 直接失败
-        // → 死锁在等主机 ack（esptool 的 attach_flash 语义；对 stub 也发，
-        // stub_commands 对重复 attach 幂等）。
-        loader.attachSpi();
-
-        // 分段读（2MB/段）：stub 的 READ_FLASH 一次喂太大会撑爆 RAM 缓冲。
-        byte[] all = new byte[(int) size];
-        int done = 0;
-        while (done < size) {
-          int chunk = (int) Math.min(MAX_CHUNK, size - done);
-          byte[] part = loader.readFlash(offset + done, chunk);
-          System.arraycopy(part, 0, all, done, chunk);
-          done += chunk;
+        // ROM 慢读（READ_FLASH_SLOW）：每命令 64 字节。放弃 stub 路径——
+        // v1/v2 stub 在 USB-JTAG 上数据帧均收不到（stub IO 后端问题），
+        // ROM 慢读全走 ROM 命令，与烧录同一信任域。
+        byte[] all = flasher.romReadFlash(offset, (int) size,
+            (percent, stage) -> { });
+        // MD5 校验：ROM 的 SPI_FLASH_MD5。
+        com.tom.rv2ide.ai.tool.mcu.EspRomProtocol.Response md5 =
+            flasher.md5Of(offset, (int) size);
+        String romMd5 = EspRomProtocol.parseRomMd5(md5);
+        String localMd5 = EspFlasher.md5Hex(all);
+        if (!romMd5.equalsIgnoreCase(localMd5)) {
+          return error("MD5 校验失败：芯片=" + romMd5 + " 本地=" + localMd5
+              + "（读取数据可能损坏，请重试）");
         }
 
         // 落盘：项目下 backups/。

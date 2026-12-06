@@ -110,25 +110,30 @@ final class McuBackupTest {
     }
   }
 
-  /** 按脚本驱动一次「stub 已跑起来」的芯片 + READ_FLASH 数据回放。 */
+  /**
+   * ROM 慢读路径的芯片：SYNC → SPI_ATTACH → SET_PARAMS →
+   * READ_FLASH_SLOW×N（每命令 64B+4 状态）→ SPI_FLASH_MD5。
+   */
   private static ScriptedChip chipWithFlashContent(byte[] flashContent) {
     ScriptedChip chip = new ScriptedChip();
-    // SYNC 应答。
     chip.respondRomOk(EspRomProtocol.CMD_SYNC);
-    // MEM 序列应答（begin/data/end）。
-    chip.respondOk(EspRomProtocol.CMD_MEM_BEGIN);
-    chip.respondOk(EspRomProtocol.CMD_MEM_DATA);
-    chip.respondOk(EspRomProtocol.CMD_MEM_END);
-    // OHAI（裸帧，无命令头）。
-    chip.sendRaw("OHAI".getBytes(StandardCharsets.US_ASCII));
-    // SPI 初始化（attachSpi 补充命令）。
-    chip.respondOk(EspRomProtocol.CMD_SPI_ATTACH);
-    chip.respondOk(EspRomProtocol.CMD_SPI_SET_PARAMS);
-    // READ_FLASH 的命令 ack（stub 风格 2 字节状态）。
-    chip.respondOk(EspRomProtocol.CMD_READ_FLASH_STUB);
-    // 裸数据帧 + 尾部 MD5 帧。
-    chip.sendRaw(flashContent);
-    chip.sendRaw(EspFlasher.md5(flashContent));
+    chip.respondRomOk(EspRomProtocol.CMD_SPI_ATTACH);
+    chip.respondRomOk(EspRomProtocol.CMD_SPI_SET_PARAMS);
+    // READ_FLASH_SLOW：每次响应带 64B 数据 + 4B 状态（ROM 风格）。
+    int blocks = (flashContent.length + 63) / 64;
+    for (int i = 0; i < blocks; i++) {
+      int from = i * 64;
+      int len = Math.min(64, flashContent.length - from);
+      byte[] payload = new byte[64 + 4];
+      System.arraycopy(flashContent, from, payload, 0, len);
+      // 剩余补 0（ROM 总回 64B 缓冲）。
+      chip.respond(EspRomProtocol.CMD_READ_FLASH_SLOW, payload);
+    }
+    // MD5：32 hex ASCII + 4 状态。
+    String md5 = EspFlasher.md5Hex(flashContent);
+    byte[] md5Payload = new byte[36];
+    System.arraycopy(md5.getBytes(), 0, md5Payload, 0, 32);
+    chip.respond(EspRomProtocol.CMD_SPI_FLASH_MD5, md5Payload);
     return chip;
   }
 
@@ -179,11 +184,27 @@ final class McuBackupTest {
     assertTrue(e.getMessage().contains("OHAI"), e.getMessage());
   }
 
+  /** stub 路径专用桩（stub loader 单元测试用，与 ROM 慢读桩分离）。 */
+  private static ScriptedChip chipWithStubRead(byte[] flashContent) {
+    ScriptedChip chip = new ScriptedChip();
+    chip.respondRomOk(EspRomProtocol.CMD_SYNC);
+    chip.respondOk(EspRomProtocol.CMD_MEM_BEGIN);
+    chip.respondOk(EspRomProtocol.CMD_MEM_DATA);
+    chip.respondOk(EspRomProtocol.CMD_MEM_END);
+    chip.sendRaw("OHAI".getBytes(StandardCharsets.US_ASCII));
+    chip.respondOk(EspRomProtocol.CMD_SPI_ATTACH);
+    chip.respondOk(EspRomProtocol.CMD_SPI_SET_PARAMS);
+    chip.respondOk(EspRomProtocol.CMD_READ_FLASH_STUB);
+    chip.sendRaw(flashContent);
+    chip.sendRaw(EspFlasher.md5(flashContent));
+    return chip;
+  }
+
   @Test
   void readFlashReceivesDataVerifiesMd5AndAcks() throws Exception {
     byte[] flash = new byte[256];
     Arrays.fill(flash, (byte) 0xA5);
-    ScriptedChip chip = chipWithFlashContent(flash);
+    ScriptedChip chip = chipWithStubRead(flash);
 
     new EspFlasher(chip).syncOnly();
     EspStubLoader loader = new EspStubLoader(chip, false);
@@ -206,7 +227,7 @@ final class McuBackupTest {
   void readFlashRejectsCorruptData() throws Exception {
     byte[] flash = new byte[128];
     Arrays.fill(flash, (byte) 0x5A);
-    ScriptedChip chip = chipWithFlashContent(flash);
+    ScriptedChip chip = chipWithStubRead(flash);
     // 篡改回放的数据帧（队列倒数第 2 个：...READ_ACK, data, md5）。
     // 不动队头（SYNC 应答是 syncOnly 的第一个消费对象）。
     java.util.ArrayList<byte[]> frames = new java.util.ArrayList<>(chip.fromDevice);
