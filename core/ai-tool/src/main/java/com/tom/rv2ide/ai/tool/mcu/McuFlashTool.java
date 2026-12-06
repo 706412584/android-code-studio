@@ -63,8 +63,9 @@ public final class McuFlashTool extends BaseTool {
     java.util.List<String> listDevices();
 
     /**
-     * 设备的 USB 代际：CDC ACM 是 S2/S3/C3 原生 USB（1200bps 触摸进
-     * 下载模式），USB-UART 桥是经典 ESP32（DTR/RTS 时序）。
+     * 设备的 USB 代际：CDC ACM 设备（VID 303A）是 USB-JTAG-Serial
+     * （S2/S3/C3/P4），用 USB-JTAG 脉冲序列进下载模式；USB-UART 桥
+     * （CP210x/CH340 等）是经典 ESP32，用经典 DTR/RTS 序列。
      * 默认返回 {@link EspFlasher.UsbStyle#UART_BRIDGE}（未知设备按桥处理）。
      */
     default EspFlasher.UsbStyle usbStyleOf(String device) {
@@ -72,9 +73,9 @@ public final class McuFlashTool extends BaseTool {
     }
 
     /**
-     * 1200bps 触摸后设备重新枚举，旧连接已失效——按设备重扫重开。
-     * 原生 USB 芯片触摸后 VID 不变（Espressif 0x303A），device 标识稳定。
-     * 默认实现直接复用 open（适用于不重新枚举的桩/测试）。
+     * 保留接口：历史上为 1200bps 触摸后的重新枚举准备。USB-JTAG 模式
+     * 确认**不换描述符**（bootloader 同设备应答）后已不使用，但留着以备
+     * ROM 直连场景（真有换描述符的板型）。
      */
     default SerialPort reopen(String device) throws IOException {
       return open(device);
@@ -195,25 +196,14 @@ public final class McuFlashTool extends BaseTool {
 
       SerialPort port = portFactory.open(device);
       try {
-        // 串口代际：CDC ACM 设备是 S2/S3/C3 原生 USB（1200bps 触摸），
-        // USB-UART 桥是经典 ESP32（DTR/RTS 时序）。
+        // 串口代际：USB-JTAG-Serial（S2/S3/C3，CDC 设备）用 USB-JTAG 脉冲序列
+        // 进下载模式；USB-UART 桥（经典 ESP32）用 DTR/RTS 经典序列。
+        // 两者都不换 USB 描述符——bootloader 在同一设备上应答，无需 reopen。
         EspFlasher.UsbStyle style = portFactory.usbStyleOf(device);
-        if (style == EspFlasher.UsbStyle.NATIVE_CDC) {
-          // 原生 USB：先触摸复位（设备会重新枚举），再按新设备重开。
-          port.open(EspFlasher.TOUCH_BAUD);
-          port.close();
-          try {
-            Thread.sleep(3000);
-          } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-          }
-          port = portFactory.reopen(device);
-        }
         port.open(EspFlasher.SYNC_BAUD);
-        StringBuilder report = new StringBuilder();
         EspFlasher flasher = new EspFlasher(port);
-        // 进入序列已由上面按代际处理完，flash() 内部走桥式（不再触摸）。
-        flasher.setUsbStyle(EspFlasher.UsbStyle.UART_BRIDGE);
+        flasher.setUsbStyle(style);
+        StringBuilder report = new StringBuilder();
         String md5 = flasher.flash(data, offset, flashSize, (percent, stage) ->
             report.setLength(0));
         flasher.runUserCode();

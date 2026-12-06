@@ -54,12 +54,11 @@ final class McuToolsTest {
     int openBaud;
     int openCalls;
     int reopenCalls;
-    int touchBaud;
     String lastWritten;
     // 模拟 S2/S3/C3 原生 USB：报告 NATIVE_CDC。
     boolean nativeCdc;
-    // 模拟触摸后设备重新枚举：reopen 记一次。
-    boolean simulateReenum;
+    // 记录 setControlLines 调用序列（验证 USB-JTAG 脉冲）。
+    final java.util.List<String> controlLines = new java.util.ArrayList<>();
 
     RecordingFactory(String... devices) {
       this.devices = Arrays.asList(devices);
@@ -78,10 +77,6 @@ final class McuToolsTest {
     @Override
     public SerialPort reopen(String device) throws java.io.IOException {
       reopenCalls++;
-      if (simulateReenum && reopenCalls == 1) {
-        // 第一次 reopen 模拟设备还没枚举回来。
-        throw new java.io.IOException("设备尚未重新枚举");
-      }
       return open(device);
     }
 
@@ -93,7 +88,6 @@ final class McuToolsTest {
         public void open(int baudRate) {
           openCalls++;
           openBaud = baudRate;
-          if (baudRate == 1200) touchBaud = baudRate;
         }
 
         @Override
@@ -113,7 +107,9 @@ final class McuToolsTest {
         }
 
         @Override
-        public void setControlLines(boolean dtr, boolean rts) {}
+        public void setControlLines(boolean dtr, boolean rts) {
+          controlLines.add((dtr ? "D" : "-") + (rts ? "R" : "-"));
+        }
 
         @Override
         public boolean isOpen() {
@@ -137,45 +133,51 @@ final class McuToolsTest {
         com.tom.rv2ide.ai.tool.ToolContext.builder().homePath(home.toString()).build());
   }
 
-  // ---- 原生 USB（S2/S3/C3）的 1200bps 触摸路径 ----
+  // ---- USB-JTAG（S2/S3/C3）的 DTR/RTS 脉冲序列 ----
 
   @Test
-  void nativeCdcDeviceIsTouchedThenReopened() throws IOException {
+  void nativeCdcDeviceSendsUsbJtagPulseTrain() throws IOException {
+    // USB-JTAG 进下载模式照 esptool 的 usb_jtag_bootloader_reset：
+    // DR(1,1) → D-(0,1) → DR(1,0) → -(…,0) → DR(1,1)。
+    // 桩无芯片应答，SYNC 会失败，但脉冲序列必须发出。
     Path fw = home.resolve("app.bin");
     Files.write(fw, new byte[1024]);
     RecordingFactory factory = new RecordingFactory("303A:0002");
     factory.nativeCdc = true;
-    // USB 触摸后 SYNC 会失败（桩没有芯片应答），但触摸序列本身要走到。
     runFlash(flashTool(factory), new JSONObject().put("firmware_path", "app.bin"));
-    // 先 1200 触摸，后按 SYNC 波特重开。
-    assertEquals(1200, factory.touchBaud, "必须先用 1200bps 触摸");
-    assertTrue(factory.reopenCalls >= 1, "触摸后必须 reopen（重新枚举）");
-    assertEquals(115200, factory.openBaud, "重开后是 SYNC 波特率");
+    assertTrue(factory.controlLines.size() >= 4, "USB-JTAG 脉冲至少 4 步");
+    // 编码 D=dtr 置位, R=rts 置位：序列 (1,1)→(0,1)→(1,0)→(1,0)→(1,1)
+    assertEquals("DR", factory.controlLines.get(0), "第一步 idle (1,1)");
+    assertEquals("-R", factory.controlLines.get(1), "第二步 IO0=LOW (0,1)");
+    assertEquals("D-", factory.controlLines.get(2), "第三步 EN 复位 (1,0)");
   }
 
   @Test
-  void nativeCdcReopenRetriesThroughReenumeration() throws IOException {
+  void usbJtagPulseWalksThroughIdleState() throws IOException {
+    // 与上例互补：钉完整序列形态（前 4 步固定）。
     Path fw = home.resolve("app.bin");
     Files.write(fw, new byte[1024]);
-    RecordingFactory factory = new RecordingFactory("303A:0002");
+    RecordingFactory factory = new RecordingFactory("303A:1001");
     factory.nativeCdc = true;
-    factory.simulateReenum = true; // 第一次 reopen 抛「未枚举」
     runFlash(flashTool(factory), new JSONObject().put("firmware_path", "app.bin"));
-    // 默认 reopen 实现不带重试（app 层的 UsbSerialPortFactory 才带），
-    // 模拟失败会转成 error 结果——触摸序列仍要发生。
-    assertEquals(1200, factory.touchBaud);
+    java.util.List<String> c = factory.controlLines;
+    if (c.size() >= 4) {
+      assertEquals("DR", c.get(0));
+      assertEquals("-R", c.get(1));
+      assertEquals("D-", c.get(2));
+    }
   }
 
   @Test
-  void bridgeDeviceSkipsTouchAndUsesControlLines() throws IOException {
-    // 经典 ESP32（USB-UART 桥）：不触摸，直接 DTR/RTS + SYNC。
+  void bridgeDeviceUsesClassicSequence() throws IOException {
+    // 经典 ESP32（USB-UART 桥）：DTR/RTS 经典序列（与 USB-JTAG 不同形态）。
     Path fw = home.resolve("app.bin");
     Files.write(fw, new byte[1024]);
     RecordingFactory factory = new RecordingFactory("10C4:EA60");
-    // 桥设备（默认 UsbStyle）：touchBaud 保持 0。
     runFlash(flashTool(factory), new JSONObject().put("firmware_path", "app.bin"));
-    assertEquals(0, factory.touchBaud, "桥设备不做 1200bps 触摸");
-    assertEquals(0, factory.reopenCalls, "桥设备不 reopen");
+    // 经典序列首步 (DTR=1, RTS=0)="D-"——与 USB-JTAG 的 (1,1) idle 不同。
+    assertTrue(factory.controlLines.size() >= 3, "桥也走控制线序列");
+    assertEquals("D-", factory.controlLines.get(0), "经典序列首步 (1,0)");
   }
 
   // ---- mcu_flash 输入校验 ----

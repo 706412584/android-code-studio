@@ -36,23 +36,19 @@ import java.io.IOException;
  *
  * <p><b>芯片代际差异</b>（进入下载模式的两条路径）：
  * <ul>
- *   <li>经典 ESP32（板载 USB-UART 芯片）：DTR/RTS 时序复位。</li>
- *   <li>ESP32-S2/S3/C3（原生 USB，无 USB-UART 芯片）：ROM 直接以
- *       USB CDC 设备枚举，进下载模式用「以 1200bps 打开串口」的
- *       触摸语义（同 Arduino/esptool 的 1200bps touch）——芯片复位
- *       并以 USB-JTAG-Serial 的下载模式重新枚举。此时无需 DTR/RTS。
- *       若板子还带自动复位电路则两条都有效，先试 SYNC 直连。</li>
+ *   <li>经典 ESP32（板载 USB-UART 芯片）：DTR/RTS 经典组合序列。</li>
+ *   <li>ESP32-S2/S3/C3/P4（USB-JTAG-Serial，PID 0x1001）：另一套
+ *       DTR/RTS 脉冲序列（要经过 (1,1) 态，照 esptool 的
+ *       usb_jtag_bootloader_reset）。进入后 bootloader 在**同一 USB
+ *       设备**上应答——不重新枚举，串口保持打开直接 SYNC。</li>
  * </ul>
- * {@link UsbStyle} 由串口实现报告（CDC 设备即原生 USB），flash 编排
- * 按风格选择进入序列。
+ * {@link UsbStyle} 由串口实现报告（CDC ACM 设备即 USB-JTAG），flash
+ * 编排按风格选择进入序列。
  */
 public final class EspFlasher {
 
   /** SYNC 波特率：ESP32 ROM 固定 115200 起步。 */
   public static final int SYNC_BAUD = 115200;
-
-  /** 原生 USB 芯片的 1200bps 复位触摸（Arduino 同款语义）。 */
-  public static final int TOUCH_BAUD = 1200;
 
   /** 数据块大小：ROM loader 要把整块读进 RAM，16K 是 esptool 同款。 */
   private static final int BLOCK_SIZE = 0x4000;
@@ -166,7 +162,7 @@ public final class EspFlasher {
   /** 按串口代际选择进入下载模式的序列。 */
   private void enterBootloader() throws IOException {
     if (usbStyle == UsbStyle.NATIVE_CDC) {
-      enterBootloaderNativeCdc();
+      enterBootloaderUsbJtag();
     } else {
       enterBootloaderBridge();
     }
@@ -184,22 +180,36 @@ public final class EspFlasher {
   }
 
   /**
-   * 原生 USB（S2/S3/C3）的进入序列：1200bps 触摸复位。
+   * USB-JTAG-Serial（S2/S3/C3/P4，PID 0x1001）的进入序列：DTR/RTS 脉冲。
    *
-   * <p>语义：把串口以 1200bps 打开再关闭，芯片识别到该「波特率触摸」
-   * 后复位并重新以 USB-JTAG-Serial 的下载模式枚举。重新枚举意味着
-   * 主机侧的 USB 设备会消失再出现——调用方（工具层）在触摸后要
-   * 重新扫设备、重新开串口，所以本方法只做「触摸」，不做后续。
+   * <p>照 esptool 的 {@code usb_jtag_bootloader_reset}：USB-JTAG 外设对
+   * 特定脉冲序列敏感（与外置 UART 桥的经典序列**不同**——DTR/RTS 写入
+   * 顺序要经过 (1,1) 态）。进入后 bootloader 在**同一 USB 设备**上应答
+   * ——不重新枚举，串口保持打开，直接 SYNC。
+   *
+   * <p>时序（esptool 同款 0.1s settle）：
+   * <pre>
+   *   RTS=1 DTR=1  (idle)
+   *   DTR=0        (IO0=LOW)
+   *   RTS=0 DTR=1  (EN 复位脉冲，途经 (1,1))
+   *   RTS=0        (RTS 重写让控制线状态下发)
+   *   DTR=1 RTS=1  (出复位，IO0 释放)
+   * </pre>
    */
-  private void enterBootloaderNativeCdc() throws IOException {
-    port.open(TOUCH_BAUD);
-    port.close();
-    // 芯片复位 + 重新枚举需要时间（实测 1-3s）。
-    sleep(3000);
+  private void enterBootloaderUsbJtag() throws IOException {
+    port.setControlLines(true, true);   // DTR=1 RTS=1 idle
+    sleep(100);
+    port.setControlLines(false, true);  // DTR=0 (IO0=LOW) RTS=1
+    sleep(100);
+    port.setControlLines(true, false);  // DTR=1 RTS=0 (EN 复位，途经 (1,1))
+    port.setControlLines(true, false);  // RTS 重写（部分主机栈仅在 RTS 变化时下发状态）
+    sleep(100);
+    port.setControlLines(true, true);   // 出复位
   }
 
-  /** 只做 SYNC（不走烧录序列）：备份工具上 stub 前用。 */
+  /** 进下载模式 + SYNC（不走烧录序列）：备份工具上 stub 前用。 */
   void syncOnly() throws IOException, ProtocolException {
+    enterBootloader();
     sync();
   }
 
