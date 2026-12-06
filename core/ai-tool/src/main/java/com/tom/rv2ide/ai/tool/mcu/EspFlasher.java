@@ -170,20 +170,31 @@ public final class EspFlasher {
   public byte[] romReadFlash(long offset, int length, Progress progress)
       throws IOException, ProtocolException {
     java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream(length);
-    int block = 0;
+    IOException last = null;
+    int consecutiveFailures = 0;
     while (out.size() < length) {
+      long pos = offset + out.size();
       int want = Math.min(64, length - out.size());
-      Response response = command(EspRomProtocol.CMD_READ_FLASH_SLOW,
-          EspRomProtocol.readFlashSlowData(offset + out.size(), 64), 0, CMD_TIMEOUT_MS * 3);
+      Response response = null;
+      try {
+        response = command(EspRomProtocol.CMD_READ_FLASH_SLOW,
+            EspRomProtocol.readFlashSlowData(pos, 64), 0, 10_000);
+      } catch (IOException e) {
+        // 单块超时偶发（USB 调度抖动）：重试一次；连续两块失败才放弃。
+        consecutiveFailures++;
+        if (consecutiveFailures >= 2) {
+          throw new IOException("READ_FLASH_SLOW 在 offset 0x"
+              + Long.toHexString(pos) + " 连续失败: " + e.getMessage());
+        }
+        continue;
+      }
+      consecutiveFailures = 0;
       EspRomProtocol.checkStatus(response);
-      // data = 64 字节块（不足部分 ROM 补 0/FF）+ 4 状态字节。
       byte[] payload = response.data;
       if (payload.length < 64) {
         throw new ProtocolException("READ_FLASH_SLOW 响应过短: " + payload.length);
       }
-      byte[] blockData = java.util.Arrays.copyOfRange(payload, 0, Math.min(want, 64));
-      out.write(blockData, 0, blockData.length);
-      block++;
+      out.write(payload, 0, Math.min(want, 64));
       if (progress != null && (out.size() % 4096 == 0 || out.size() >= length)) {
         progress.onProgress((int) (100L * out.size() / Math.max(1, length)),
             "已读 " + out.size() + "/" + length);
