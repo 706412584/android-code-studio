@@ -61,9 +61,11 @@ object FlutterMirror {
   fun isAvailable(): Boolean = Build.SUPPORTED_ABIS.firstOrNull() == "arm64-v8a"
 
   /** 安装根：`$PREFIX/opt/flutter`（TermuxVoid 的文档约定，与 NDK 同区）。 */
+  @JvmStatic
   fun sdkRoot(): File = File(TermuxConstants.TERMUX_PREFIX_DIR_PATH, "opt/flutter")
 
   /** `bin/flutter` 存在且可执行（幂等判据；sdkRoot/bin/flutter）。 */
+  @JvmStatic
   fun isInstalled(): Boolean =
       File(sdkRoot(), "bin/flutter").isFile && File(sdkRoot(), "bin/flutter").canExecute()
 
@@ -144,10 +146,31 @@ object FlutterMirror {
     val flutterBin = File(sdkRoot(), "bin/flutter")
     flutterBin.setExecutable(true)
     File(sdkRoot(), "bin/cache/dart-sdk/bin/dart").setExecutable(true)
+    // gen_snapshot 也要（release AOT 用）
+    sdkRoot()
+        .walkTopDown()
+        .filter { it.isFile && it.name == "gen_snapshot" || it.name == "flutter-dev" }
+        .forEach { it.setExecutable(true) }
+
+    // ---- PATH 注入：Termux 的 login shell 会 source $PREFIX/etc/profile.d/*.sh ----
+    // 比 Java 侧改 PATH 干净：AI 的 shell_execute（Termux 后端）、用户终端
+    // 都自动生效。dart 的 pub 缓存走 HOME。
+    val profileD = File(TermuxConstants.TERMUX_PREFIX_DIR_PATH, "etc/profile.d")
+    profileD.mkdirs()
+    val script = buildString {
+      append("export PATH=\"$")  // $PREFIX 展开留给 shell：写死会被 Termux 前缀迁移弄坏
+      append("PREFIX/opt/flutter/bin:$")
+      append("PATH\"\n")
+      append("export ANDROID_HOME=\"$")
+      append("HOME/android-sdk\"\n")
+      append("export ANDROID_SDK_ROOT=\"$")
+      append("HOME/android-sdk\"\n")
+    }
+    File(profileD, "flutter-sdk.sh").writeText(script)
 
     return if (isInstalled()) {
       onOutput("[镜像] Flutter $SDK_VERSION 安装完成：${sdkRoot().absolutePath}")
-      onOutput("[镜像] flutter build apk 需另外配置 Android SDK 路径（flutter config）。")
+      onOutput("[镜像] PATH 已注入 profile.d（新终端会话生效）。")
       true
     } else {
       onOutput("[镜像] 解压完成但 ${flutterBin.absolutePath} 不可执行。")

@@ -842,24 +842,54 @@ object FlutterSources {
   }
 
   /**
-   * README——必须显著说明「设备端不构建、云端出包」。
+   * `android/local.properties`——设备装了 Flutter SDK（工具链镜像）时写入。
+   *
+   * flutter.sdk 是 settings.gradle.kts 的 `require` 消费项（不写则 Gradle
+   * 同步直接失败）；sdk.dir 指 ACS 的 Android SDK（Flutter 的 gradle
+   * 插件也要读它找 aapt2/zipalign）。
+   */
+  fun localProperties(): String {
+    val sdk = com.tom.rv2ide.utils.Environment.HOME.resolve("android-sdk")
+    val flutter = com.tom.rv2ide.utils.FlutterMirror.sdkRoot()
+    return "sdk.dir=" + sdk.absolutePath + "\nflutter.sdk=" + flutter.absolutePath + "\n"
+  }
+
+  /**
+   * README——按 Flutter SDK 安装状态选形态：
+   * 装了（本地构建就绪）双路径并陈，没装纯云编译。
    *
    * 用户最容易困惑的点：在 ACS 里点构建会报 flutter.sdk 错误。README
-   * 要开门见山解释为什么（Flutter 的构建必须有完整 SDK，手机上装不了），
-   * 以及正确用法（编辑 Dart → 推 GitHub → 下载 artifact）。
+   * 要开门见山解释为什么（Flutter 的构建必须有完整 SDK），以及正确
+   * 用法（本地装了 SDK → 设备直接构建；没装 → 编辑 Dart → 推 GitHub →
+   * 下载 artifact）。
    */
-  fun projectReadme(packageId: String, projectName: String): String =
+  fun projectReadme(packageId: String, projectName: String, flutterInstalled: Boolean): String {
+    val localSection = if (flutterInstalled) {
       """
-      # $projectName
+      ## 本地构建（已就绪）
 
-      由 **Android Code Studio** 的 *Flutter* 模板生成：
-      用 Dart 写一份代码，构建 Android APK 与 Web 站点。
+      本机已安装 Flutter SDK（TermuxVoid 预编译，bionic 原生）。两种出包方式：
 
+      - **本地**：对 AI 助手说「构建这个 Flutter 工程」——助手调
+        `flutter build apk`（debug 出包快，release 走 AOT 全优化）。
+        产物在 `build/app/outputs/flutter-apk/`。
+      - **云端**：推 GitHub，Actions 出 APK + Web。
+
+      首次构建需 `flutter pub get` 拉依赖（AI 助手会自动处理）。
+      """.trimIndent()
+    } else {
+      """
       ## 重要：本项目在手机上不构建，由 GitHub Actions 云端出包
 
       Flutter 的构建**必须依赖完整的 Flutter SDK**（Dart 编译器 + 引擎工具链，
       官方不支持 Android 宿主机）——手机上无法安装。因此：
-
+      """.trimIndent()
+    }
+    val cloudSection = if (flutterInstalled) {
+      ""  // 双路径时云端细节并入 localSection 提及，不再展开
+    } else {
+      // 末尾补空行（与后文 LSP 章节分隔）
+      """
       - **在 ACS 里编辑 `lib/main.dart`**
       - **推送到 GitHub**，`.github/workflows/flutter.yml` 自动构建
       - **在 Actions 页面下载产物**：`${TemplateNames.asciiIdentifier(projectName)}-android-apk`（APK）与
@@ -867,6 +897,24 @@ object FlutterSources {
 
       > 在手机上点「构建」会报 `flutter.sdk not set in local.properties`
       > ——这是预期行为，不是配置错误。
+      """.trimIndent()
+    }
+    return buildReadme(packageId, projectName, localSection, cloudSection)
+  }
+
+  private fun buildReadme(
+      packageId: String,
+      projectName: String,
+      localSection: String,
+      cloudSection: String,
+  ): String =
+      """
+      # $projectName
+
+      由 **Android Code Studio** 的 *Flutter* 模板生成：
+      用 Dart 写一份代码，构建 Android APK 与 Web 站点。
+
+      $localSection$cloudSection
 
       ## 代码补全与诊断（Dart LSP）
 

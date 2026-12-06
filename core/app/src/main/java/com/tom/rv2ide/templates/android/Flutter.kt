@@ -131,17 +131,26 @@ class Flutter : Template {
           File(projectRoot, ".metadata").writeText(FlutterSources.metadata())
           File(projectRoot, ".gitignore").writeText(FlutterSources.gitignore())
 
-          // ---- GitHub Actions workflow（云端出包——本模板的唯一出包路径）----
+          // ---- GitHub Actions workflow（云端出包——云编译路径）----
           val workflowDir = File(projectRoot, ".github/workflows")
           workflowDir.mkdirs()
           File(workflowDir, "flutter.yml")
               .writeText(FlutterSources.ciWorkflow(options.projectName))
 
-          // ---- README ----
+          // ---- 本地构建就绪探测：装了 Flutter SDK（构建环境→工具链）
+          // 就写 android/local.properties（settings.gradle.kts 的
+          // require(flutter.sdk) 消费它），Gradle 构建立即可用。----
+          val flutterInstalled = com.tom.rv2ide.utils.FlutterMirror.isInstalled()
+          if (flutterInstalled) {
+            File(projectRoot, "android/local.properties").writeText(
+                FlutterSources.localProperties())
+          }
+
+          // ---- README（按 SDK 安装状态选变体）----
           File(projectRoot, "README.md")
               .writeText(
                   FlutterSources.projectReadme(
-                      packageHelper.getPackageId(), options.projectName))
+                      packageHelper.getPackageId(), options.projectName, flutterInstalled))
 
           // Track project
           val projectManager = ProjectManager.getInstance(context)
