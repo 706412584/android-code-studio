@@ -17,6 +17,15 @@
   <string name="acs_assistant_bind_project">选择项目</string>
   <string name="acs_assistant_keep_unbound">暂不绑定，继续聊天</string>
   <string name="acs_assistant_bind_confirm">绑定项目</string>
+  <string name="acs_assistant_bind_subtitle">为当前会话绑定一个项目</string>
+  <string name="acs_assistant_bind_why">为什么需要项目</string>
+  <string name="acs_assistant_bind_recent">最近项目</string>
+  <string name="acs_assistant_bind_count">%1$d 个可选</string>
+  <string name="acs_assistant_bind_scope">只绑定当前会话，不切换编辑器项目</string>
+  <string name="acs_assistant_question_subtitle">你的选择会决定下一步</string>
+  <string name="acs_assistant_question_single">选择一项</string>
+  <string name="acs_assistant_question_multi">可以多选</string>
+  <string name="acs_assistant_question_custom_hint">也可以自由补充</string>
   <string name="acs_assistant_bind_reason">为当前会话选择项目，保留已有消息和草稿。</string>
   <string name="acs_assistant_bind_empty">暂无可用的最近项目，可以保持未绑定继续聊天。</string>
   <string name="acs_assistant_bind_running">请响应本次项目申请，或停止任务后再选择项目。</string>

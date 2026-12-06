@@ -17,6 +17,15 @@
   <string name="acs_assistant_bind_project">Choose project</string>
   <string name="acs_assistant_keep_unbound">Not now, continue chatting</string>
   <string name="acs_assistant_bind_confirm">Bind project</string>
+  <string name="acs_assistant_bind_subtitle">Bind a project to this conversation</string>
+  <string name="acs_assistant_bind_why">Why a project is needed</string>
+  <string name="acs_assistant_bind_recent">Recent projects</string>
+  <string name="acs_assistant_bind_count">%1$d available</string>
+  <string name="acs_assistant_bind_scope">Only this conversation; the editor project stays unchanged</string>
+  <string name="acs_assistant_question_subtitle">Your choice guides the next step</string>
+  <string name="acs_assistant_question_single">Choose one</string>
+  <string name="acs_assistant_question_multi">Choose one or more</string>
+  <string name="acs_assistant_question_custom_hint">Or add your own answer</string>
   <string name="acs_assistant_bind_reason">Bind a project to this conversation. Its messages and draft will be kept.</string>
   <string name="acs_assistant_bind_empty">No available recent projects. You can keep chatting without a project.</string>
   <string name="acs_assistant_bind_running">Respond to the current project request, or stop the task before choosing a project.</string>
