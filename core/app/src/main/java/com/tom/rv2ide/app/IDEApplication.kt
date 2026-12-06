@@ -199,6 +199,11 @@ class IDEApplication : TermuxApplication() {
     // 后台先试跑一次随包带的 aapt2 37.0.0，第一次构建时就不必等它自检（能不能用见 Aapt2Selector）。
     com.tom.rv2ide.services.builder.Aapt2Selector.warmUp()
 
+    // Maven 镜像 init script 落到 $GRADLE_USER_HOME/init.d：BuildService 构建走
+    // --init-script 注入，而 AI 的 shell_execute / 用户终端跑 gradlew 时没有那条
+    // 链路——Flutter 工程会直奔 Google Maven（真机实测卡死 40 分钟）。
+    com.tom.rv2ide.templates.GradleMirror.installGlobalInitScript()
+
     // SSH 组件装配（会话表、配置、主机指纹、凭据）。延迟到首次真正需要时建连接，
     // 这里只是把单例造好，让编辑器标签页与 AI 工具层拿到**同一个**会话表——
     // 否则同一条连接会被建立两次，用户要的「一次登录」就失效了。

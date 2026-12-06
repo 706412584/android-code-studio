@@ -38,6 +38,7 @@ object GradleDistributionChecksums {
           "8.14.3-bin" to "bd71102213493060956ec229d946beee57158dbd89d0e62b91bca0fa2c5f3531",
           "8.13-bin" to "20f1b1176237254a6fc204d8434196fa11a4cfb387567519c61556e8710aed78",
           "9.3.1-all" to "17f277867f6914d61b1aa02efab1ba7bb439ad652ca485cd8ca6842fccec6e43",
+          "9.5.0-all" to "a3c4ba4aca8f0075688b9c5b18939fd28e8cb4357c227da5c1d9f38343791439",
       )
 
   /**

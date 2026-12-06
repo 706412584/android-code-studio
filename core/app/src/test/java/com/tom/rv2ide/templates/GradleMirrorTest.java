@@ -99,17 +99,20 @@ public class GradleMirrorTest {
   // ---- init script 内容 ----
 
   @Test
-  public void initScriptUsesSettingsEvaluatedNotAllprojects() {
+  public void initScriptInjectsAtSettingsAndProjectLevel() {
     String script = GradleMirror.buildMavenInitScript();
-    // allprojects { repositories {} } 会被 FAIL_ON_PROJECT_REPOS 直接拒绝
-    // （实测：repository ... was added by initialization script），
-    // 而多数工程用的正是那个模式。必须走 settings 级。
+    // settings 级：插件与 settings 仓库。
     assertTrue("必须用 settingsEvaluated", script.contains("settingsEvaluated"));
-    assertFalse("不能用 allprojects 加仓库", script.contains("allprojects"));
     assertTrue("要同时改 pluginManagement", script.contains("pluginManagement.repositories"));
     assertTrue(
         "要同时改 dependencyResolutionManagement",
         script.contains("dependencyResolutionManagement.repositories"));
+    // 项目级：Flutter 模板在 build.gradle.kts 的 allprojects 里声明依赖仓库，
+    // 只改 settings 覆盖不到——真机实测依赖仍走 Google 官方源并卡在 0 字节。
+    assertTrue("必须用 projectsLoaded 注入项目级仓库", script.contains("projectsLoaded"));
+    assertTrue("项目级注入走 allprojects", script.contains("allprojects"));
+    // FAIL_ON_PROJECT_REPOS 模式的工程会拒绝项目级添加，必须容错。
+    assertTrue("项目级注入必须 try/catch", script.contains("catch (Exception ignored)"));
   }
 
   @Test
@@ -128,6 +131,29 @@ public class GradleMirrorTest {
     String script = GradleMirror.buildMavenInitScript();
     assertTrue(script.contains("maven.aliyun.com/repository/google"));
     assertTrue(script.contains("maven.aliyun.com/repository/central"));
+  }
+
+  @Test
+  public void initScriptContainsPluginPortalMirror() {
+    // Flutter 的 included build（packages/flutter_tools/gradle）使用 kotlin-dsl
+    // 插件，其标记只在 Gradle Plugin Portal 发布。只加 google/central 会把
+    // included build 的「默认 Portal」替换成「仅两个镜像」，配置阶段直接失败
+    // （真机实测：kotlin-dsl:6.4.2 not found in m-google/m-central）。
+    String script = GradleMirror.buildMavenInitScript();
+    assertTrue(script.contains("maven.aliyun.com/repository/gradle-plugin"));
+    assertEquals("m-plugin", GradleMirror.mavenRepositories().get(2).get(0));
+  }
+
+  @Test
+  public void mavenRepositoriesContainFlutterStorageMirror() {
+    // Flutter 引擎嵌入构件从 download.flutter.io 解析，官方存储桶为
+    // storage.googleapis.com（国内慢/挂死，真机实测卡 40 分钟）。镜像必须
+    // 在仓库列表中，且 CN 镜像实测构件齐全（jar/pom 均 206）。
+    List<List<String>> repos = GradleMirror.mavenRepositories();
+    assertEquals(4, repos.size());
+    assertEquals("m-flutter", repos.get(3).get(0));
+    assertEquals("https://storage.flutter-io.cn/download.flutter.io", repos.get(3).get(1));
+    assertTrue(GradleMirror.buildMavenInitScript().contains("storage.flutter-io.cn"));
   }
 
   // ---- wrapper 改写 ----
@@ -310,13 +336,13 @@ public class GradleMirrorTest {
     assertFalse("占位符不应残留", script.contains("__MIRRORS__"));
     // mirrors 列表项要与列表容器同一层级缩进后的 4 空格——曾因 `$decl` 插值
     // 不受 trimIndent 管辖而错位。这里逐行检查：每个镜像行的缩进应比
-    // `def mirrors = [` 那行多 4 个空格。
+    // `def acsMirrors = [` 那行多 4 个空格。
     String[] lines = script.split("\\n", -1);
     int listIndent = -1;
     for (int i = 0; i < lines.length; i++) {
       String l = lines[i];
-      if (l.contains("def mirrors = [")) {
-        listIndent = l.indexOf("def mirrors");
+      if (l.contains("def acsMirrors = [")) {
+        listIndent = l.indexOf("def acsMirrors");
       }
       if (l.contains("m-google") || l.contains("m-central")) {
         int indent = l.indexOf("['");

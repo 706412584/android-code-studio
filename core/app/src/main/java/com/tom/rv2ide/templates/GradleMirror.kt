@@ -9,6 +9,7 @@
 
 package com.tom.rv2ide.templates
 
+import com.tom.rv2ide.utils.Environment
 import com.tom.rv2ide.utils.GradleDistributionChecksums
 import java.io.File
 import java.net.HttpURLConnection
@@ -41,6 +42,8 @@ object GradleMirror {
    * @property baseUrl Gradle **发行包**的下载前缀（`.../gradle/`）
    * @property mavenGoogle Google 官方件的镜像仓库（AGP、AndroidX）；null 表示该源没有
    * @property mavenCentral Maven Central 的镜像仓库（Kotlin、第三方）；null 表示没有
+   * @property mavenPlugin Gradle Plugin Portal 的镜像仓库（`kotlin-dsl` 等 Gradle
+   *   核心插件标记只在 Portal 上）；null 表示没有
    */
   data class Mirror(
       val id: String,
@@ -48,6 +51,7 @@ object GradleMirror {
       val baseUrl: String,
       val mavenGoogle: String? = null,
       val mavenCentral: String? = null,
+      val mavenPlugin: String? = null,
   )
 
   /**
@@ -71,9 +75,15 @@ object GradleMirror {
           id = "aliyun",
           label = "阿里云",
           baseUrl = "https://mirrors.aliyun.com/macports/distfiles/gradle/",
-          // 实测：google 下有 AGP 9.2.0（200）；central 有 Kotlin（200）。
+          // 实测：google 下有 AGP 9.2.0（200）；central 有 Kotlin（200）；
+          // gradle-plugin 有 kotlin-dsl 6.4.2 标记（200，2026-12-07）。
           mavenGoogle = "https://maven.aliyun.com/repository/google",
           mavenCentral = "https://maven.aliyun.com/repository/central",
+          // Flutter 的 included build（packages/flutter_tools/gradle）用 `kotlin-dsl`
+          // 插件，其标记只发布在 Gradle Plugin Portal，google/central 都没有。
+          // 只加前两个镜像会把该 included build 的 pluginManagement 从「默认 Portal」
+          // 变成「仅两个镜像」，plugin 解析直接失败（真机实测）。
+          mavenPlugin = "https://maven.aliyun.com/repository/gradle-plugin",
       )
 
   /** Gradle 官方源。国外网络下最快，国内实测不可达——因此排在候选末位。无 Maven 镜像。 */
@@ -92,8 +102,16 @@ object GradleMirror {
     return listOfNotNull(
         m.mavenGoogle?.let { listOf("m-google", it) },
         m.mavenCentral?.let { listOf("m-central", it) },
+        m.mavenPlugin?.let { listOf("m-plugin", it) },
+        // Flutter 引擎嵌入构件（io.flutter:*_debug 等）由 Flutter Gradle 插件
+        // 从 download.flutter.io 解析；官方源在 storage.googleapis.com，国内
+        // 实测约 150KB/s 且偶发挂死（真机曾卡 40 分钟）。CN 镜像更快且构件齐全。
+        listOf("m-flutter", FLUTTER_STORAGE_MIRROR),
     )
   }
+
+  /** `download.flutter.io` 的官方 CN 镜像（存储桶路径原样保留）。 */
+  private const val FLUTTER_STORAGE_MIRROR = "https://storage.flutter-io.cn/download.flutter.io"
 
   /**
    * 全部候选，**按国内可用性排序**（预检会挑第一个通的）。
@@ -267,10 +285,13 @@ object GradleMirror {
    * 且不必往用户仓库里写文件（`settings.gradle` 是用户的，App 不该悄悄改）。
    * init script 由构建时 `--init-script` 注入，对任何项目都适用。
    *
-   * <p><b>为什么在 `settingsEvaluated` 里改</b>：实测在 `allprojects { repositories {} }`
-   * 里加会被 `FAIL_ON_PROJECT_REPOS` 直接拒绝——
-   * 「repository 'aliyun-google' was added by initialization script」。只有
-   * settings 级的仓库列表能改；而那个模式是模板与多数工程在用的。
+   * <p><b>为什么双层注入</b>：settings 级（`pluginManagement` /
+   * `dependencyResolutionManagement`）覆盖插件与 settings 仓库；但 Flutter 等
+   * 模板把依赖仓库声明在 **项目级** `build.gradle(.kts)` 的 `allprojects {}` 里，
+   * settings 级注入管不到——真机实测（2026-12-07）：只改 settings 时依赖仍走
+   * Google 官方 Maven，TLS 连接卡在 0 字节，构建停摆 40 分钟。项目级注入放在
+   * `gradle.projectsLoaded`（早于项目求值）；`FAIL_ON_PROJECT_REPOS` 模式的工程
+   * 添加会被拒绝，try/catch 后跳过（settings 级已覆盖）。
    *
    * <p><b>为什么用 `reverseEach + addFirst`</b>：逐个 `addFirst` 会让顺序颠倒
    * （实测得到 `m-central m-google`）。倒序插入才得到声明的顺序。
@@ -282,45 +303,96 @@ object GradleMirror {
   fun buildMavenInitScript(): String {
     val repos = mavenRepositories()
     if (repos.isEmpty()) return ""
-    // 镜像声明行（14 空格缩进，对应 `def mirrors = [` 的下一层）。
+    // 镜像声明行（4 空格缩进，对应顶层 `def acsMirrors = [` 的下一层）。
     //
     // **不用模板插值也不用占位符 replace**：多行文本插进 Kotlin 原始字符串后
     // 不受 `trimIndent()` 管辖（它只按字面行算缩进），试过 `$decl` 与
     // `replace("__MIRRORS__")` 两种写法都出现过缩进错位。改为先用列表逐行加入、
     // 再 join——缩进完全由这里掌握，不依赖任何后处理。
-    // 12 空格 = `        def mirrors = [`（8）之下再进一层（4）。
-    val mirrorLines =
-        repos.map { (name, url) -> "            ['$name', '$url']," }
+    val mirrorLines = repos.map { (name, url) -> "    ['$name', '$url']," }
 
     val body =
         listOf(
             "// 由 Android Code Studio 生成：新建/已有项目的 Maven 依赖走国内镜像。",
             "// 镜像前置、官方兜底——命中走快路，未命中回落，不影响可用性。",
-            "settingsEvaluated { settings ->",
-            "    def prependMirrors = { handler ->",
-            "        def mirrors = [",
+            "def acsMirrors = [",
         ) +
             mirrorLines +
             listOf(
-                "        ]",
-                "        def existing = handler.collect { it.name }",
-                "        def added = []",
-                "        mirrors.each { n, u ->",
-                "            if (!existing.contains(n)) {",
-                "                added << handler.maven { name = n; url = u }",
-                "            }",
-                "        }",
-                "        // 倒序 addFirst 才能得到声明顺序（逐个 addFirst 会颠倒）。",
-                "        added.reverseEach { r ->",
-                "            handler.remove(r)",
-                "            handler.addFirst(r)",
+                "]",
+                "",
+                "def acsPrepend = { handler ->",
+                "    def existing = handler.collect { it.name }",
+                "    def added = []",
+                "    acsMirrors.each { n, u ->",
+                "        if (!existing.contains(n)) {",
+                "            added << handler.maven { name = n; url = u }",
                 "        }",
                 "    }",
-                "    prependMirrors(settings.pluginManagement.repositories)",
-                "    prependMirrors(settings.dependencyResolutionManagement.repositories)",
+                "    // 倒序 addFirst 才能得到声明顺序（逐个 addFirst 会颠倒）。",
+                "    added.reverseEach { r ->",
+                "        handler.remove(r)",
+                "        handler.addFirst(r)",
+                "    }",
+                "}",
+                "",
+                "settingsEvaluated { settings ->",
+                "    acsPrepend(settings.pluginManagement.repositories)",
+                "    // settings 级依赖仓库：声明了（含 FAIL_ON_PROJECT_REPOS 模式）的工程靠这里。",
+                "    acsPrepend(settings.dependencyResolutionManagement.repositories)",
+                "}",
+                "",
+                "// 项目级仓库：Flutter 等模板在 build.gradle(.kts) 的 allprojects 里声明",
+                "// google()/mavenCentral()，settings 级注入覆盖不到，必须同时在这里前置镜像。",
+                "// FAIL_ON_PROJECT_REPOS 模式下添加会被拒绝，捕获后跳过（settings 级已覆盖）。",
+                "gradle.projectsLoaded { g ->",
+                "    g.rootProject.allprojects { p ->",
+                "        try {",
+                "            acsPrepend(p.repositories)",
+                "        } catch (Exception ignored) {",
+                "        }",
+                "        try {",
+                "            acsPrepend(p.buildscript.repositories)",
+                "        } catch (Exception ignored) {",
+                "        }",
+                "    }",
                 "}",
             )
     return body.joinToString("\n")
+  }
+
+  /**
+   * 全局 init script 文件名。
+   *
+   * <p>Gradle 会自动加载 `$GRADLE_USER_HOME/init.d/` 目录下的 `.gradle` 脚本。注意别把通配符
+   * 写成「斜杠加星号」——Kotlin 的块注释支持嵌套，那两个字符会被当成内层注释的开头。
+   */
+  private const val GLOBAL_INIT_SCRIPT_NAME = "acs-mirror.init.gradle"
+
+  /**
+   * 把镜像 init script 落到 `$GRADLE_USER_HOME/init.d/`，供**所有** Gradle 调用生效
+   *（AI 的 shell_execute、用户终端里的 `gradlew`）。
+   *
+   * <p>为什么需要：BuildService 的构建靠 `--init-script` 注入，但 shell 构建没有
+   * 那条链路——Flutter 工程默认在项目级 `allprojects` 里声明 google()/mavenCentral()，
+   * 没有这份脚本会直奔 Google Maven；真机实测（2026-12-07）连接卡在 0 字节，
+   * 构建停摆 40 分钟。内容不变时不重写（避免每次启动都动 mtime）。
+   * 失败只记日志：这是加速措施，不应阻断启动。
+   */
+  @JvmStatic
+  fun installGlobalInitScript() {
+    try {
+      val content = buildMavenInitScript()
+      if (content.isBlank()) return
+      val dir = File(Environment.GRADLE_USER_HOME, "init.d")
+      dir.mkdirs()
+      val file = File(dir, GLOBAL_INIT_SCRIPT_NAME)
+      if (!file.isFile || file.readText() != content) {
+        file.writeText(content)
+      }
+    } catch (e: Exception) {
+      log.warn("Unable to install the global mirror init script", e)
+    }
   }
 
   /**
