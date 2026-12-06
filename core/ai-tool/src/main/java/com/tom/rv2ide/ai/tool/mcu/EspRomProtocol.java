@@ -45,6 +45,9 @@ public final class EspRomProtocol {
   public static final int CMD_FLASH_BEGIN = 0x02;
   public static final int CMD_FLASH_DATA = 0x03;
   public static final int CMD_FLASH_END = 0x04;
+  public static final int CMD_MEM_BEGIN = 0x05;
+  public static final int CMD_MEM_END = 0x06;
+  public static final int CMD_MEM_DATA = 0x07;
   public static final int CMD_SYNC = 0x08;
   public static final int CMD_WRITE_REG = 0x09;
   public static final int CMD_READ_REG = 0x0A;
@@ -52,6 +55,8 @@ public final class EspRomProtocol {
   public static final int CMD_SPI_ATTACH = 0x0D;
   public static final int CMD_CHANGE_BAUDRATE = 0x0F;
   public static final int CMD_SPI_FLASH_MD5 = 0x13;
+  /** stub loader 的读 flash 命令（上传 stub 后可用；ROM 不认识）。 */
+  public static final int CMD_READ_FLASH_STUB = 0xD2;
 
   /** ESP32 ROM loader 的 SPI flash 寄存器基址（芯片识别用）。 */
   public static final long ESP32_SPI_BASE = 0x3FF42000L;
@@ -146,6 +151,34 @@ public final class EspRomProtocol {
     return checksum & 0xFF;
   }
 
+  /** MEM_BEGIN 参数：总大小、包数、单包大小、内存偏移。 */
+  public static byte[] memBeginData(int size, int blocks, int blockSize, long offset) {
+    java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream(16);
+    writeIntLE(out, size);
+    writeIntLE(out, blocks);
+    writeIntLE(out, blockSize);
+    writeIntLE(out, (int) offset);
+    return out.toByteArray();
+  }
+
+  /** MEM_END 参数：执行标志（0=跳转 entry，1=留在 loader）、入口地址。 */
+  public static byte[] memEndData(long entryPoint) {
+    java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream(8);
+    writeIntLE(out, entryPoint == 0 ? 1 : 0);
+    writeIntLE(out, (int) entryPoint);
+    return out.toByteArray();
+  }
+
+  /** stub 的 READ_FLASH 参数（esptool 同款）：偏移、长度、扇区大小、包大小。 */
+  public static byte[] readFlashStubData(long offset, long length) {
+    java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream(16);
+    writeIntLE(out, (int) offset);
+    writeIntLE(out, (int) length);
+    writeIntLE(out, 0x1000); // FLASH_SECTOR_SIZE
+    writeIntLE(out, 64);     // esptool 硬编码 64 字节粒度
+    return out.toByteArray();
+  }
+
   // ---- 帧解析 ----
 
   /** 响应帧：解析出命令号、value 与 data。 */
@@ -179,6 +212,25 @@ public final class EspRomProtocol {
     if (status != 0) {
       throw new ProtocolException("ROM loader 报错 status=" + status + " error=" + error
           + "（" + romErrorText(error) + "）");
+    }
+  }
+
+  /**
+   * 校验 stub loader 响应的状态字节（data 尾部 2 字节：status/error）。
+   *
+   * <p>stub 的错误码语义与 ROM 完全不同（0xC* 系列），这里只报码不翻译——
+   * stub 错误罕见且多与流程相关（如 0xC1 checksum 错），原文码更利于排查。
+   */
+  public static void checkStubStatus(Response response) throws ProtocolException {
+    byte[] data = response.data;
+    if (data == null || data.length < 2) {
+      throw new ProtocolException("stub 响应 data 不足 2 字节");
+    }
+    int status = data[data.length - 2] & 0xFF;
+    int error = data[data.length - 1] & 0xFF;
+    if (status != 0) {
+      throw new ProtocolException("stub loader 报错 status=" + status
+          + " error=0x" + Integer.toHexString(error));
     }
   }
 

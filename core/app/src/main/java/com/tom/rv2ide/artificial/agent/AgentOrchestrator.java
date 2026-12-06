@@ -2046,6 +2046,9 @@ public final class AgentOrchestrator {
         new UsbSerialPortFactory(appContext);
     registry.register(new com.tom.rv2ide.ai.tool.mcu.McuFlashTool(usbSerial));
     registry.register(new com.tom.rv2ide.ai.tool.mcu.McuSerialTool(usbSerial));
+    // 备份板上固件：烧录不可逆，出厂固件烧掉就没——先备份再烧是一次调用。
+    registry.register(new com.tom.rv2ide.ai.tool.mcu.McuBackupTool(
+        usbSerial, new McuStubAssets(appContext)));
     // 后台任务取回 / 停止（与 shell_execute 的 run_in_background 配对）。
     // 端口在 executeRun 里注入（需要 app 层实现 + 完成回调）。
     registry.register(new com.tom.rv2ide.ai.tool.TaskOutputTool());

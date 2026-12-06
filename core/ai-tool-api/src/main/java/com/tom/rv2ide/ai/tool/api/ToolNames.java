@@ -484,6 +484,13 @@ public final class ToolNames {
      */
     public static final String MCU_FLASH = "mcu_flash";
     /**
+     * 备份 ESP32 板上固件到项目文件（dump flash）。
+     *
+     * <p>烧录是不可逆覆盖——出厂固件烧掉就没了。本工具让「先备份再烧」
+     * 成一次调用（ROM 无整段读命令，经 stub loader 的 READ_FLASH 实现）。
+     */
+    public static final String MCU_BACKUP = "mcu_backup";
+    /**
      * 读 USB 串口输出 / 写一行（单片机调试监视器）。
      *
      * <p>与 {@code terminal_read} 的分工：那是读内置终端（Termux 会话），

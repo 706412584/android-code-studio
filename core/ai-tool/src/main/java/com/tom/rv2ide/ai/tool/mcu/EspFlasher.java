@@ -198,6 +198,11 @@ public final class EspFlasher {
     sleep(3000);
   }
 
+  /** 只做 SYNC（不走烧录序列）：备份工具上 stub 前用。 */
+  void syncOnly() throws IOException, ProtocolException {
+    sync();
+  }
+
   /** 反复发 SYNC 直到芯片应答（芯片可能刚上电需要几轮）。 */
   private void sync() throws IOException, ProtocolException {
     byte[] frame = SlipCodec.encode(
@@ -273,18 +278,22 @@ public final class EspFlasher {
     }
   }
 
-  /** 标准 MD5 hex（小写）。 */
-  static String md5Hex(byte[] data) {
+  /** 标准 MD5 裸字节（stub 的 READ_FLASH 校验用）。 */
+  static byte[] md5(byte[] data) {
     try {
-      java.security.MessageDigest md = java.security.MessageDigest.getInstance("MD5");
-      byte[] digest = md.digest(data);
-      StringBuilder sb = new StringBuilder(32);
-      for (byte b : digest) {
-        sb.append(String.format("%02x", b));
-      }
-      return sb.toString();
+      return java.security.MessageDigest.getInstance("MD5").digest(data);
     } catch (java.security.NoSuchAlgorithmException e) {
       throw new IllegalStateException(e);
     }
+  }
+
+  /** 标准 MD5 hex（小写）。 */
+  static String md5Hex(byte[] data) {
+    byte[] digest = md5(data);
+    StringBuilder sb = new StringBuilder(32);
+    for (byte b : digest) {
+      sb.append(String.format("%02x", b));
+    }
+    return sb.toString();
   }
 }
