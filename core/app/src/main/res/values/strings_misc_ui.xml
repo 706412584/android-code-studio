@@ -139,6 +139,9 @@
   <string name="tools_python_meta">Script runtime for the AI assistant and template toolchains. Includes pip.</string>
   <string name="tools_rg_title" translatable="false">ripgrep</string>
   <string name="tools_rg_meta">Speeds up the AI assistant\'s content search on large projects.</string>
+  <string name="tools_flutter_title" translatable="false">Flutter SDK 3.51</string>
+  <string name="tools_flutter_meta">TermuxVoid prebuilt (bionic native). Enables on-device flutter build apk, including release AOT for all ABIs. About 2 GB of free space required.</string>
+  <string name="tools_flutter_confirm">Downloads two parts (122 MB total) from the Gitee mirror, verifies SHA-256, and extracts to the Termux prefix. Needs network.</string>
   <string name="tools_installed">Installed</string>
   <string name="tools_installed_badge" translatable="false">READY</string>
   <string name="tools_unavailable_arch">Only available on arm64 devices.</string>

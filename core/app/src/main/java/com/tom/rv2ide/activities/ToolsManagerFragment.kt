@@ -24,6 +24,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.tom.rv2ide.R
 import com.tom.rv2ide.databinding.FragmentToolsManagerBinding
 import com.tom.rv2ide.databinding.LayoutBuildEnvironmentVersionBinding
+import com.tom.rv2ide.utils.FlutterMirror
 import com.tom.rv2ide.utils.PythonMirror
 import com.tom.rv2ide.utils.RgMirror
 import kotlinx.coroutines.Dispatchers
@@ -31,12 +32,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * 工具链标签：镜像直装的独立工具（Python 3.14 / ripgrep）。
+ * 工具链标签：镜像直装的独立工具（Python 3.14 / ripgrep / Flutter SDK）。
  *
- * <p><b>与 SDK/JDK 标签的区别</b>：这两样不是「构建 Java/Kotlin 项目」的一环，
+ * <p><b>与 SDK/JDK 标签的区别</b>：这几样不是「构建 Java/Kotlin 项目」的一环，
  * 而是 AI 助手与脚本生态的运行件——python 供 AI 写脚本跑分析、模板工具链；
- * rg 让 AI 的 grep 工具在大仓库上从秒级降到百毫秒级（装上即生效，无需重启）。
- * 都走 Gitee `tools-debs-v1` 镜像（自举源没有这些包），不装不影响任何既有功能。
+ * rg 让 AI 的 grep 工具在大仓库上从秒级降到百毫秒级（装上即生效，无需重启）；
+ * Flutter SDK（TermuxVoid 预编译，bionic 原生）让 Flutter 模板的 APK
+ * 在手机上本地构建（release AOT 含三 ABI）——云编译不再是唯一出包路径。
+ * 都走 Gitee 镜像（自举源没有这些包），不装不影响任何既有功能。
  */
 class ToolsManagerFragment : Fragment() {
 

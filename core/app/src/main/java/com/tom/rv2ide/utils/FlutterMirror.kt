@@ -1,0 +1,252 @@
+/*
+ *  This file is part of AndroidCodeStudio.
+ *
+ *  AndroidCodeStudio is free software: you can redistribute it and/or modify
+ *  it under the terms of the GNU General Public License as published by
+ *  the Free Software Foundation, either version 3 of the License, or
+ *  (at your option) any later version.
+ */
+
+package com.tom.rv2ide.utils
+
+import android.os.Build
+import com.termux.shared.termux.TermuxConstants
+import java.io.File
+import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
+
+/**
+ * Flutter SDK 的 Gitee 镜像直装（TermuxVoid flutter-termux 的 aarch64 预编译包）。
+ *
+ * <p><b>为什么能本地构建</b>：TermuxVoid 的包是 **bionic 原生**（ELF 解释器
+ * `/system/bin/linker64`，NEEDED 只有 libc/libdl/libm）——不需要 proot，
+ * 装进 Termux 前缀直接跑。包内含 Dart SDK（arm64）、gen_snapshot
+ * （android-arm/arm64/x64 三 ABI 的 release AOT）、engine 工件，
+ * `flutter build apk --release` 在手机上可完成。
+ *
+ * <p><b>分发</b>：原包 122MB 超 Gitee 单附件 100MB 上限，分两卷（64MB+53MB）
+ * 上传 `acs-flutter-mirror` Release；安装时依次下载、拼接、校验整包
+ * sha256、tar 解压到 `$PREFIX/opt/flutter`。
+ *
+ * <p><b>消费方</b>：Flutter 模板的本地构建（替代/补充云编译）；AI 助手经
+ * shell 调 `flutter` 命令。与 [RgMirror] 的差异：不走 dpkg（不是 deb 包），
+ * 判据是 `$PREFIX/opt/flutter/bin/flutter` 可执行。
+ */
+object FlutterMirror {
+
+  private const val RELEASE_BASE =
+      "https://gitee.com/wu-yongchengsvip_admin/acs-flutter-mirror/releases/download/flutter-3.51.0-v1"
+
+  private const val SDK_VERSION = "3.51.0-0.2.pre"
+
+  private val PARTS =
+      listOf(
+          "flutter-3.51.0-aarch64.tar.xz.part-0" to
+              "d350158af0a14149a65c36bdc72ab01892264edc396c24052b1b6aaa3a58928a",
+          "flutter-3.51.0-aarch64.tar.xz.part-1" to
+              "40a10eb6b7e24854f3d65778221a3336d00195f80eb9e657362bb4f3d8cd6112",
+      )
+
+  /** 整包（拼接后）sha256——TermuxVoid 官方 Release 的值。 */
+  private const val FULL_SHA256 =
+      "be1ce61254a3abe8ffc4ac318b32d1775fd0a442f983d4b5b077ed42c91217b8"
+
+  private const val CONNECT_TIMEOUT_MS = 15_000
+  private const val READ_TIMEOUT_MS = 600_000
+
+  /** 镜像只提供 aarch64。 */
+  fun isAvailable(): Boolean = Build.SUPPORTED_ABIS.firstOrNull() == "arm64-v8a"
+
+  /** 安装根：`$PREFIX/opt/flutter`（TermuxVoid 的文档约定，与 NDK 同区）。 */
+  fun sdkRoot(): File = File(TermuxConstants.TERMUX_PREFIX_DIR_PATH, "opt/flutter")
+
+  /** `bin/flutter` 存在且可执行（幂等判据；sdkRoot/bin/flutter）。 */
+  fun isInstalled(): Boolean =
+      File(sdkRoot(), "bin/flutter").isFile && File(sdkRoot(), "bin/flutter").canExecute()
+
+  /** 下载两卷 → 拼接 → sha256 校验 → tar.xz 解压到 $PREFIX/opt。 */
+  fun install(onOutput: (String) -> Unit): Boolean {
+    if (!isAvailable()) {
+      onOutput("[镜像] 仅提供 aarch64 包，当前设备架构不受支持。")
+      return false
+    }
+    if (isInstalled()) {
+      onOutput("[镜像] Flutter SDK 已安装，跳过。")
+      return true
+    }
+    val workDir = File(Environment.HOME, "acs/flutter-mirror").apply { mkdirs() }
+    val full = File(workDir, "flutter-aarch64.tar.xz")
+    full.delete()
+
+    // ---- 分卷下载与校验 ----
+    for ((index, pair) in PARTS.withIndex()) {
+      val (name, sha) = pair
+      val part = File(workDir, name)
+      part.delete()
+      onOutput("[镜像] 下载 $name（第 ${index + 1}/${PARTS.size} 卷）…")
+      if (!download("$RELEASE_BASE/$name", part, onOutput)) {
+        part.delete()
+        full.delete()
+        onOutput("[镜像] 下载失败")
+        return false
+      }
+      val actual = sha256(part)
+      if (!actual.equals(sha, ignoreCase = true)) {
+        part.delete()
+        full.delete()
+        onOutput("[镜像] 分卷校验失败：期望 $sha，实际 $actual")
+        return false
+      }
+      onOutput("[镜像] 分卷 $name 校验通过")
+    }
+
+    // ---- 拼接 + 整包校验 ----
+    onOutput("[镜像] 拼接分卷…")
+    FileOutputStream(full).use { out ->
+      for ((name, _) in PARTS) {
+        File(workDir, name).inputStream().use { it.copyTo(out) }
+      }
+    }
+    for ((name, _) in PARTS) File(workDir, name).delete()
+    val fullActual = sha256(full)
+    if (!fullActual.equals(FULL_SHA256, ignoreCase = true)) {
+      full.delete()
+      onOutput("[镜像] 整包校验失败：期望 $FULL_SHA256，实际 $fullActual")
+      return false
+    }
+    onOutput("[镜像] 整包 sha256 校验通过（$SDK_VERSION）")
+
+    // ---- 解压到 $PREFIX/opt（包内顶层是 flutter/）----
+    val opt = File(TermuxConstants.TERMUX_PREFIX_DIR_PATH, "opt").apply { mkdirs() }
+    val existing = sdkRoot()
+    if (existing.exists()) {
+      onOutput("[镜像] 清理旧的 ${existing.absolutePath}…")
+      existing.deleteRecursively()
+    }
+    onOutput("[镜像] 解压中（122MB，约 1-2 分钟）…")
+    val ok = try {
+      extractTarXz(full, opt, onOutput)
+    } catch (e: Exception) {
+      onOutput("[镜像] 解压异常：${e.message}")
+      false
+    }
+    full.delete()
+    if (!ok) {
+      sdkRoot().deleteRecursively()
+      onOutput("[镜像] 安装失败，已清理。")
+      return false
+    }
+
+    // ---- 可执行位 ----
+    val flutterBin = File(sdkRoot(), "bin/flutter")
+    flutterBin.setExecutable(true)
+    File(sdkRoot(), "bin/cache/dart-sdk/bin/dart").setExecutable(true)
+
+    return if (isInstalled()) {
+      onOutput("[镜像] Flutter $SDK_VERSION 安装完成：${sdkRoot().absolutePath}")
+      onOutput("[镜像] flutter build apk 需另外配置 Android SDK 路径（flutter config）。")
+      true
+    } else {
+      onOutput("[镜像] 解压完成但 ${flutterBin.absolutePath} 不可执行。")
+      false
+    }
+  }
+
+  /** tar.xz 解压（纯 Java XZ + tar：Android 无 xz 命令的兜底走 shell tar -xJ）。 */
+  private fun extractTarXz(archive: File, targetDir: File, onOutput: (String) -> Unit): Boolean {
+    // Termux 自带 tar 与 xz-utils（rootfs 里有）；shell 一把梭最快。
+    val script =
+        "export PREFIX='${TermuxConstants.TERMUX_PREFIX_DIR_PATH}'; " +
+            "export PATH=\"\$PREFIX/bin:\$PATH\"; " +
+            "export LD_LIBRARY_PATH=\"\$PREFIX/lib\"; " +
+            "cd '${targetDir.absolutePath}' && " +
+            "tar -xJf '${archive.absolutePath}' 2>&1"
+    return try {
+      val pb = ProcessBuilder("/system/bin/sh", "-c", script)
+      pb.redirectErrorStream(true)
+      val process = pb.start()
+      val reader =
+          Thread {
+            try {
+              process.inputStream.bufferedReader().useLines { lines ->
+                var count = 0
+                lines.forEach {
+                  count++
+                  if (count <= 5 || count % 500 == 0) onOutput(it)
+                }
+              }
+            } catch (_: Exception) {
+              // 进程被杀时流断开：退出码已表达结果。
+            }
+          }
+      reader.start()
+      val finished = process.waitFor(10, TimeUnit.MINUTES)
+      if (!finished) {
+        process.destroyForcibly()
+        onOutput("[镜像] 解压超时，已终止。")
+        return false
+      }
+      reader.join(2000)
+      process.exitValue() == 0
+    } catch (e: Exception) {
+      onOutput("[镜像] 无法执行 tar：${e.message}")
+      false
+    }
+  }
+
+  private fun download(url: String, target: File, onOutput: (String) -> Unit): Boolean {
+    var connection: HttpURLConnection? = null
+    return try {
+      connection = URL(url).openConnection() as HttpURLConnection
+      connection.connectTimeout = CONNECT_TIMEOUT_MS
+      connection.readTimeout = READ_TIMEOUT_MS
+      if (connection.responseCode !in 200..299) {
+        onOutput("[镜像] HTTP ${connection.responseCode}：$url")
+        return false
+      }
+      val total = connection.contentLengthLong
+      var readTotal = 0L
+      var lastPercent = -1
+      connection.inputStream.use { input ->
+        FileOutputStream(target).use { output ->
+          val buffer = ByteArray(8192)
+          while (true) {
+            val n = input.read(buffer)
+            if (n <= 0) break
+            output.write(buffer, 0, n)
+            readTotal += n
+            if (total > 0) {
+              val percent = ((readTotal * 100) / total).toInt()
+              if (percent / 10 != lastPercent / 10) {
+                lastPercent = percent
+                onOutput("[镜像] ${target.name} 下载 $percent%")
+              }
+            }
+          }
+        }
+      }
+      target.isFile && target.length() > 0L
+    } catch (e: Exception) {
+      onOutput("[镜像] 下载异常：${e.message}")
+      false
+    } finally {
+      connection?.disconnect()
+    }
+  }
+
+  private fun sha256(file: File): String {
+    val digest = MessageDigest.getInstance("SHA-256")
+    file.inputStream().use { input ->
+      val buffer = ByteArray(8192)
+      while (true) {
+        val n = input.read(buffer)
+        if (n <= 0) break
+        digest.update(buffer, 0, n)
+      }
+    }
+    return digest.digest().joinToString("") { "%02x".format(it) }
+  }
+}
