@@ -32,6 +32,10 @@ public abstract class UnixShellEnvironment implements IShellEnvironment {
      * colons ":" that should be searched in for dynamic shared libraries to link programs against. */
     public static final String ENV_LD_LIBRARY_PATH = "LD_LIBRARY_PATH";
 
+    /** Environment variable for the list of additional, user-specified, shared libraries to be
+     * loaded before all others. Termux uses it to preload the termux-exec library. */
+    public static final String ENV_LD_PRELOAD = "LD_PRELOAD";
+
     /** Environment variable for the represent the sequence of directory path prefixes separated with
      * colons ":" that certain functions and utilities apply in searching for an executable file
      * known only by a filename. */

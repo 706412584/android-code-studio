@@ -17,8 +17,10 @@ import com.termux.shared.termux.TermuxBootstrap;
 import com.termux.shared.termux.TermuxConstants;
 import com.termux.shared.termux.shell.TermuxShellUtils;
 
+import java.io.File;
 import java.nio.charset.Charset;
 import java.util.HashMap;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Environment for Termux.
@@ -29,6 +31,9 @@ public class TermuxShellEnvironment extends AndroidShellEnvironment {
 
     /** Environment variable for the termux {@link TermuxConstants#TERMUX_PREFIX_DIR_PATH}. */
     public static final String ENV_PREFIX = "PREFIX";
+
+    /** termux-exec 预加载库可用性缓存：null 未探测，true/false 为探测结果。 */
+    private static volatile Boolean sTermuxExecPreloadAvailable;
 
     public TermuxShellEnvironment() {
         super();
@@ -61,6 +66,37 @@ public class TermuxShellEnvironment extends AndroidShellEnvironment {
         }
     }
 
+    /**
+     * $PREFIX/bin/login 会给交互 shell 设置 LD_PRELOAD=libtermux-exec-ld-preload.so，
+     * 让 execve 能重写脚本 shebang（#!/usr/bin/env bash、#!/bin/sh 等）到 Termux prefix。
+     * APP_SHELL（AI 的 shell_execute、后台命令）不经过 login，在此做同样的注入。
+     * 部分设备不支持应用目录的 LD_PRELOAD，加载失败会导致进程无法启动，因此先探测、
+     * 失败则回退（与 login 中的 coreutils 探测是同一思路）。
+     */
+    private static boolean isTermuxExecPreloadAvailable() {
+        Boolean cached = sTermuxExecPreloadAvailable;
+        if (cached != null) return cached;
+        synchronized (TermuxShellEnvironment.class) {
+            if (sTermuxExecPreloadAvailable != null) return sTermuxExecPreloadAvailable;
+            boolean available = false;
+            File preload = new File(TermuxConstants.TERMUX_LIB_PREFIX_DIR_PATH, "libtermux-exec-ld-preload.so");
+            if (preload.isFile()) {
+                try {
+                    ProcessBuilder probe = new ProcessBuilder("/system/bin/sh", "-c", "exit 0");
+                    probe.redirectErrorStream(true);
+                    probe.environment().put(ENV_LD_PRELOAD, preload.getAbsolutePath());
+                    Process process = probe.start();
+                    available = process.waitFor(5, TimeUnit.SECONDS) && process.exitValue() == 0;
+                    if (!available) process.destroyForcibly();
+                } catch (Exception e) {
+                    Logger.logWarn(LOG_TAG, "termux-exec LD_PRELOAD probe failed: " + e);
+                }
+            }
+            sTermuxExecPreloadAvailable = available;
+            return available;
+        }
+    }
+
     /** Get shell environment for Termux. */
     @NonNull
     @Override
@@ -79,7 +115,19 @@ public class TermuxShellEnvironment extends AndroidShellEnvironment {
         // If failsafe is not enabled, then we keep default PATH and TMPDIR so that system binaries can be used
         if (!isFailSafe) {
             environment.put(ENV_TMPDIR, TermuxConstants.TERMUX_TMP_PREFIX_DIR_PATH);
-            environment.put(ENV_PATH, TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH + String.format(":%s/cmdline-tools/latest/bin", ANDROID_HOME.getAbsolutePath()));
+            StringBuilder path = new StringBuilder(TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH);
+            // Flutter SDK 由工具链镜像装到 opt/flutter（不在标准 bin 中）。profile.d 的注入
+            // 只对 login shell 生效，这里补上，使 shell_execute 也能直接调用 flutter。
+            File flutterBin = new File(TermuxConstants.TERMUX_PREFIX_DIR_PATH, "opt/flutter/bin");
+            if (flutterBin.isDirectory()) path.append(':').append(flutterBin.getAbsolutePath());
+            path.append(String.format(":%s/cmdline-tools/latest/bin", ANDROID_HOME.getAbsolutePath()));
+            environment.put(ENV_PATH, path.toString());
+            // 补齐 termux-exec（见 isTermuxExecPreloadAvailable），让 shebang 脚本
+            // （flutter、gradlew、npm 等）在 APP_SHELL 中与终端行为一致。
+            if (isTermuxExecPreloadAvailable()) {
+                environment.put(ENV_LD_PRELOAD,
+                    new File(TermuxConstants.TERMUX_LIB_PREFIX_DIR_PATH, "libtermux-exec-ld-preload.so").getAbsolutePath());
+            }
             environment.remove(ENV_LD_LIBRARY_PATH);
         }
 
