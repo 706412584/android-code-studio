@@ -178,6 +178,23 @@ public class GradleMirrorTest {
   }
 
   @Test
+  public void flutterStorageMirrorIsScopedToFlutterProjects() {
+    // Flutter 引擎构件的存储桶镜像只在工程应用 Flutter 插件时前置：
+    // 其它工程在境外网络下会为一次不可达尝试直接失败（Gradle 对连接错误
+    // 不像 404 那样继续下一个仓库）。
+    String script = GradleMirror.buildMavenInitScript();
+    assertTrue(
+        "pluginManagement 不需要 m-flutter（插件标记不在该存储桶）",
+        script.contains("acsMirrors.findAll { it[0] != 'm-flutter' }"));
+    assertTrue(
+        "dependencyResolutionManagement 只前置 google/central",
+        script.contains("acsMirrors.findAll { it[0] in ['m-google', 'm-central'] }"));
+    assertTrue(
+        "m-flutter 通过 Flutter 插件回调注入项目级仓库",
+        script.contains("p.plugins.withId('dev.flutter.flutter-gradle-plugin')"));
+  }
+
+  @Test
   public void initScriptToleratesOldGradleApis() {
     // 全局脚本对所有 shell 构建生效（含 Gradle ≤ 6.7 的老工程）：
     // dependencyResolutionManagement 是 6.8 才有的 API，settings 级必须容错；
@@ -212,10 +229,13 @@ public class GradleMirrorTest {
       GradleMirror.installGlobalInitScript();
       assertEquals("内容相同时不应重写", before, installed.lastModified());
 
-      // 内容过期（例如升级后仓库表变了）时要重写。
+      // 内容过期（例如升级后仓库表变了）时要重写；原子写不能留下临时文件。
       writeText(installed, "// stale\n");
       GradleMirror.installGlobalInitScript();
       assertEquals(GradleMirror.buildMavenInitScript(), readText(installed));
+      assertFalse(
+          "不应留下 .tmp 文件",
+          new File(gradleUserHome, "init.d/acs-mirror.init.gradle.tmp").exists());
     } finally {
       com.tom.rv2ide.utils.Environment.GRADLE_USER_HOME = previous;
     }
@@ -424,12 +444,12 @@ public class GradleMirrorTest {
     // `def acsMirrors = [` 那行多 4 个空格。
     String[] lines = script.split("\\n", -1);
     int listIndent = -1;
-    for (int i = 0; i < lines.length; i++) {
-      String l = lines[i];
+    for (String l : lines) {
       if (l.contains("def acsMirrors = [")) {
         listIndent = l.indexOf("def acsMirrors");
       }
-      if (l.contains("m-google") || l.contains("m-central")) {
+      // 只认列表项行：脚本别处还有 findAll { ... } 的过滤参数（也包含仓库名）。
+      if (l.trim().startsWith("['")) {
         int indent = l.indexOf("['");
         assertTrue("镜像项 " + l.trim() + " 缩进异常", listIndent >= 0 && indent == listIndent + 4);
       }

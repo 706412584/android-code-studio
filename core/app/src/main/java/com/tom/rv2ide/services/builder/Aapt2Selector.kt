@@ -273,19 +273,35 @@ object Aapt2Selector {
   internal fun publishForShellBuilds(choice: Choice, gradleUserHome: File) {
     runCatching {
         val file = File(gradleUserHome, "gradle.properties")
-        val current = if (file.isFile) file.readText() else ""
+        // ISO-8859-1 与原始字节一一对应：文件里任何非 ASCII 内容（例如 UTF-8
+        // 中文注释）都能原样往返。Gradle 本身也是按 ISO-8859-1 读 properties 的。
+        val current = if (file.isFile) String(file.readBytes(), Charsets.ISO_8859_1) else ""
         val updated =
             mergeShellOverride(
                 current,
                 choice.file.absolutePath.takeIf { choice.version != LEGACY_VERSION },
             )
         if (updated != current) {
-          file.parentFile?.mkdirs()
-          file.writeText(updated)
+          writeAtomically(file, updated.toByteArray(Charsets.ISO_8859_1))
           logger.info("Published aapt2 {} for shell builds", choice.version)
         }
       }
       .onFailure { logger.warn("Unable to publish the aapt2 override for shell builds", it) }
+  }
+
+  /**
+   * 同目录临时文件 + rename 覆盖：启动瞬间可能有 shell 构建正在读该文件，
+   * 截断再写会让它读到空文件或半截内容。
+   */
+  private fun writeAtomically(file: File, bytes: ByteArray) {
+    file.parentFile?.mkdirs()
+    val tmp = File(file.parentFile, "${file.name}.tmp")
+    tmp.writeBytes(bytes)
+    if (!tmp.renameTo(file)) {
+      // rename 失败（极罕见，例如文件被占用）时退化为直接写，并清理临时文件。
+      file.writeBytes(bytes)
+      tmp.delete()
+    }
   }
 
   /**

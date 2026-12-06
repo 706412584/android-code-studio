@@ -321,10 +321,10 @@ object GradleMirror {
             listOf(
                 "]",
                 "",
-                "def acsPrepend = { handler ->",
+                "def acsPrepend = { handler, mirrors ->",
                 "    def existing = handler.collect { it.name }",
                 "    def added = []",
-                "    acsMirrors.each { n, u ->",
+                "    mirrors.each { n, u ->",
                 "        if (!existing.contains(n)) {",
                 "            added << handler.maven { name = n; url = u }",
                 "        }",
@@ -339,13 +339,16 @@ object GradleMirror {
                 "settingsEvaluated { settings ->",
                 "    // 全局脚本对所有 shell 构建生效（含 Gradle ≤ 6.7 的老工程），",
                 "    // dependencyResolutionManagement 是 6.8 才有的 API——逐项容错。",
+                "    // 插件标记：Gradle Plugin Portal 的 kotlin-dsl 只在 m-plugin 里（Flutter 的",
+                "    // included build 需要）；引擎构件（m-flutter）走项目级依赖仓库，不在这里。",
                 "    try {",
-                "        acsPrepend(settings.pluginManagement.repositories)",
+                "        acsPrepend(settings.pluginManagement.repositories, acsMirrors.findAll { it[0] != 'm-flutter' })",
                 "    } catch (Exception ignored) {",
                 "    }",
                 "    // settings 级依赖仓库：声明了（含 FAIL_ON_PROJECT_REPOS 模式）的工程靠这里。",
+                "    // 插件的标记仓库对依赖解析没有意义，只前置 google/central。",
                 "    try {",
-                "        acsPrepend(settings.dependencyResolutionManagement.repositories)",
+                "        acsPrepend(settings.dependencyResolutionManagement.repositories, acsMirrors.findAll { it[0] in ['m-google', 'm-central'] })",
                 "    } catch (Exception ignored) {",
                 "    }",
                 "}",
@@ -354,14 +357,25 @@ object GradleMirror {
                 "// google()/mavenCentral()，settings 级注入覆盖不到，必须同时在这里前置镜像。",
                 "// FAIL_ON_PROJECT_REPOS 模式下添加会被拒绝，捕获后跳过（settings 级已覆盖）。",
                 "gradle.projectsLoaded { g ->",
+                "    def acsBase = acsMirrors.findAll { it[0] in ['m-google', 'm-central'] }",
+                "    def acsFlutter = acsMirrors.findAll { it[0] == 'm-flutter' }",
                 "    g.rootProject.allprojects { p ->",
                 "        try {",
-                "            acsPrepend(p.repositories)",
+                "            acsPrepend(p.repositories, acsBase)",
                 "        } catch (Exception ignored) {",
                 "        }",
                 "        try {",
-                "            acsPrepend(p.buildscript.repositories)",
+                "            acsPrepend(p.buildscript.repositories, acsBase)",
                 "        } catch (Exception ignored) {",
+                "        }",
+                "        // Flutter 引擎嵌入构件（io.flutter:*）从 download.flutter.io 解析。存储桶",
+                "        // 镜像只在 Flutter 工程里前置：其它工程在境外网络下会为此多一次不可达",
+                "        // 尝试（Gradle 对连接失败直接报错，不像 404 那样继续下一个仓库）。",
+                "        p.plugins.withId('dev.flutter.flutter-gradle-plugin') {",
+                "            try {",
+                "                acsPrepend(p.repositories, acsFlutter)",
+                "            } catch (Exception ignored) {",
+                "            }",
                 "        }",
                 "    }",
                 "}",
@@ -398,8 +412,16 @@ object GradleMirror {
       val dir = File(gradleHome, "init.d")
       dir.mkdirs()
       val file = File(dir, GLOBAL_INIT_SCRIPT_NAME)
-      if (!file.isFile || file.readText() != content) {
-        file.writeText(content)
+      // 按字节比较（Gradle 读脚本按 UTF-8，内容含中文注释）：
+      // 同目录临时文件 + rename，并发读不会看到半截脚本。
+      val bytes = content.toByteArray(Charsets.UTF_8)
+      if (!file.isFile || !file.readBytes().contentEquals(bytes)) {
+        val tmp = File(dir, "$GLOBAL_INIT_SCRIPT_NAME.tmp")
+        tmp.writeBytes(bytes)
+        if (!tmp.renameTo(file)) {
+          file.writeBytes(bytes)
+          tmp.delete()
+        }
       }
     } catch (e: Exception) {
       log.warn("无法安装全局 Maven 镜像 init script", e)

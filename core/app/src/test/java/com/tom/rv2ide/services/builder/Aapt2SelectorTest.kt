@@ -230,6 +230,19 @@ class Aapt2SelectorTest {
   }
 
   @Test
+  fun publishKeepsNonAsciiContentByteForByte() {
+    // 文件按 ISO-8859-1 字节映射读写：已有的 UTF-8 中文内容原样保留。
+    val original = "// 中文注释：构建缓存\nb=1\n"
+    publishedFile().writeText(original)
+
+    Aapt2Selector.publishForShellBuilds(choice("aapt2-37.0.0/aapt2"), temp.root)
+
+    val text = publishedFile().readText()
+    assertTrue("中文内容必须完好", text.startsWith(original))
+    assertFalse("不应留下 .tmp 文件", File(temp.root, "gradle.properties.tmp").exists())
+  }
+
+  @Test
   fun publishRemovesTheOverrideForTheLegacyFallback() {
     Aapt2Selector.publishForShellBuilds(choice("aapt2-37.0.0/aapt2"), temp.root)
 
