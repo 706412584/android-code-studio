@@ -168,12 +168,23 @@ public final class McuBackupTool extends BaseTool {
       EspFlasher.UsbStyle style = portFactory.usbStyleOf(device);
       SerialPort port = portFactory.open(device);
       try {
-        // USB-JTAG（S2/S3/C3）的 DTR/RTS 脉冲序列由 flasher.syncOnly 内部
-        // 的 enterBootloader 完成（按 UsbStyle 分派）；桥设备走经典序列。
-        // 两种模式都不换 USB 描述符，串口保持打开。
+        // 进入下载模式（USB-JTAG 复位会重枚举 USB——连接死后必须 reopen）。
         port.open(EspFlasher.SYNC_BAUD);
         EspFlasher flasher = new EspFlasher(port);
         flasher.setUsbStyle(style);
+        flasher.enterBootloader();
+        if (style == EspFlasher.UsbStyle.NATIVE_CDC) {
+          port.close();
+          try {
+            Thread.sleep(1000); // 等重枚举稳定
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+          }
+          port = portFactory.reopen(device);
+          port.open(EspFlasher.SYNC_BAUD);
+        }
+        flasher = new EspFlasher(port);
+        flasher.setUsbStyle(EspFlasher.UsbStyle.UART_BRIDGE); // 已进入，不再复位
         flasher.syncOnly();
 
         EspStubLoader loader = new EspStubLoader(port, style == EspFlasher.UsbStyle.NATIVE_CDC);

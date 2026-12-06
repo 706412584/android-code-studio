@@ -203,6 +203,19 @@ public final class McuFlashTool extends BaseTool {
         port.open(EspFlasher.SYNC_BAUD);
         EspFlasher flasher = new EspFlasher(port);
         flasher.setUsbStyle(style);
+        flasher.enterBootloader();
+        if (style == EspFlasher.UsbStyle.NATIVE_CDC) {
+          port.close();
+          try {
+            Thread.sleep(1000); // 复位重枚举等待
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+          }
+          port = portFactory.reopen(device);
+          port.open(EspFlasher.SYNC_BAUD);
+        }
+        flasher = new EspFlasher(port);
+        flasher.setUsbStyle(EspFlasher.UsbStyle.UART_BRIDGE); // 已进入
         StringBuilder report = new StringBuilder();
         String md5 = flasher.flash(data, offset, flashSize, (percent, stage) ->
             report.setLength(0));

@@ -104,7 +104,6 @@ public final class EspFlasher {
    */
   public String flash(byte[] firmware, long offset, long flashSizeBytes, Progress progress)
       throws IOException, ProtocolException {
-    enterBootloader();
     sync();
     if (progress != null) progress.onProgress(5, "已同步");
 
@@ -159,8 +158,14 @@ public final class EspFlasher {
     command(EspRomProtocol.CMD_FLASH_END, new byte[] {1, 0, 0, 0}, 0, CMD_TIMEOUT_MS);
   }
 
-  /** 按串口代际选择进入下载模式的序列。 */
-  private void enterBootloader() throws IOException {
+  /**
+   * 按串口代际选择进入下载模式的序列。
+   *
+   * <p><b>USB-JTAG 注意</b>：复位会导致芯片 USB 重新枚举——当前连接
+   * 失效，调用方必须 close + reopen 后再 SYNC（esptool 同款循环）。
+   * 桥设备不重枚举，连接保持有效。
+   */
+  public void enterBootloader() throws IOException {
     if (usbStyle == UsbStyle.NATIVE_CDC) {
       enterBootloaderUsbJtag();
     } else {
@@ -220,9 +225,8 @@ public final class EspFlasher {
     port.setControlLines(false, false);  // 出复位
   }
 
-  /** 进下载模式 + SYNC（不走烧录序列）：备份工具上 stub 前用。 */
+  /** 只做 SYNC（进入序列由调用方先做：USB-JTAG 要 close→reopen）。 */
   void syncOnly() throws IOException, ProtocolException {
-    enterBootloader();
     sync();
   }
 
