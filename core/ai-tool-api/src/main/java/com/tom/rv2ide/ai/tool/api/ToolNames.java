@@ -456,6 +456,8 @@ public final class ToolNames {
     public static final String APK_EDIT = "apk_edit";
     /** 离线读取小端 ELF 元数据：符号、区段、段与动态依赖。 */
     public static final String NATIVE_SYMBOLS = "native_symbols";
+    /** 执行 Python 3 脚本（数据分析/批量处理，脚本走 code 参数零转义）。 */
+    public static final String PYTHON_EXEC = "python_exec";
     /** 美化（反混淆）前端 JS（js-beautify）。 */
     public static final String JS_BEAUTIFY = "js_beautify";
     /** 在 APK 内部搜索（ZIP 条目名 / 纯文本条目 / dex 字符串表），纯 Java。 */

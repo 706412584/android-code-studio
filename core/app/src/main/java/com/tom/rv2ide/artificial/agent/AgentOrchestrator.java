@@ -2037,6 +2037,9 @@ public final class AgentOrchestrator {
     // 效果只落在自己那份上——用户切后端后，一部分工具还走旧后端，行为不一致且难排查。
     ShellBackendRegistry shellBackends = buildShellBackends();
     registry.register(new ShellExecuteTool(shellBackends));
+    // Python 脚本执行：多行数据处理用 code 参数零转义（python 3.14 由
+    // 构建环境页「工具链」标签镜像直装；未装时工具返回安装引导）。
+    registry.register(new com.tom.rv2ide.ai.tool.PythonTool(new TermuxPythonBackend()));
     // 后台任务取回 / 停止（与 shell_execute 的 run_in_background 配对）。
     // 端口在 executeRun 里注入（需要 app 层实现 + 完成回调）。
     registry.register(new com.tom.rv2ide.ai.tool.TaskOutputTool());
