@@ -473,6 +473,25 @@ public final class ToolNames {
     /** 原生符号 xref：跨 APK 内所有 .so 判断某符号被谁导出/引用，纯 Java 解析 ELF。 */
     public static final String APK_NATIVE = "apk_native";
 
+    // ---- 单片机（ESP32 等，经 USB 串口 + ROM loader 协议，纯 Java 实现）----
+    /**
+     * 烧录固件到 ESP32。
+     *
+     * <p><b>为什么不用 shell 跑 esptool</b>：esptool 不支持 Android（无
+     * /dev/ttyUSB、依赖 pyserial）；USB 串口权限必须走 Android USB API。
+     * 本工具直说 ESP32 ROM loader 协议（SLIP + flash 命令），零外部二进制。
+     * 与 {@link #MCU_SERIAL} 配对：烧录 → 读启动日志是标准闭环。
+     */
+    public static final String MCU_FLASH = "mcu_flash";
+    /**
+     * 读 USB 串口输出 / 写一行（单片机调试监视器）。
+     *
+     * <p>与 {@code terminal_read} 的分工：那是读内置终端（Termux 会话），
+     * 本工具读外接 USB 设备的串口——两条不同的数据通路。只读观察与
+     * 单行写入，不常驻。
+     */
+    public static final String MCU_SERIAL = "mcu_serial";
+
     private static final String CUSTOM_AGENT_PREFIX = "agentx_";
     private static final String CUSTOM_MCP_PREFIX = "mcpx_";
 

@@ -2040,6 +2040,12 @@ public final class AgentOrchestrator {
     // Python 脚本执行：多行数据处理用 code 参数零转义（python 3.14 由
     // 构建环境页「工具链」标签镜像直装；未装时工具返回安装引导）。
     registry.register(new com.tom.rv2ide.ai.tool.PythonTool(new TermuxPythonBackend()));
+    // 单片机支持：ESP32 烧录（ROM loader 协议纯 Java 实现）+ 串口监视。
+    // 传输层 usb-serial-for-android（CH340/CP210x/FTDI 全支持）。
+    com.tom.rv2ide.ai.tool.mcu.McuFlashTool.SerialPortFactory usbSerial =
+        new UsbSerialPortFactory(appContext);
+    registry.register(new com.tom.rv2ide.ai.tool.mcu.McuFlashTool(usbSerial));
+    registry.register(new com.tom.rv2ide.ai.tool.mcu.McuSerialTool(usbSerial));
     // 后台任务取回 / 停止（与 shell_execute 的 run_in_background 配对）。
     // 端口在 executeRun 里注入（需要 app 层实现 + 完成回调）。
     registry.register(new com.tom.rv2ide.ai.tool.TaskOutputTool());

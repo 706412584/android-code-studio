@@ -27,6 +27,12 @@
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
   <!--
+    USB host（mcu_flash/mcu_serial 的传输层）。USB 设备权限是运行时逐设备
+    弹窗（UsbManager.requestPermission），不是安装时权限；这里只声明 host 能力。
+  -->
+  <uses-feature android:name="android.hardware.usb.host" android:required="false" />
+
+  <!--
     应用外系统悬浮（AI 助手悬浮窗）。targetSdk=28 在 Android 10 (SDK29) 上
     仍属「特殊权限」：只声明 Manifest 不够，运行时须由设置入口
     （CapabilitiesPage 的 AssistantOverlayPreference）用 Settings.canDrawOverlays()

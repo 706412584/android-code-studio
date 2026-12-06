@@ -398,6 +398,9 @@ dependencies {
 
   // external deps here
   implementation("com.github.Dimezis:BlurView:version-3.2.0")
+  // USB 串口（mcu_flash/mcu_serial 的传输层）：CH340/CP210x/FTDI/PL2303/Profilic
+  // 全支持。ESP32 开发板的板载 USB-UART 几乎都是 CP210x 或 CH340。
+  implementation("com.github.mik3y:usb-serial-for-android:3.12.0")
   implementation("androidx.security:security-crypto:1.1.0-alpha06")
   implementation(projects.external.acsprovider)
   implementation(projects.external.atc) 
