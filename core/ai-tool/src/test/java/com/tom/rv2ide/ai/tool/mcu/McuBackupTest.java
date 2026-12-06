@@ -119,12 +119,6 @@ final class McuBackupTest {
     chip.respondRomOk(EspRomProtocol.CMD_SYNC);
     chip.respondRomOk(EspRomProtocol.CMD_SPI_ATTACH);
     chip.respondRomOk(EspRomProtocol.CMD_SPI_SET_PARAMS);
-    // 诊断锚点 MD5（备份流程在慢读前探测）。
-    String probeMd5 = EspFlasher.md5Hex(
-        java.util.Arrays.copyOfRange(flashContent, 0, Math.min(64, flashContent.length)));
-    byte[] probe = new byte[36];
-    System.arraycopy(probeMd5.getBytes(), 0, probe, 0, 32);
-    chip.respond(EspRomProtocol.CMD_SPI_FLASH_MD5, probe);
     // READ_FLASH_SLOW：每次响应带 64B 数据 + 4B 状态（ROM 风格）。
     int blocks = (flashContent.length + 63) / 64;
     for (int i = 0; i < blocks; i++) {
