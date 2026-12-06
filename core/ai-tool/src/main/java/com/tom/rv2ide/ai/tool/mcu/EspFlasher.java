@@ -180,12 +180,14 @@ public final class EspFlasher {
         response = command(EspRomProtocol.CMD_READ_FLASH_SLOW,
             EspRomProtocol.readFlashSlowData(pos, 64), 0, 10_000);
       } catch (IOException e) {
-        // 单块超时偶发（USB 调度抖动）：重试一次；连续两块失败才放弃。
+        // 单块超时偶发（USB bulk 丢包 → SLIP 帧错位）：
+        // 清掉滞留半帧再重发；连续 3 块失败才放弃。
         consecutiveFailures++;
-        if (consecutiveFailures >= 2) {
+        if (consecutiveFailures >= 3) {
           throw new IOException("READ_FLASH_SLOW 在 offset 0x"
               + Long.toHexString(pos) + " 连续失败: " + e.getMessage());
         }
+        port.purge();
         continue;
       }
       consecutiveFailures = 0;

@@ -55,4 +55,12 @@ public interface SerialPort {
 
   /** 是否已打开。 */
   boolean isOpen();
+
+  /**
+   * 丢弃接收缓冲里的全部滞留数据（错位恢复用）。
+   *
+   * <p>慢读的偶发丢包会让 SLIP 帧错位：半帧残留会吞掉后续重试的
+   * 响应。失败重试前 purge 再重发。
+   */
+  default void purge() {}
 }

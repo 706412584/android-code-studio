@@ -183,6 +183,9 @@ public final class McuBackupTool extends BaseTool {
         flasher.syncOnly();
         // SPI 初始化（ROM 要求：不 attach 则读 flash 直接失败）。
         flasher.attachSpi();
+        // 诊断锚点：MD5 也走 SPI——若它超时而 0xE 不行，是 0xE 特定问题。
+        com.tom.rv2ide.ai.tool.mcu.EspRomProtocol.Response probe =
+            flasher.md5Of(0, 64);
 
         // ROM 慢读（READ_FLASH_SLOW）：每命令 64 字节。放弃 stub 路径——
         // v1/v2 stub 在 USB-JTAG 上数据帧均收不到（stub IO 后端问题），
