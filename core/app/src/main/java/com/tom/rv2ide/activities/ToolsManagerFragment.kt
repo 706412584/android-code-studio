@@ -84,8 +84,21 @@ class ToolsManagerFragment : Fragment() {
         unavailable = !RgMirror.isAvailable(),
     ) { confirmInstall(R.string.tools_rg_title, R.string.tools_install_confirm,
         R.string.tools_installing, R.string.tools_install_ok, R.string.tools_install_failed) { log ->
-          withContext(Dispatchers.IO) { RgMirror.install(log::append) }
-        } }
+      withContext(Dispatchers.IO) { RgMirror.install(log::append) }
+    } }
+
+    container.addEnvironmentDivider()
+
+    addToolRow(
+        container,
+        title = getString(R.string.tools_flutter_title),
+        meta = getString(R.string.tools_flutter_meta),
+        installed = FlutterMirror.isInstalled(),
+        unavailable = !FlutterMirror.isAvailable(),
+    ) { confirmInstall(R.string.tools_flutter_title, R.string.tools_flutter_confirm,
+        R.string.tools_installing, R.string.tools_install_ok, R.string.tools_install_failed) { log ->
+      withContext(Dispatchers.IO) { FlutterMirror.install(log::append) }
+    } }
 
     container.addEnvironmentHint(R.string.tools_install_hint)
   }
