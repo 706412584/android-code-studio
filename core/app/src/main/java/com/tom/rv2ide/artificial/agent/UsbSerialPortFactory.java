@@ -18,6 +18,7 @@ import android.hardware.usb.UsbDevice;
 import android.hardware.usb.UsbDeviceConnection;
 import android.hardware.usb.UsbManager;
 import android.os.Build;
+import com.hoho.android.usbserial.driver.CdcAcmSerialDriver;
 import com.hoho.android.usbserial.driver.UsbSerialDriver;
 import com.hoho.android.usbserial.driver.UsbSerialPort;
 import com.hoho.android.usbserial.driver.UsbSerialProber;
@@ -66,34 +67,57 @@ public final class UsbSerialPortFactory implements SerialPortFactory {
   }
 
   @Override
+  public com.tom.rv2ide.ai.tool.mcu.EspFlasher.UsbStyle usbStyleOf(String device) {
+    // CDC ACM 驱动命中的设备是芯片原生 USB（S2/S3/C3）；其余是 USB-UART 桥。
+    if (usbManager == null) return com.tom.rv2ide.ai.tool.mcu.EspFlasher.UsbStyle.UART_BRIDGE;
+    for (UsbSerialDriver driver : UsbSerialProber.getDefaultProber().findAllDrivers(usbManager)) {
+      if (deviceId(driver.getDevice()).equals(device)
+          && driver instanceof CdcAcmSerialDriver) {
+        return com.tom.rv2ide.ai.tool.mcu.EspFlasher.UsbStyle.NATIVE_CDC;
+      }
+    }
+    return com.tom.rv2ide.ai.tool.mcu.EspFlasher.UsbStyle.UART_BRIDGE;
+  }
+
+  @Override
   public SerialPort open(String device) throws IOException {
     if (usbManager == null) {
       throw new IOException("设备无 USB host 支持");
     }
-    List<UsbSerialDriver> drivers =
-        UsbSerialProber.getDefaultProber().findAllDrivers(usbManager);
-    if (drivers.isEmpty()) {
-      throw new IOException("没有已连接的 USB 串口设备（检查线缆与 OTG）");
-    }
-    UsbSerialDriver selected;
-    if (device == null || device.isEmpty()) {
-      if (drivers.size() > 1) {
-        throw new IOException("发现 " + drivers.size() + " 个设备，需指定其一");
-      }
-      selected = drivers.get(0);
-    } else {
-      selected = null;
-      for (UsbSerialDriver driver : drivers) {
-        if (deviceId(driver.getDevice()).equals(device)) {
-          selected = driver;
-          break;
-        }
-      }
-      if (selected == null) {
-        throw new IOException("指定设备 " + device + " 不在可用列表中");
-      }
-    }
+    return openByDeviceId(device, 0);
+  }
 
+  @Override
+  public SerialPort reopen(String device) throws IOException {
+    if (usbManager == null) {
+      throw new IOException("设备无 USB host 支持");
+    }
+    // 1200bps 触摸后重新枚举：等设备回到总线上（USB 重新枚举 1-3s，
+    // 触摸后已 sleep 3s，这里再带 3 次重试兜底慢枚举）。
+    IOException last = null;
+    for (int attempt = 0; attempt < 3; attempt++) {
+      try {
+        return openByDeviceId(device, 3000);
+      } catch (IOException e) {
+        last = e;
+      }
+      try {
+        Thread.sleep(1000);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        throw last;
+      }
+    }
+    throw last;
+  }
+
+  /**
+   * 按设备标识找驱动并开串口。
+   *
+   * @param scanTimeoutMs 设备不在列表里时的等待时长（重新枚举场景给 >0）
+   */
+  private SerialPort openByDeviceId(String device, long scanTimeoutMs) throws IOException {
+    UsbSerialDriver selected = findDriver(device, scanTimeoutMs);
     UsbDevice usbDevice = selected.getDevice();
     if (!usbManager.hasPermission(usbDevice)) {
       requestPermissionSync(usbDevice);
@@ -107,6 +131,40 @@ public final class UsbSerialPortFactory implements SerialPortFactory {
     }
     UsbSerialPort port = selected.getPorts().get(0);
     return new UsbSerialPortAdapter(context, port, connection, usbDevice);
+  }
+
+  /** 扫驱动列表找目标设备；找不到时在 scanTimeoutMs 内轮询重试。 */
+  private UsbSerialDriver findDriver(String device, long scanTimeoutMs) throws IOException {
+    long deadline = System.currentTimeMillis() + scanTimeoutMs;
+    while (true) {
+      List<UsbSerialDriver> drivers =
+          UsbSerialProber.getDefaultProber().findAllDrivers(usbManager);
+      if (drivers.isEmpty()) {
+        if (System.currentTimeMillis() >= deadline) {
+          throw new IOException("没有已连接的 USB 串口设备（检查线缆与 OTG）");
+        }
+      } else if (device == null || device.isEmpty()) {
+        if (drivers.size() > 1) {
+          throw new IOException("发现 " + drivers.size() + " 个设备，需指定其一");
+        }
+        return drivers.get(0);
+      } else {
+        for (UsbSerialDriver driver : drivers) {
+          if (deviceId(driver.getDevice()).equals(device)) {
+            return driver;
+          }
+        }
+        if (System.currentTimeMillis() >= deadline) {
+          throw new IOException("指定设备 " + device + " 不在可用列表中");
+        }
+      }
+      try {
+        Thread.sleep(500);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        throw new IOException("等待设备枚举被中断");
+      }
+    }
   }
 
   /** 同步等一次权限弹窗（最长 30s）。 */

@@ -33,11 +33,26 @@ import java.io.IOException;
  * <p><b>进入下载模式</b>：esptool 的经典序列——先 DTR/RTS 组合脉冲
  * 复位进 bootloader（IO0 拉低 + EN 脉冲），再 SYNC。板载 USB-UART
  * （CP210x/CH340/FTDI）都遵循这个接线约定。
+ *
+ * <p><b>芯片代际差异</b>（进入下载模式的两条路径）：
+ * <ul>
+ *   <li>经典 ESP32（板载 USB-UART 芯片）：DTR/RTS 时序复位。</li>
+ *   <li>ESP32-S2/S3/C3（原生 USB，无 USB-UART 芯片）：ROM 直接以
+ *       USB CDC 设备枚举，进下载模式用「以 1200bps 打开串口」的
+ *       触摸语义（同 Arduino/esptool 的 1200bps touch）——芯片复位
+ *       并以 USB-JTAG-Serial 的下载模式重新枚举。此时无需 DTR/RTS。
+ *       若板子还带自动复位电路则两条都有效，先试 SYNC 直连。</li>
+ * </ul>
+ * {@link UsbStyle} 由串口实现报告（CDC 设备即原生 USB），flash 编排
+ * 按风格选择进入序列。
  */
 public final class EspFlasher {
 
   /** SYNC 波特率：ESP32 ROM 固定 115200 起步。 */
   public static final int SYNC_BAUD = 115200;
+
+  /** 原生 USB 芯片的 1200bps 复位触摸（Arduino 同款语义）。 */
+  public static final int TOUCH_BAUD = 1200;
 
   /** 数据块大小：ROM loader 要把整块读进 RAM，16K 是 esptool 同款。 */
   private static final int BLOCK_SIZE = 0x4000;
@@ -54,6 +69,28 @@ public final class EspFlasher {
 
   public EspFlasher(SerialPort port) {
     this.port = port;
+  }
+
+  /**
+   * 串口代际风格：决定进入下载模式的路径。
+   *
+   * <p>实现方（app 层的 USB 适配器）比协议层更知道「这条串口背后是
+   * USB-UART 桥还是芯片原生 USB CDC」——CDC ACM 设备即 S2/S3/C3
+   * 原生 USB 的形态特征。
+   */
+  public enum UsbStyle {
+    /** 板载 USB-UART 桥（CP210x/CH340/FTDI）：DTR/RTS 时序进下载模式。 */
+    UART_BRIDGE,
+    /** 芯片原生 USB CDC（S2/S3/C3）：1200bps 触摸复位进下载模式。 */
+    NATIVE_CDC
+  }
+
+  /** 本次烧录的进入路径；默认桥接式（经典 ESP32 最常见）。 */
+  private UsbStyle usbStyle = UsbStyle.UART_BRIDGE;
+
+  /** 声明串口代际（开串口前调；CDC 设备用 NATIVE_CDC）。 */
+  public void setUsbStyle(UsbStyle style) {
+    this.usbStyle = style == null ? UsbStyle.UART_BRIDGE : style;
   }
 
   /** 进度回调：0-100。 */
@@ -126,8 +163,17 @@ public final class EspFlasher {
     command(EspRomProtocol.CMD_FLASH_END, new byte[] {1, 0, 0, 0}, 0, CMD_TIMEOUT_MS);
   }
 
-  /** esptool 经典进入序列：组合脉冲复位进 bootloader，再等 SYNC。 */
+  /** 按串口代际选择进入下载模式的序列。 */
   private void enterBootloader() throws IOException {
+    if (usbStyle == UsbStyle.NATIVE_CDC) {
+      enterBootloaderNativeCdc();
+    } else {
+      enterBootloaderBridge();
+    }
+  }
+
+  /** esptool 经典进入序列（USB-UART 桥）：组合脉冲复位进 bootloader。 */
+  private void enterBootloaderBridge() throws IOException {
     // IO0=LOW（DTR=true）+ EN 脉冲（RTS 翻转）。
     port.setControlLines(true, false);
     sleep(100);
@@ -135,6 +181,21 @@ public final class EspFlasher {
     sleep(100);
     port.setControlLines(true, false);
     sleep(50);
+  }
+
+  /**
+   * 原生 USB（S2/S3/C3）的进入序列：1200bps 触摸复位。
+   *
+   * <p>语义：把串口以 1200bps 打开再关闭，芯片识别到该「波特率触摸」
+   * 后复位并重新以 USB-JTAG-Serial 的下载模式枚举。重新枚举意味着
+   * 主机侧的 USB 设备会消失再出现——调用方（工具层）在触摸后要
+   * 重新扫设备、重新开串口，所以本方法只做「触摸」，不做后续。
+   */
+  private void enterBootloaderNativeCdc() throws IOException {
+    port.open(TOUCH_BAUD);
+    port.close();
+    // 芯片复位 + 重新枚举需要时间（实测 1-3s）。
+    sleep(3000);
   }
 
   /** 反复发 SYNC 直到芯片应答（芯片可能刚上电需要几轮）。 */

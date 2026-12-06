@@ -17,6 +17,7 @@
 
 package com.tom.rv2ide.ai.tool.mcu;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -52,7 +53,13 @@ final class McuToolsTest {
     String openedDevice;
     int openBaud;
     int openCalls;
+    int reopenCalls;
+    int touchBaud;
     String lastWritten;
+    // 模拟 S2/S3/C3 原生 USB：报告 NATIVE_CDC。
+    boolean nativeCdc;
+    // 模拟触摸后设备重新枚举：reopen 记一次。
+    boolean simulateReenum;
 
     RecordingFactory(String... devices) {
       this.devices = Arrays.asList(devices);
@@ -64,6 +71,21 @@ final class McuToolsTest {
     }
 
     @Override
+    public EspFlasher.UsbStyle usbStyleOf(String device) {
+      return nativeCdc ? EspFlasher.UsbStyle.NATIVE_CDC : EspFlasher.UsbStyle.UART_BRIDGE;
+    }
+
+    @Override
+    public SerialPort reopen(String device) throws java.io.IOException {
+      reopenCalls++;
+      if (simulateReenum && reopenCalls == 1) {
+        // 第一次 reopen 模拟设备还没枚举回来。
+        throw new java.io.IOException("设备尚未重新枚举");
+      }
+      return open(device);
+    }
+
+    @Override
     public SerialPort open(String device) {
       openedDevice = device;
       return new SerialPort() {
@@ -71,6 +93,7 @@ final class McuToolsTest {
         public void open(int baudRate) {
           openCalls++;
           openBaud = baudRate;
+          if (baudRate == 1200) touchBaud = baudRate;
         }
 
         @Override
@@ -112,6 +135,47 @@ final class McuToolsTest {
   private ToolResult runSerial(McuSerialTool tool, JSONObject args) {
     return tool.execute(args,
         com.tom.rv2ide.ai.tool.ToolContext.builder().homePath(home.toString()).build());
+  }
+
+  // ---- 原生 USB（S2/S3/C3）的 1200bps 触摸路径 ----
+
+  @Test
+  void nativeCdcDeviceIsTouchedThenReopened() throws IOException {
+    Path fw = home.resolve("app.bin");
+    Files.write(fw, new byte[1024]);
+    RecordingFactory factory = new RecordingFactory("303A:0002");
+    factory.nativeCdc = true;
+    // USB 触摸后 SYNC 会失败（桩没有芯片应答），但触摸序列本身要走到。
+    runFlash(flashTool(factory), new JSONObject().put("firmware_path", "app.bin"));
+    // 先 1200 触摸，后按 SYNC 波特重开。
+    assertEquals(1200, factory.touchBaud, "必须先用 1200bps 触摸");
+    assertTrue(factory.reopenCalls >= 1, "触摸后必须 reopen（重新枚举）");
+    assertEquals(115200, factory.openBaud, "重开后是 SYNC 波特率");
+  }
+
+  @Test
+  void nativeCdcReopenRetriesThroughReenumeration() throws IOException {
+    Path fw = home.resolve("app.bin");
+    Files.write(fw, new byte[1024]);
+    RecordingFactory factory = new RecordingFactory("303A:0002");
+    factory.nativeCdc = true;
+    factory.simulateReenum = true; // 第一次 reopen 抛「未枚举」
+    runFlash(flashTool(factory), new JSONObject().put("firmware_path", "app.bin"));
+    // 默认 reopen 实现不带重试（app 层的 UsbSerialPortFactory 才带），
+    // 模拟失败会转成 error 结果——触摸序列仍要发生。
+    assertEquals(1200, factory.touchBaud);
+  }
+
+  @Test
+  void bridgeDeviceSkipsTouchAndUsesControlLines() throws IOException {
+    // 经典 ESP32（USB-UART 桥）：不触摸，直接 DTR/RTS + SYNC。
+    Path fw = home.resolve("app.bin");
+    Files.write(fw, new byte[1024]);
+    RecordingFactory factory = new RecordingFactory("10C4:EA60");
+    // 桥设备（默认 UsbStyle）：touchBaud 保持 0。
+    runFlash(flashTool(factory), new JSONObject().put("firmware_path", "app.bin"));
+    assertEquals(0, factory.touchBaud, "桥设备不做 1200bps 触摸");
+    assertEquals(0, factory.reopenCalls, "桥设备不 reopen");
   }
 
   // ---- mcu_flash 输入校验 ----

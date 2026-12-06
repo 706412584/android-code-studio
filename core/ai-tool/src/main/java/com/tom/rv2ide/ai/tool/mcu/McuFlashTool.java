@@ -61,6 +61,24 @@ public final class McuFlashTool extends BaseTool {
 
     /** 当前可用的串口设备标识列表（供模型先探测）。 */
     java.util.List<String> listDevices();
+
+    /**
+     * 设备的 USB 代际：CDC ACM 是 S2/S3/C3 原生 USB（1200bps 触摸进
+     * 下载模式），USB-UART 桥是经典 ESP32（DTR/RTS 时序）。
+     * 默认返回 {@link EspFlasher.UsbStyle#UART_BRIDGE}（未知设备按桥处理）。
+     */
+    default EspFlasher.UsbStyle usbStyleOf(String device) {
+      return EspFlasher.UsbStyle.UART_BRIDGE;
+    }
+
+    /**
+     * 1200bps 触摸后设备重新枚举，旧连接已失效——按设备重扫重开。
+     * 原生 USB 芯片触摸后 VID 不变（Espressif 0x303A），device 标识稳定。
+     * 默认实现直接复用 open（适用于不重新枚举的桩/测试）。
+     */
+    default SerialPort reopen(String device) throws IOException {
+      return open(device);
+    }
   }
 
   public McuFlashTool(SerialPortFactory portFactory) {
@@ -177,11 +195,28 @@ public final class McuFlashTool extends BaseTool {
 
       SerialPort port = portFactory.open(device);
       try {
+        // 串口代际：CDC ACM 设备是 S2/S3/C3 原生 USB（1200bps 触摸），
+        // USB-UART 桥是经典 ESP32（DTR/RTS 时序）。
+        EspFlasher.UsbStyle style = portFactory.usbStyleOf(device);
+        if (style == EspFlasher.UsbStyle.NATIVE_CDC) {
+          // 原生 USB：先触摸复位（设备会重新枚举），再按新设备重开。
+          port.open(EspFlasher.TOUCH_BAUD);
+          port.close();
+          try {
+            Thread.sleep(3000);
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+          }
+          port = portFactory.reopen(device);
+        }
         port.open(EspFlasher.SYNC_BAUD);
         StringBuilder report = new StringBuilder();
-        String md5 = new EspFlasher(port).flash(data, offset, flashSize, (percent, stage) ->
+        EspFlasher flasher = new EspFlasher(port);
+        // 进入序列已由上面按代际处理完，flash() 内部走桥式（不再触摸）。
+        flasher.setUsbStyle(EspFlasher.UsbStyle.UART_BRIDGE);
+        String md5 = flasher.flash(data, offset, flashSize, (percent, stage) ->
             report.setLength(0));
-        new EspFlasher(port).runUserCode();
+        flasher.runUserCode();
         return ok("烧录成功（" + size + " 字节 → offset 0x" + Long.toHexString(offset)
             + "，MD5 校验一致: " + md5 + "）。设备已重启运行新固件，"
             + "用 mcu_serial 可看启动日志。");
