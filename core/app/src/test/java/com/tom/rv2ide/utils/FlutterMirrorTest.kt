@@ -95,4 +95,24 @@ class FlutterMirrorTest {
     assertEquals(0, FlutterMirror.rewriteShebangs(sdk))
     assertEquals("$termuxBash\n", File(sdk, "bin/flutter").readText())
   }
+
+  @Test
+  fun gitMetadataIsSkipped() {
+    // 镜像包是完整克隆（512MB 的 .git）：里面没有需要执行的文件，不遍历。
+    val inGit = script(".git/hooks/post-checkout", "#!/usr/bin/env bash\n", executable = true)
+
+    assertEquals(0, FlutterMirror.rewriteShebangs(sdk))
+
+    assertEquals("#!/usr/bin/env bash\n", inGit.readText())
+  }
+
+  @Test
+  fun aLeadingBomIsNotMistakenForAShebang() {
+    // BOM 在 #! 之前时 startsWith("#!") 为 false——保持原样，不做猜测性改写。
+    val file = script("bin/bom", "\uFEFF#!/usr/bin/env bash\n")
+
+    assertEquals(0, FlutterMirror.rewriteShebangs(sdk))
+
+    assertEquals("\uFEFF#!/usr/bin/env bash\n", file.readText())
+  }
 }

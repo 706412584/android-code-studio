@@ -337,9 +337,17 @@ object GradleMirror {
                 "}",
                 "",
                 "settingsEvaluated { settings ->",
-                "    acsPrepend(settings.pluginManagement.repositories)",
+                "    // 全局脚本对所有 shell 构建生效（含 Gradle ≤ 6.7 的老工程），",
+                "    // dependencyResolutionManagement 是 6.8 才有的 API——逐项容错。",
+                "    try {",
+                "        acsPrepend(settings.pluginManagement.repositories)",
+                "    } catch (Exception ignored) {",
+                "    }",
                 "    // settings 级依赖仓库：声明了（含 FAIL_ON_PROJECT_REPOS 模式）的工程靠这里。",
-                "    acsPrepend(settings.dependencyResolutionManagement.repositories)",
+                "    try {",
+                "        acsPrepend(settings.dependencyResolutionManagement.repositories)",
+                "    } catch (Exception ignored) {",
+                "    }",
                 "}",
                 "",
                 "// 项目级仓库：Flutter 等模板在 build.gradle(.kts) 的 allprojects 里声明",
@@ -384,14 +392,17 @@ object GradleMirror {
     try {
       val content = buildMavenInitScript()
       if (content.isBlank()) return
-      val dir = File(Environment.GRADLE_USER_HOME, "init.d")
+      // Environment 未初始化时必须直接返回：File(null, "init.d") 是相对路径，
+      // 会在进程工作目录里建出 init.d 并写文件。
+      val gradleHome = Environment.GRADLE_USER_HOME ?: return
+      val dir = File(gradleHome, "init.d")
       dir.mkdirs()
       val file = File(dir, GLOBAL_INIT_SCRIPT_NAME)
       if (!file.isFile || file.readText() != content) {
         file.writeText(content)
       }
     } catch (e: Exception) {
-      log.warn("Unable to install the global mirror init script", e)
+      log.warn("无法安装全局 Maven 镜像 init script", e)
     }
   }
 

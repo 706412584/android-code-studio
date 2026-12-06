@@ -136,14 +136,12 @@ class Flutter : Template {
           File(workflowDir, "flutter.yml")
               .writeText(FlutterSources.ciWorkflow(options.projectName))
 
-          // ---- 本地构建就绪探测：装了 Flutter SDK（构建环境→工具链）
-          // 就写 android/local.properties（settings.gradle.kts 的
-          // require(flutter.sdk) 消费它），Gradle 构建立即可用。----
+          // ---- android/local.properties：**无条件**写（见 localProperties 的说明）。
+          // 只在「创建时 SDK 已装」才写会让「先建工程、后装 SDK」的用户按提示
+          // 构建时必挂（flutter.sdk 缺失），而且没有补写的入口。----
+          File(projectRoot, "android/local.properties").writeText(
+              FlutterSources.localProperties())
           val flutterInstalled = com.tom.rv2ide.utils.FlutterMirror.isInstalled()
-          if (flutterInstalled) {
-            File(projectRoot, "android/local.properties").writeText(
-                FlutterSources.localProperties())
-          }
 
           // ---- README（按 SDK 安装状态选变体）----
           File(projectRoot, "README.md")

@@ -85,15 +85,37 @@ public class GradleMirrorTest {
 
   // ---- Maven 镜像表 ----
 
+  /** 按仓库名取 URL（不按下标：加镜像时不会碎）。 */
+  private static String repoUrl(List<List<String>> repos, String name) {
+    for (List<String> repo : repos) {
+      if (repo.get(0).equals(name)) {
+        return repo.get(1);
+      }
+    }
+    return null;
+  }
+
   @Test
   public void mavenRepositoriesUseAliyunGoogleAndCentral() {
     List<List<String>> repos = GradleMirror.mavenRepositories();
     assertFalse("Maven 镜像不应为空", repos.isEmpty());
     // 顺序有意义：google 必须在 central 前——AGP/AndroidX 只在 google 下，
     // 而 aliyun 的 central 里没有它们，顺序反了会先白查一次 central。
-    assertEquals("m-google", repos.get(0).get(0));
-    assertEquals("https://maven.aliyun.com/repository/google", repos.get(0).get(1));
-    assertEquals("m-central", repos.get(1).get(0));
+    int google = indexOfRepo(repos, "m-google");
+    int central = indexOfRepo(repos, "m-central");
+    assertTrue("必须有 m-google", google >= 0);
+    assertTrue("必须有 m-central", central >= 0);
+    assertTrue("google 必须在 central 前", google < central);
+    assertEquals("https://maven.aliyun.com/repository/google", repoUrl(repos, "m-google"));
+  }
+
+  private static int indexOfRepo(List<List<String>> repos, String name) {
+    for (int i = 0; i < repos.size(); i++) {
+      if (repos.get(i).get(0).equals(name)) {
+        return i;
+      }
+    }
+    return -1;
   }
 
   // ---- init script 内容 ----
@@ -141,7 +163,7 @@ public class GradleMirrorTest {
     // （真机实测：kotlin-dsl:6.4.2 not found in m-google/m-central）。
     String script = GradleMirror.buildMavenInitScript();
     assertTrue(script.contains("maven.aliyun.com/repository/gradle-plugin"));
-    assertEquals("m-plugin", GradleMirror.mavenRepositories().get(2).get(0));
+    assertTrue(repoUrl(GradleMirror.mavenRepositories(), "m-plugin") != null);
   }
 
   @Test
@@ -150,10 +172,73 @@ public class GradleMirrorTest {
     // storage.googleapis.com（国内慢/挂死，真机实测卡 40 分钟）。镜像必须
     // 在仓库列表中，且 CN 镜像实测构件齐全（jar/pom 均 206）。
     List<List<String>> repos = GradleMirror.mavenRepositories();
-    assertEquals(4, repos.size());
-    assertEquals("m-flutter", repos.get(3).get(0));
-    assertEquals("https://storage.flutter-io.cn/download.flutter.io", repos.get(3).get(1));
+    assertEquals(
+        "https://storage.flutter-io.cn/download.flutter.io", repoUrl(repos, "m-flutter"));
     assertTrue(GradleMirror.buildMavenInitScript().contains("storage.flutter-io.cn"));
+  }
+
+  @Test
+  public void initScriptToleratesOldGradleApis() {
+    // 全局脚本对所有 shell 构建生效（含 Gradle ≤ 6.7 的老工程）：
+    // dependencyResolutionManagement 是 6.8 才有的 API，settings 级必须容错；
+    // 项目级（repositories / buildscript）同样各一处，合计至少 4 处。
+    String script = GradleMirror.buildMavenInitScript();
+    int catches = 0;
+    for (int i = script.indexOf("catch (Exception ignored)"); i >= 0;
+        i = script.indexOf("catch (Exception ignored)", i + 1)) {
+      catches++;
+    }
+    assertTrue("容错块不足（settings 2 + 项目级 2）：" + catches, catches >= 4);
+  }
+
+  // ---- 全局 init script 落盘 ----
+
+  @Test
+  public void installGlobalInitScriptWritesOnceAndOnlyWhenContentChanges() throws Exception {
+    File gradleUserHome = tmp.newFolder("gradleHome");
+    File previous = com.tom.rv2ide.utils.Environment.GRADLE_USER_HOME;
+    try {
+      com.tom.rv2ide.utils.Environment.GRADLE_USER_HOME = gradleUserHome;
+
+      GradleMirror.installGlobalInitScript();
+      File installed = new File(gradleUserHome, "init.d/acs-mirror.init.gradle");
+      assertTrue("必须落到 init.d 下", installed.isFile());
+      assertEquals(
+          "内容必须与构建时注入的一致", GradleMirror.buildMavenInitScript(), readText(installed));
+
+      // 内容不变时不重写（避免每次启动都动 mtime）。
+      long before = installed.lastModified();
+      Thread.sleep(20);
+      GradleMirror.installGlobalInitScript();
+      assertEquals("内容相同时不应重写", before, installed.lastModified());
+
+      // 内容过期（例如升级后仓库表变了）时要重写。
+      writeText(installed, "// stale\n");
+      GradleMirror.installGlobalInitScript();
+      assertEquals(GradleMirror.buildMavenInitScript(), readText(installed));
+    } finally {
+      com.tom.rv2ide.utils.Environment.GRADLE_USER_HOME = previous;
+    }
+  }
+
+  @Test
+  public void installGlobalInitScriptWithoutGradleHomeIsANoop() {
+    // 启动早期 Environment 未初始化（或测试环境）时不能抛异常。
+    File previous = com.tom.rv2ide.utils.Environment.GRADLE_USER_HOME;
+    try {
+      com.tom.rv2ide.utils.Environment.GRADLE_USER_HOME = null;
+      GradleMirror.installGlobalInitScript();
+    } finally {
+      com.tom.rv2ide.utils.Environment.GRADLE_USER_HOME = previous;
+    }
+  }
+
+  private static String readText(File file) throws Exception {
+    return new String(java.nio.file.Files.readAllBytes(file.toPath()), java.nio.charset.StandardCharsets.UTF_8);
+  }
+
+  private static void writeText(File file, String text) throws Exception {
+    java.nio.file.Files.write(file.toPath(), text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
   }
 
   // ---- wrapper 改写 ----

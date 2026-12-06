@@ -13,7 +13,6 @@ import android.os.Build
 import com.termux.shared.termux.TermuxConstants
 import java.io.File
 import java.io.FileOutputStream
-import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
@@ -77,6 +76,12 @@ object FlutterMirror {
       return false
     }
     if (isInstalled()) {
+      // 存量 SDK（shebang 修复上线前安装的）在这里补齐——幂等，已改写的返回 0。
+      // 否则这些用户既拿不到修复，也不会重走安装流程（UI 对已安装项不给按钮）。
+      val healed = rewriteShebangs(sdkRoot(), onOutput)
+      if (healed > 0) {
+        onOutput("[镜像] 已为现有 SDK 补齐 $healed 个脚本的 shebang。")
+      }
       onOutput("[镜像] Flutter SDK 已安装，跳过。")
       return true
     }
@@ -209,11 +214,15 @@ object FlutterMirror {
     var count = 0
     sdkRoot
         .walkTopDown()
+        // 跳过 .git（镜像包是完整克隆，512MB）：里面没有需要执行的文件。
+        .onEnter { it.name != ".git" }
         .filter { it.isFile && it.canExecute() }
         .forEach { file ->
           try {
             if (rewriteShebang(file, shebang)) count++
-          } catch (e: IOException) {
+          } catch (e: Exception) {
+            // 逐文件容错：单个文件失败不该中断安装（半装状态不会被 isInstalled 识别，
+            // 但 PATH 注入等后续步骤仍应完成）。覆盖 IOException 与 SecurityException。
             onOutput("[镜像] shebang 改写失败：${file.absolutePath}（${e.message}）")
           }
         }

@@ -384,8 +384,8 @@ public final class GradleBuildTool extends BaseTool {
     sb.append(detail);
   }
 
-  /** 根目录有 pubspec.yaml 且 android/ 下有 gradlew，即 Flutter 工程。 */
-  private static boolean isFlutterProject(String projectPath) {
+  /** 根目录有 pubspec.yaml 且 android/ 下有 gradlew，即 Flutter 工程。包内可见以便单测。 */
+  static boolean isFlutterProject(String projectPath) {
     File root = new File(projectPath);
     return new File(root, "pubspec.yaml").isFile() && new File(root, "android/gradlew").isFile();
   }

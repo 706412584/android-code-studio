@@ -18,11 +18,12 @@
 package com.tom.rv2ide.templates.android.flutter
 
 import com.tom.rv2ide.templates.TemplateNames
+import java.io.File
 
 /**
  * Flutter 模板的文本生成器。
  *
- * <h3>与其它模板的根本差异：设备端不构建</h3>
+ * <h3>两条出包路径（本地 / 云端）</h3>
  *
  * Flutter 的 Gradle 构建**必须有完整 Flutter SDK**：settings.gradle.kts 里
  * `require(flutterSdkPath != null)` + `includeBuild("$flutterSdkPath/packages/
@@ -181,7 +182,9 @@ object FlutterSources {
       // 若本机是 arm64 且 IDE 的 SDK 管理器已装 arm64 版 CMake/NDK，
       // 显式指向它们；云端 CI（x86-64）不满足条件，保持 Flutter 默认组合。
       val isArm64Host = System.getProperty("os.arch") in listOf("aarch64", "arm64")
-      val sdkRootDir = System.getenv("ANDROID_HOME") ?: System.getenv("ANDROID_SDK_ROOT")
+      val sdkRootDir =
+          System.getenv("ANDROID_HOME") ?: System.getenv("ANDROID_SDK_ROOT")
+              ?: System.getenv("HOME")?.let { "${'$'}it/android-sdk" }
       val hasCmake: (String) -> Boolean = { v ->
           sdkRootDir?.let { File(it, "cmake/${'$'}v/bin/cmake").isFile } ?: false
       }
@@ -205,7 +208,9 @@ object FlutterSources {
                   }
               }
           }
-          deviceNdk?.let { ndkVersion = it }
+          // 设备上没找到 arm64 NDK 时回退到 Flutter 的默认值——云端 CI（x86-64）
+          // 依赖这个回退；设备上回退会去下载 x86-64 的 NDK 并失败，README 已列前置。
+          ndkVersion = deviceNdk ?: flutter.ndkVersion
 
           compileOptions {
               sourceCompatibility = JavaVersion.VERSION_17
@@ -872,17 +877,22 @@ object FlutterSources {
   }
 
   /**
-   * `android/local.properties`——设备装了 Flutter SDK（工具链镜像）时写入。
+   * `android/local.properties`——**总是写入**（两条路径都是确定的，见下）。
    *
    * flutter.sdk 是 settings.gradle.kts 的 `require` 消费项（不写则 Gradle
    * 同步直接失败）；sdk.dir 指 ACS 的 Android SDK（Flutter 的 gradle
    * 插件也要读它找 aapt2/zipalign）。
+   *
+   * <p>曾经只在「创建工程时 SDK 已安装」才写，于是先建工程、后装 SDK 的用户
+   * 按 README/助手提示构建时必挂（flutter.sdk 缺失），而且没有任何指引。
+   * SDK 未装时这两个路径只是指向不存在的目录，不影响云端 CI（该文件在
+   * android/.gitignore 里）。
    */
-  fun localProperties(): String {
-    val sdk = com.tom.rv2ide.utils.Environment.HOME.resolve("android-sdk")
-    val flutter = com.tom.rv2ide.utils.FlutterMirror.sdkRoot()
-    return "sdk.dir=" + sdk.absolutePath + "\nflutter.sdk=" + flutter.absolutePath + "\n"
-  }
+  @JvmOverloads
+  fun localProperties(
+      sdkDir: File = com.tom.rv2ide.utils.Environment.HOME.resolve("android-sdk"),
+      flutterSdk: File = com.tom.rv2ide.utils.FlutterMirror.sdkRoot(),
+  ): String = "sdk.dir=" + sdkDir.absolutePath + "\nflutter.sdk=" + flutterSdk.absolutePath + "\n"
 
   /**
    * README——按 Flutter SDK 安装状态选形态：
@@ -907,21 +917,27 @@ object FlutterSources {
 
       - **首次**：工程根目录执行 `flutter pub get` 拉依赖。
       - **出 APK**：进入 `android/`，执行 `bash gradlew assembleDebug`（Maven 镜像与
-        aapt2 由 IDE 自动配置，无需额外参数）。产物在工程根的
-        `build/app/outputs/apk/debug/`（以及 `flutter-apk/`）。
+        aapt2 由 IDE 自动配置，在 ACS 内置终端与 AI 助手的 shell 里生效，
+        无需额外参数）。产物在工程根的 `build/app/outputs/apk/debug/`。
       - **release**：把任务换成 `assembleRelease`（AOT 编译，耗时更长）。
       - **交给 AI 助手**：说「构建这个 Flutter 工程」，它会按上述步骤执行。
       - **云端**：推 GitHub，Actions 出 APK + Web。
 
+      > 设备端前置：`构建环境 → 原生构建` 里要有 arm64 版的 CMake
+      > （4.1.2 / 4.5.1）与 NDK（29.0.14033849 优先）——AGP 与 Flutter 的
+      > 默认组合是 x86-64 工具，在手机上无法执行。
+      >
       > 不要用 `flutter build apk`：工程默认位于 `/sdcard`（FUSE），不支
       > 持可执行位，Flutter 工具内部调用 `android/gradlew` 会 Permission denied。
       """.trimIndent()
     } else {
       """
-      ## 重要：本项目在手机上不构建，由 GitHub Actions 云端出包
+      ## 重要：当前由 GitHub Actions 云端出包
 
       Flutter 的构建**必须依赖完整的 Flutter SDK**（Dart 编译器 + 引擎工具链，
-      官方不支持 Android 宿主机）——手机上无法安装。因此：
+      官方不支持 Android 宿主机）。本机尚未安装——可在
+      **构建环境 → 工具链**里安装 Flutter SDK（约 1.3GB），之后即可本地出包。
+      在此之前：
       """.trimIndent()
     }
     val cloudSection = if (flutterInstalled) {
@@ -934,8 +950,8 @@ object FlutterSources {
       - **在 Actions 页面下载产物**：`${TemplateNames.asciiIdentifier(projectName)}-android-apk`（APK）与
         `${TemplateNames.asciiIdentifier(projectName)}-web`（网页站点，可直接部署到任意静态托管）
 
-      > 在手机上点「构建」会报 `flutter.sdk not set in local.properties`
-      > ——这是预期行为，不是配置错误。
+      > 在手机上点「构建」不会本地出包——Flutter 构建需要先装 Flutter SDK
+      > （构建环境 → 工具链），否则走上面的云端出包。
       """.trimIndent()
     }
     return buildReadme(packageId, projectName, localSection, cloudSection)
@@ -977,7 +993,8 @@ object FlutterSources {
       - Dart 分析器依赖项目内的 `.dart_tool/package_config.json` 做包解析
       - 该文件由 `flutter pub get` 生成；缺失时 `package:flutter/...` 全部
         「未解析」→ 连锁导致所有 Flutter 类型报错
-      - 若已装 Flutter SDK（见上文），在工程根目录跑一次 `flutter pub get` 即可消除
+      - 若已装 Flutter SDK（构建环境 → 工具链），在工程根目录跑一次
+        `flutter pub get` 即可消除
 
       **云端 CI 构建不受影响**（runner 上有完整 Flutter SDK，会先跑 `pub get`）。
       判断代码是否真有错：以构建结果为准，或 `flutter analyze`。
@@ -999,7 +1016,8 @@ object FlutterSources {
       ## 云端构建说明
 
       workflow 使用 `subosito/flutter-action@v2` 安装 Flutter
-      $FLUTTER_VERSION（与本地工程一致）。**默认出全部平台**，也可以只出
+      $FLUTTER_VERSION（本地工具链镜像为 3.51；Gradle/AGP/Kotlin 版本按
+      3.51 的最低要求配置，向上兼容）。**默认出全部平台**，也可以只出
       指定平台（省时间省额度）：
 
       | 目标 | 产物 | runner |

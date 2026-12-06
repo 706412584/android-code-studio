@@ -123,10 +123,14 @@ class Aapt2SelectorTest {
 
   @Test
   fun aLineTheUserWroteByHandIsUpdatedInPlace() {
+    // 原地更新（含 `:` 分隔符），并补上说明行——之后撤销时据此识别为 IDE 项。
     val merged = Aapt2Selector.mergeShellOverride("$overrideKey: /old/aapt2\nb=2", "/new/aapt2")
 
-    assertEquals("$overrideKey=/new/aapt2\nb=2", merged)
+    assertEquals("$ideComment\n$overrideKey=/new/aapt2\nb=2", merged)
   }
+
+  private val ideComment =
+      "# Managed by Android Code Studio: the aapt2 used by gradlew in the built-in terminal and AI shell."
 
   @Test
   fun theFallbackRemovesTheOverrideButKeepsEverythingElse() {
@@ -148,5 +152,94 @@ class Aapt2SelectorTest {
 
     assertTrue(merged.startsWith("a=1\r\n#"))
     assertTrue(merged.endsWith("$overrideKey=/home/aapt2/aapt2\r\n"))
+  }
+
+  @Test
+  fun aLineAtTheStartOfFileIsUpdatedInPlace() {
+    val merged = Aapt2Selector.mergeShellOverride("$overrideKey=/old/aapt2\nb=1\n", "/new/aapt2")
+
+    assertEquals("$ideComment\n$overrideKey=/new/aapt2\nb=1\n", merged)
+  }
+
+  @Test
+  fun duplicateKeysCollapseToOneIdeEntry() {
+    // Properties 语义下最后一处生效：只改第一处会让残留的旧行继续生效。
+    val merged =
+        Aapt2Selector.mergeShellOverride(
+            "$overrideKey=/a\na=1\n$overrideKey=/b\n",
+            "/new",
+        )
+
+    assertEquals(1, Regex(Regex.escape(overrideKey)).findAll(merged).count())
+    assertTrue(merged.contains("$overrideKey=/new\n"))
+    assertTrue(merged.contains("a=1\n"))
+  }
+
+  @Test
+  fun removingAnIdeEntryBetweenUserSectionsLeavesThemIntact() {
+    val merged = Aapt2Selector.mergeShellOverride("a=1\n$ideComment\n$overrideKey=/x\nb=2\n", null)
+
+    assertEquals("a=1\nb=2\n", merged)
+  }
+
+  @Test
+  fun removingKeepsAUserHandWrittenLine() {
+    // 用户自己写的（没有 IDE 说明行）不能被 IDE 撤销逻辑删掉。
+    val text = "a=1\n$overrideKey=/user/path\nb=2\n"
+
+    assertEquals(text, Aapt2Selector.mergeShellOverride(text, null))
+  }
+
+  // ---- 发布到 Gradle 用户目录（文件写出） ----
+
+  private fun choice(path: String, version: String = Aapt2Selector.VERSION) =
+      Aapt2Selector.Choice(File(temp.root, path), version)
+
+  private fun publishedFile() = File(temp.root, "gradle.properties")
+
+  @Test
+  fun publishWritesTheOverrideAndTheExplanation() {
+    val selector = Aapt2Selector
+
+    selector.publishForShellBuilds(choice("aapt2-37.0.0/aapt2"), temp.root)
+
+    val text = publishedFile().readText()
+    assertTrue(text.contains("$overrideKey=${File(temp.root, "aapt2-37.0.0/aapt2")}"))
+    assertTrue("必须带说明行（撤销时据此识别）", text.contains("Managed by Android Code Studio"))
+  }
+
+  @Test
+  fun publishIsIdempotent() {
+    Aapt2Selector.publishForShellBuilds(choice("aapt2-37.0.0/aapt2"), temp.root)
+    val first = publishedFile().readText()
+
+    Aapt2Selector.publishForShellBuilds(choice("aapt2-37.0.0/aapt2"), temp.root)
+
+    assertEquals(first, publishedFile().readText())
+  }
+
+  @Test
+  fun publishFollowsTheSelectedVersion() {
+    Aapt2Selector.publishForShellBuilds(choice("aapt2-37.0.0/aapt2"), temp.root)
+    Aapt2Selector.publishForShellBuilds(choice("aapt2-36.0.0/aapt2", "36.0.0"), temp.root)
+
+    // 用 File.absolutePath 比较：Windows 的分隔符与字符串里的 `/` 不同。
+    val text = publishedFile().readText()
+    assertTrue(text.contains(File(temp.root, "aapt2-36.0.0/aapt2").absolutePath))
+    assertFalse(text.contains(File(temp.root, "aapt2-37.0.0/aapt2").absolutePath))
+  }
+
+  @Test
+  fun publishRemovesTheOverrideForTheLegacyFallback() {
+    Aapt2Selector.publishForShellBuilds(choice("aapt2-37.0.0/aapt2"), temp.root)
+
+    Aapt2Selector.publishForShellBuilds(
+        choice("aapt2", Aapt2Selector.LEGACY_VERSION),
+        temp.root,
+    )
+
+    val text = publishedFile().readText()
+    assertFalse("回退到 34.0.4 时必须撤掉该项", text.contains(overrideKey))
+    assertFalse(text.contains("Managed by Android Code Studio"))
   }
 }

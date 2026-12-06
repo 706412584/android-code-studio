@@ -231,13 +231,56 @@ public class FlutterSourcesTest {
 
   @Test
   public void readme_explainsNoDeviceBuild() {
-    // README 最重要的信息：手机上不构建、云端出包
+    // 未安装形态：说明当前由云端出包，并指向工具链安装入口
     String r = FlutterSources.INSTANCE.projectReadme(PKG, PROJECT);
-    assertTrue(r.contains("不构建"));
     assertTrue(r.contains("GitHub Actions"));
-    assertTrue(r.contains("flutter.sdk"));
+    assertTrue("必须指向工具链安装入口", r.contains("工具链"));
+    assertTrue(r.contains("flutter.sdk") || r.contains("Flutter SDK"));
     assertTrue(r.contains("lib/main.dart"));
     assertTrue(r.contains(FlutterSources.FLUTTER_VERSION));
+  }
+
+  @Test
+  public void readmeForInstalledSdk_documentsTheLocalBuildRecipe() {
+    String r = FlutterSources.INSTANCE.projectReadme(PKG, PROJECT, true);
+    assertFalse("占位符不应残留", r.contains("@BUILD_SECTIONS@"));
+    assertTrue("给出 bash gradlew 配方", r.contains("bash gradlew assembleDebug"));
+    assertFalse("不再要求 -P 参数（aapt2 走用户级 gradle.properties）",
+        r.contains("-Pandroid.aapt2FromMavenOverride"));
+    assertTrue("警告不要用 flutter build apk", r.contains("不要用 `flutter build apk`"));
+    assertTrue("列出设备端前置（CMake）", r.contains("CMake"));
+    assertTrue("列出设备端前置（NDK）", r.contains("NDK"));
+    assertTrue("说明产物在 apk/debug", r.contains("build/app/outputs/apk/debug/"));
+    assertFalse("已安装形态不应再说本项目在手机上不构建", r.contains("本项目在手机上不构建"));
+  }
+
+  @Test
+  public void appBuildGradleAdaptsToArm64DeviceHost() {
+    String g = FlutterSources.INSTANCE.appBuildGradleKts(PKG);
+    // .kts 里 File 会解析成 Gradle 的 java 扩展——必须显式 import。
+    assertTrue(g.contains("import java.io.File"));
+    assertTrue(g.contains("val isArm64Host"));
+    assertTrue(g.contains("deviceCmake"));
+    assertTrue(g.contains("deviceNdk"));
+    // 云端（x86-64）保持 Flutter 默认 NDK：设备上找不到 arm64 NDK 时同样回退。
+    assertTrue(g.contains("ndkVersion = deviceNdk ?: flutter.ndkVersion"));
+    // 实测可用的版本组合（arm64 主机）
+    assertTrue(g.contains("\"4.1.2\", \"4.5.1\""));
+    assertTrue(g.contains("\"29.0.14033849\", \"31.0.16996043\""));
+    // 旧终端会话没有 ANDROID_HOME 时用 HOME 兜底
+    assertTrue(g.contains("System.getenv(\"HOME\")"));
+  }
+
+  @Test
+  public void localPropertiesPointsAtAcsSdkAndFlutter() {
+    // 生产上的默认值是 Environment.HOME 下的 android-sdk 与 $PREFIX/opt/flutter；
+    // JVM 测试没有 Environment 初始化，显式传路径验证格式。
+    java.io.File sdk = new java.io.File("sdk-home");
+    java.io.File flutter = new java.io.File("flutter-home");
+    String p = FlutterSources.INSTANCE.localProperties(sdk, flutter);
+    assertEquals(
+        "sdk.dir=" + sdk.getAbsolutePath() + "\nflutter.sdk=" + flutter.getAbsolutePath() + "\n",
+        p);
   }
 
   @Test

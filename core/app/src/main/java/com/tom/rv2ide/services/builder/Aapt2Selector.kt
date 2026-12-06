@@ -105,6 +105,9 @@ object Aapt2Selector {
           val choice = Choice(downloaded, DOWNLOADABLE_VERSION)
           logger.info("Using downloaded aapt2 {}", DOWNLOADABLE_VERSION)
           cached = choice
+          // 这条早退路径同样要发布：否则启动时已发布 37、或回退时已删掉属性，
+          // 用户改选 36 后 shell 构建拿到的仍是旧值/没有值。
+          publishForShellBuilds(choice)
           return choice
         }
         downloadedUnavailable =
@@ -237,9 +240,13 @@ object Aapt2Selector {
     cached = null
   }
 
-  /** 写在属性行上方的说明；撤掉属性时连同它一起移除。 */
+  /**
+   * 写在属性行上方的说明；撤掉属性时**只撤带这行说明的项**（用户手写的不动）。
+   *
+   * <p>用英文：Gradle 按 ISO-8859-1 读 properties，中文注释在用户侧显示为乱码。
+   */
   private const val SHELL_OVERRIDE_COMMENT =
-      "# 由 Android Code Studio 管理：终端和 AI shell 里的 gradlew 使用的 aapt2（与 IDE 构建一致）。"
+      "# Managed by Android Code Studio: the aapt2 used by gradlew in the built-in terminal and AI shell."
 
   /** gradle.properties 里的属性行（不含行尾）；`=` 与 `:` 两种分隔符都认。 */
   private val shellOverrideLine =
@@ -259,8 +266,13 @@ object Aapt2Selector {
    */
   private fun publishForShellBuilds(choice: Choice) {
     val home = Environment.GRADLE_USER_HOME ?: return
+    publishForShellBuilds(choice, home)
+  }
+
+  /** [publishForShellBuilds] 的可测重载：显式指定 Gradle 用户目录。 */
+  internal fun publishForShellBuilds(choice: Choice, gradleUserHome: File) {
     runCatching {
-        val file = File(home, "gradle.properties")
+        val file = File(gradleUserHome, "gradle.properties")
         val current = if (file.isFile) file.readText() else ""
         val updated =
             mergeShellOverride(
@@ -279,38 +291,61 @@ object Aapt2Selector {
   /**
    * 把 [path] 合并进 gradle.properties 的文本；无需改动时返回 [existing] 本身。
    *
-   * [path] 为 null 表示撤掉这一项。只动这一项（连同紧挨其上的 [SHELL_OVERRIDE_COMMENT]），
-   * 其余每一行连同各自的行尾原样保留。
+   * [path] 为 null 表示撤掉这一项。语义（与「由 IDE 管理该键」的注释一致）：
+   *
+   * - 写入/更新后，文件里**只保留一处**该属性，值就是 [path]；重复的旧行删除——
+   *   Properties 语义下「最后一处生效」，只改第一处会让残留的旧行继续生效。
+   * - IDE 写的项以上一行 [SHELL_OVERRIDE_COMMENT] 为标记；撤销时**只删带标记的**，
+   *   用户手写的配置原样保留。
+   * - 其余每一行连同各自的行尾逐字节保留。
    */
   internal fun mergeShellOverride(existing: String, path: String?): String {
     // 在换行符之后切开，每一段都带着自己的行尾，拼回去时文件其余部分逐字节不变。
     val lines = existing.split(Regex("(?<=\\n)")).toMutableList()
-    val index = lines.indexOfFirst { shellOverrideLine.matches(it.trimEnd('\r', '\n')) }
+    val matches = lines.indices.filter { shellOverrideLine.matches(lines[it].trimEnd('\r', '\n')) }
+    fun managedByIde(i: Int) = i > 0 && lines[i - 1].trimEnd('\r', '\n') == SHELL_OVERRIDE_COMMENT
+
     if (path == null) {
-      if (index < 0) {
+      val owned = matches.filter { managedByIde(it) }
+      if (owned.isEmpty()) {
         return existing
       }
-      val from =
-          if (index > 0 && lines[index - 1].trimEnd('\r', '\n') == SHELL_OVERRIDE_COMMENT) {
-            index - 1
-          } else {
-            index
-          }
-      return lines.filterIndexed { i, _ -> i !in from..index }.joinToString("")
+      val drop = mutableSetOf<Int>()
+      owned.forEach { i ->
+        drop.add(i)
+        drop.add(i - 1)
+      }
+      return lines.filterIndexed { i, _ -> i !in drop }.joinToString("")
     }
+
     val entry = "${Aapt2Config.PROPERTY_AAPT2_FROM_MAVEN_OVERRIDE}=$path"
-    if (index < 0) {
+    if (matches.isEmpty()) {
       val eol = if (existing.contains("\r\n")) "\r\n" else "\n"
       val separator = if (existing.isEmpty() || existing.endsWith("\n")) "" else eol
       return existing + separator + SHELL_OVERRIDE_COMMENT + eol + entry + eol
     }
-    val body = lines[index].trimEnd('\r', '\n')
-    val updated = entry + lines[index].substring(body.length)
-    if (lines[index] == updated) {
-      return existing
+
+    // 第一处匹配行成为唯一的 IDE 项（必要时补上说明行）；其余匹配行连同它们的说明删除。
+    val first = matches.first()
+    val eol = if (existing.contains("\r\n")) "\r\n" else "\n"
+    val body = lines[first].trimEnd('\r', '\n')
+    val updatedFirst = entry + lines[first].substring(body.length)
+    val drop =
+        matches.drop(1).flatMap { i -> if (managedByIde(i)) listOf(i - 1, i) else listOf(i) }
+            .toSet()
+    val result = mutableListOf<String>()
+    lines.forEachIndexed { i, line ->
+      when {
+        i == first -> {
+          if (!managedByIde(first)) result.add(SHELL_OVERRIDE_COMMENT + eol)
+          result.add(updatedFirst)
+        }
+        i in drop -> {}
+        else -> result.add(line)
+      }
     }
-    lines[index] = updated
-    return lines.joinToString("")
+    val joined = result.joinToString("")
+    return if (joined == existing) existing else joined
   }
 
   /** 纯决策，不碰设备：顺序就是优先级。 */
