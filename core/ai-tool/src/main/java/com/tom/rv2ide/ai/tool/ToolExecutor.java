@@ -127,6 +127,19 @@ public final class ToolExecutor {
       return ToolResult.of(callId, toolName, "未知工具: " + toolName, true);
     }
 
+    ToolContext effectiveContext = context == null ? ToolContext.builder().build() : context;
+    ToolPermissionService contextPermissions =
+        new ToolPermissionService(effectiveContext.getSettings(), registry);
+    PermissionResult contextPermission = contextPermissions.canExecuteTool(toolName, tool.getCategory());
+    if (!contextPermission.isAllowed()) {
+      return ToolResult.of(callId, toolName, contextPermission.getReason(), true);
+    }
+    if (!effectiveContext.allowsTool(toolName)) {
+      return ToolResult.of(callId, toolName,
+          "当前会话未绑定项目，不能执行 " + toolName
+              + "。需要工程操作时可使用 request_project_binding，用户拒绝后继续普通聊天。", true);
+    }
+
     PermissionResult permission = permissionService.canExecuteTool(toolName, tool.getCategory());
     if (!permission.isAllowed()) {
       return ToolResult.of(callId, toolName, permission.getReason(), true);
@@ -155,7 +168,7 @@ public final class ToolExecutor {
             callId, toolName, "用户拒绝执行敏感操作 " + toolName + "（或未确认）。", true);
       }
     } else if (tool.needsConfirmation()
-        && permissionService.needsConfirmation(toolName)
+        && (permissionService.needsConfirmation(toolName) || contextPermissions.needsConfirmation(toolName))
         && !confirmed) {
       // 带上工具名与参数询问，用户才能判断要放行的是什么。
       ToolSettingsPort callSettings =

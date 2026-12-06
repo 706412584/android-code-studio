@@ -35,7 +35,6 @@ import com.tom.rv2ide.app.EdgeToEdgeIDEActivity
 import com.tom.rv2ide.artificial.agent.AssistantOrchestratorProvider
 import com.tom.rv2ide.artificial.agent.FloatingAssistantView
 import com.tom.rv2ide.artificial.agent.host.ActivityHost
-import com.tom.rv2ide.preferences.internal.GeneralPreferences
 import com.tom.rv2ide.projects.IProjectManager
 import com.tom.rv2ide.projects.internal.ProjectManagerImpl
 import com.tom.rv2ide.utils.resolveAttr
@@ -250,24 +249,7 @@ class AssistantFullscreenActivity : EdgeToEdgeIDEActivity() {
     assistant?.let { maybePrefillFromIntent(it) }
   }
 
-  /**
-   * 解析本页要绑定到哪个项目。
-   *
-   * <p><b>为什么不能只问 [IProjectManager]</b>：`getWorkspace()` 只在项目于 IDE 里
-   * **真正打开之后**才有值，而用户完全可能停在主屏的项目管理界面——那里的助手是可用的，
-   * 它的工作区取自 `GeneralPreferences.lastOpenedProject`（见 `MainFragment.currentWorkspace`）。
-   * 两个来源不一致，实测后果就是「主屏助手能发消息，点全屏后发同一条却报
-   * 『尚未打开项目，请先打开或新建一个项目』」。
-   *
-   * <p>顺序：同步完成的工作区、活动会话路径、主屏最近项目。活动会话在初始化中或
-   * 初始化失败时也已存在，可避免编辑器已打开但顶栏显示「尚未选择项目」。
-   * 与 `MainFragment.currentWorkspace()` 的判据保持一致（存在且是目录），
-   * 否则会出现「主屏认为有项目、全屏认为没有」的第二处漂移。
-   *
-   * <p>必须走 `getWorkspace()`（可空）而不是 `projectDir`：后者的 getter 是
-   * `checkNotNull(_projectDir){...}`，未打开项目时直接抛 `IllegalStateException`
-   * （真机 am start 拉本 Activity 时实测崩溃）。
-   */
+  /** 同步完成或正在初始化的编辑器项目；没有当前工程时不回退到最近项目。 */
   private fun resolveWorkspace(): File? {
     IProjectManager.getInstance().getWorkspace()?.getProjectDir()?.let {
       return it
@@ -275,12 +257,7 @@ class AssistantFullscreenActivity : EdgeToEdgeIDEActivity() {
     ProjectManagerImpl.getInstance().activeSession()?.projectDir?.let {
       return it
     }
-    val path = GeneralPreferences.lastOpenedProject
-    if (path.isEmpty() || path == GeneralPreferences.NO_OPENED_PROJECT) {
-      return null
-    }
-    val dir = File(path)
-    return if (dir.exists() && dir.isDirectory) dir else null
+    return null
   }
 
   override fun onDestroy() {

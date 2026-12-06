@@ -12,8 +12,14 @@
   <string name="acs_header_current_project">当前项目</string>
   <string name="acs_header_drag_window">拖动悬浮窗</string>
   <string name="acs_header_terminal_unavailable">当前无法打开终端</string>
-  <string name="acs_ui_assistant_no_project">尚未选择项目</string>
-  <string name="acs_ui_assistant_choose_project">可从会话抽屉选择项目</string>
+  <string name="acs_ui_assistant_no_project">未绑定项目</string>
+  <string name="acs_ui_assistant_choose_project">无需项目也能聊天，需要时再选择</string>
+  <string name="acs_assistant_bind_project">选择项目</string>
+  <string name="acs_assistant_keep_unbound">暂不绑定，继续聊天</string>
+  <string name="acs_assistant_bind_confirm">绑定项目</string>
+  <string name="acs_assistant_bind_reason">为当前会话选择项目，保留已有消息和草稿。</string>
+  <string name="acs_assistant_bind_empty">暂无可用的最近项目，可以保持未绑定继续聊天。</string>
+  <string name="acs_assistant_bind_running">请响应本次项目申请，或停止任务后再选择项目。</string>
   <string name="acs_ui_assistant_build">构建模式</string>
   <string name="acs_ui_assistant_plan">规划模式</string>
   <string name="acs_ui_assistant_auto">自动模式</string>
@@ -35,4 +41,24 @@
   <string name="acs_prompt_no_model">请先配置可用的模型，再优化提示词</string>
   <string name="acs_ui_assistant_example_structure">帮我梳理当前项目结构</string>
   <string name="acs_ui_assistant_example_build">检查项目的构建配置</string>
+  <string name="acs_execution_options">行动范围与工作方式</string>
+  <string name="acs_action_scope">行动范围</string>
+  <string name="acs_work_style">工作方式</string>
+  <string name="acs_execution_next_request">下一条请求生效，当前运行及已排队请求不变。工作方式不会放宽权限。</string>
+  <string name="acs_execution_selector">行动范围：%1$s，工作方式：%2$s</string>
+  <string name="acs_execution_queue_mismatch">行动范围或工作方式不同，已保留排队，等待当前运行结束。</string>
+  <!-- 顺序对应 ChatMode 和 WorkStyle 的稳定枚举顺序。 -->
+  <string-array name="acs_action_labels"><item>对话</item><item>计划</item><item>执行</item><item>受控执行</item></string-array>
+  <string-array name="acs_action_short_labels"><item>对话</item><item>计划</item><item>执行</item><item>受控</item></string-array>
+  <string-array name="acs_action_descriptions">
+    <item>只回答与讨论，不调用工具。</item><item>只读调查并制定计划，不修改文件或执行命令。</item>
+    <item>执行任务，仍遵守现有工具权限。</item><item>执行任务，危险操作须确认，不放宽已有只读权限。</item>
+  </string-array>
+  <string-array name="acs_style_labels"><item>通用执行</item><item>严谨排障</item><item>多代理协作</item><item>界面与交互</item><item>代码审查</item><item>学习讲解</item></string-array>
+  <string-array name="acs_style_short_labels"><item>通用</item><item>排障</item><item>协作</item><item>界面</item><item>审查</item><item>讲解</item></string-array>
+  <string-array name="acs_style_descriptions">
+    <item>按风险选择实现和验证，简单任务直接处理。</item><item>先复现和收集证据，再修复根因。</item>
+    <item>委派独立任务，主代理负责整合与运行验证。</item><item>关注生命周期、键盘、主题和实际截图。</item>
+    <item>报告有证据的问题，不自动施加修复。</item><item>解释原理与取舍，不自动改动项目。</item>
+  </string-array>
 </resources>

@@ -999,13 +999,19 @@ internal class AssistantComposePanelHost(
    * @param onDone 答案；null 表示用户取消
    */
   fun askQuestion(question: PendingUserQuestion, onDone: (UserQuestionAnswer?) -> Unit) {
+    // 后台会话的普通询问不能替用户拒绝当前项目选择。
+    if (pendingQuestion.value?.isProjectBinding == true) {
+      onDone(null)
+      return
+    }
+    cancelPendingQuestion()
     questionSink = onDone
     pendingQuestion.value = question
   }
 
-  /** 面板销毁时把未决提问收尾，避免调用方一直等到超时。 */
-  fun cancelPendingQuestion() {
-    finishQuestion(null)
+  /** 指定 id 时只收尾对应提问，避免旧超时关闭后来弹出的选择框。 */
+  fun cancelPendingQuestion(id: String? = null) {
+    if (id == null || pendingQuestion.value?.id == id) finishQuestion(null)
   }
 
   private fun finishQuestion(answer: UserQuestionAnswer?) {

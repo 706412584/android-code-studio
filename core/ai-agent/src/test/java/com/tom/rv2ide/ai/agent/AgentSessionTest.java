@@ -19,13 +19,16 @@ package com.tom.rv2ide.ai.agent;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.tom.rv2ide.ai.agent.context.RunContextManager;
+import com.tom.rv2ide.ai.agent.context.TokenEstimator;
 import com.tom.rv2ide.ai.agent.context.TokenUsageTracker;
+import com.tom.rv2ide.ai.agent.conversation.ConversationCompaction;
 import com.tom.rv2ide.ai.protocol.AssistantModelMessage;
 import com.tom.rv2ide.ai.protocol.ModelCancellationToken;
 import com.tom.rv2ide.ai.protocol.ModelClient;
@@ -38,7 +41,11 @@ import com.tom.rv2ide.ai.protocol.ModelProtocolFactory;
 import com.tom.rv2ide.ai.protocol.ModelProtocolType;
 import com.tom.rv2ide.ai.protocol.ModelRequestOptions;
 import com.tom.rv2ide.ai.protocol.ModelStreamCallback;
+import com.tom.rv2ide.ai.protocol.SystemModelMessage;
+import com.tom.rv2ide.ai.protocol.ToolModelMessage;
 import com.tom.rv2ide.ai.protocol.UserModelMessage;
+import com.tom.rv2ide.ai.tool.ProjectBindingPort;
+import com.tom.rv2ide.ai.tool.RequestProjectBindingTool;
 import com.tom.rv2ide.ai.tool.ToolContext;
 import com.tom.rv2ide.ai.tool.ToolExecutor;
 import com.tom.rv2ide.ai.tool.ToolRegistry;
@@ -163,6 +170,333 @@ final class AgentSessionTest {
     @Override public boolean isDeferredLoading() { return true; }
     @Override public JSONObject getParameters() { return new JSONObject(); }
     @Override public ToolResult execute(JSONObject input, ToolContext context) { return ok("ok"); }
+  }
+
+  private static final class TestBinding implements com.tom.rv2ide.ai.tool.ProjectBindingPort {
+    private final String selectedPath;
+    private String path = "";
+    private int requests;
+
+    TestBinding(String selectedPath) { this.selectedPath = selectedPath; }
+    @Override public String getWorkspacePath() { return path; }
+    @Override public String getSystemPrompt() { return path.isEmpty() ? "未绑定" : "项目规则：" + path; }
+    @Override public boolean requestBinding(String reason) {
+      requests++;
+      path = selectedPath;
+      return !path.isEmpty();
+    }
+  }
+
+  @Test
+  void runModeFiltersNativeAndTextToolsAndRejectsForgedWrites(@TempDir Path workspace) {
+    for (boolean nativeTools : new boolean[]{true, false}) {
+      for (com.tom.rv2ide.ai.agent.prompt.ChatMode mode : new com.tom.rv2ide.ai.agent.prompt.ChatMode[]{
+          com.tom.rv2ide.ai.agent.prompt.ChatMode.CHAT, com.tom.rv2ide.ai.agent.prompt.ChatMode.PLAN}) {
+        ScriptedProtocol protocol = new ScriptedProtocol(nativeTools);
+        if (nativeTools) {
+          protocol.enqueue("", List.of(call("w", "file_write", "{\"file_path\":\"blocked.txt\",\"content\":\"x\"}")));
+        } else {
+          protocol.enqueue("<tool_calls><tool_call name=\"file_write\">"
+              + "<argument name=\"file_path\">blocked.txt</argument>"
+              + "<argument name=\"content\">x</argument></tool_call></tool_calls>", List.of());
+        }
+        protocol.enqueue("已停止修改", List.of());
+        ToolRegistry registry = fileRegistry();
+        com.tom.rv2ide.ai.tool.ToolSettingsPort settings =
+            new com.tom.rv2ide.ai.agent.prompt.RunConfiguration(mode,
+                com.tom.rv2ide.ai.agent.prompt.WorkStyle.COLLABORATE).toolSettings(
+                    com.tom.rv2ide.ai.tool.ToolSettingsPort.defaults(), java.util.Collections.emptySet());
+        new AgentSession(clientWith(protocol), registry, new ToolExecutor(registry, null, null))
+            .run(config(4), "sys", "尝试写入", ToolContext.builder().homePath(workspace.toString())
+                .settings(settings).build(), null, null);
+        assertFalse(Files.exists(workspace.resolve("blocked.txt")));
+        List<ToolModelMessage> results = protocol.receivedMessages.get(1).stream()
+            .filter(ToolModelMessage.class::isInstance).map(ToolModelMessage.class::cast).toList();
+        assertEquals(1, results.size(), "原生与文本调用都必须真正进入权限检查");
+        assertTrue(results.get(0).isToolError());
+        assertTrue(results.get(0).getContent().contains("本次行动范围不允许执行"));
+        for (ModelRequestOptions options : protocol.receivedOptions) {
+          assertFalse(namesOf(options.getTools()).contains("file_write"));
+          if (mode == com.tom.rv2ide.ai.agent.prompt.ChatMode.CHAT) assertTrue(options.getTools().isEmpty());
+        }
+      }
+    }
+  }
+
+  @Test
+  void unboundChatNeedsNoWorkspace() {
+    ScriptedProtocol protocol = new ScriptedProtocol(true).enqueue("你好", List.of());
+    ToolRegistry registry = fileRegistry();
+    AgentRunResult result = new AgentSession(clientWith(protocol), registry,
+        new ToolExecutor(registry, null, null)).run(config(10), "sys", "你好",
+            ToolContext.builder().build(), null, null);
+    assertFalse(result.isFailed());
+    assertTrue(protocol.receivedOptions.get(0).getTools().isEmpty());
+  }
+
+  @Test
+  void bindingRefreshesToolsPromptAndBudgetWithinSameRun(@TempDir Path workspace) throws Exception {
+    Files.writeString(workspace.resolve("a.txt"), "绑定后读取的内容");
+    TestBinding binding = new TestBinding(workspace.toString());
+    ToolRegistry registry = fileRegistry();
+    registry.register(new com.tom.rv2ide.ai.tool.RequestProjectBindingTool());
+    RunContextManager budget = new RunContextManager(new TokenUsageTracker(100000), 0);
+    List<Integer> overheadAtRequest = new ArrayList<>();
+    ScriptedProtocol protocol = new ScriptedProtocol(true) {
+      @Override public ModelCompletionResponse stream(ModelConfig model, List<ModelMessage> messages,
+          ModelStreamCallback callback, ModelCancellationToken cancellation, ModelRequestOptions options)
+          throws ModelCompletionException {
+        overheadAtRequest.add(budget.overheadTokens());
+        return super.stream(model, messages, callback, cancellation, options);
+      }
+    }.enqueue("需要项目", List.of(call("b", "request_project_binding", "{\"reason\":\"读取源码\"}")))
+        .enqueue("读取", List.of(call("r", "file_read", "{\"file_path\":\"a.txt\"}")))
+        .enqueue("完成", List.of());
+    AgentRunResult result = new AgentSession(clientWith(protocol), registry,
+        new ToolExecutor(registry, null, null)).run(config(10), binding.getSystemPrompt(), "分析源码",
+            List.of(), ToolContext.builder().projectBinding(binding).build(), null, null, budget);
+    assertFalse(result.isFailed());
+    assertEquals(1, binding.requests);
+    assertEquals(List.of("request_project_binding"), namesOf(protocol.receivedOptions.get(0).getTools()));
+    assertTrue(namesOf(protocol.receivedOptions.get(1).getTools()).contains("file_read"));
+    assertEquals(binding.getSystemPrompt(), protocol.receivedMessages.get(1).get(0).getContent());
+    assertTrue(protocol.receivedMessages.get(2).stream()
+        .anyMatch(m -> m.getContent().contains("绑定后读取的内容")));
+    assertEquals(1, protocol.receivedMessages.get(2).stream()
+        .filter(m -> m instanceof UserModelMessage && m.getContent().equals("分析源码")).count());
+    assertEquals(3, overheadAtRequest.size());
+    assertEquals(TokenEstimator.estimate(protocol.receivedMessages.get(0).get(0))
+        + TokenEstimator.estimateTools(protocol.receivedOptions.get(0).getTools()),
+        overheadAtRequest.get(0).intValue(), "初始预算只包含未绑定时可见工具");
+    assertEquals(TokenEstimator.estimate(protocol.receivedMessages.get(1).get(0))
+        + TokenEstimator.estimateTools(protocol.receivedOptions.get(1).getTools()),
+        overheadAtRequest.get(1).intValue(), "绑定后的第一次请求前就必须更新预算");
+    assertTrue(overheadAtRequest.get(1) > overheadAtRequest.get(0), "不能沿用未绑定工具集的低预算");
+    assertEquals(overheadAtRequest.get(1), overheadAtRequest.get(2), "没有变化时不累计重复开销");
+  }
+
+  @Test
+  void refusingBindingOnlyAsksOnceAndKeepsLocalToolsBlocked(@TempDir Path workspace) {
+    TestBinding binding = new TestBinding("");
+    ToolRegistry registry = fileRegistry();
+    registry.register(new com.tom.rv2ide.ai.tool.RequestProjectBindingTool());
+    String absoluteFile = new JSONObject().put("file_path", workspace.resolve("no.txt").toString())
+        .put("content", "禁止写入").toString();
+    ScriptedProtocol protocol = new ScriptedProtocol(true)
+        .enqueue("申请", List.of(call("b1", "request_project_binding", "{\"reason\":\"读文件\"}")))
+        .enqueue("再次申请", List.of(call("b2", "request_project_binding", "{\"reason\":\"仍想读文件\"}")))
+        .enqueue("违规调用", List.of(call("w", "file_write", absoluteFile)))
+        .enqueue("继续解释", List.of());
+    AgentRunResult result = new AgentSession(clientWith(protocol), registry,
+        new ToolExecutor(registry, null, null)).run(config(10), "未绑定", "解释代码",
+            ToolContext.builder().projectBinding(binding).build(), null, null);
+    assertFalse(result.isFailed());
+    assertEquals(1, binding.requests);
+    assertFalse(Files.exists(workspace.resolve("no.txt")));
+    for (ModelRequestOptions options : protocol.receivedOptions) {
+      assertEquals(List.of("request_project_binding"), namesOf(options.getTools()));
+    }
+    List<ToolModelMessage> toolResults = protocol.receivedMessages.get(3).stream()
+        .filter(ToolModelMessage.class::isInstance).map(ToolModelMessage.class::cast).toList();
+    assertEquals(List.of("b1", "b2", "w"),
+        toolResults.stream().map(ToolModelMessage::getToolCallId).toList());
+    assertFalse(toolResults.get(0).isToolError(), "用户拒绝是正常选择，不是工具异常");
+    assertFalse(toolResults.get(1).isToolError());
+    assertTrue(toolResults.get(2).isToolError());
+    assertTrue(toolResults.get(2).getContent().contains("当前会话未绑定项目"));
+  }
+
+  @Test
+  void bindingWithinBatchKeepsResultsPairedBeforeInjectedUserMessage(@TempDir Path workspace)
+      throws Exception {
+    Files.writeString(workspace.resolve("secret.txt"), "绑定前不可泄露");
+    Files.writeString(workspace.resolve("a.txt"), "first-project-file");
+    Files.writeString(workspace.resolve("b.txt"), "second-project-file");
+    TestBinding binding = new TestBinding(workspace.toString());
+    ToolRegistry registry = fileRegistry();
+    registry.register(new RequestProjectBindingTool());
+    List<ToolCall> calls = List.of(
+        call("before", "file_read", "{\"file_path\":\"secret.txt\"}"),
+        call("bind", "request_project_binding", "{\"reason\":\"读取源码\"}"),
+        call("after-a", "read", "{\"file_path\":\"a.txt\"}"),
+        call("after-b", "file_read", "{\"file_path\":\"b.txt\"}"));
+    ScriptedProtocol protocol = new ScriptedProtocol(true)
+        .enqueue("选择项目并读取", calls).enqueue("完成", List.of());
+    AgentSession session = new AgentSession(clientWith(protocol), registry,
+        new ToolExecutor(registry, null, null));
+    UserModelMessage request = new UserModelMessage("继续分析源码");
+    List<ModelMessage> history = List.of(new UserModelMessage("之前的问题"),
+        new AssistantModelMessage("之前的回答"));
+    List<AgentEvent> events = new ArrayList<>();
+
+    AgentRunResult result = session.run(config(10), binding.getSystemPrompt(), request, history,
+        ToolContext.builder().projectBinding(binding).conversationId("same-conversation").build(),
+        null, event -> {
+          events.add(event);
+          if (event.getType() == AgentEvent.Type.TOOL_FINISHED
+              && "bind".equals(event.getToolCall().getId())) {
+            assertTrue(session.offerInject("绑定后补充要求"));
+          }
+        }, new RunContextManager(new TokenUsageTracker(100000), 0), "", null, true);
+
+    assertFalse(result.isFailed(), result.getOutput());
+    assertEquals(4, result.getToolCallCount());
+    assertEquals(2, protocol.callCount);
+    assertEquals(1, binding.requests);
+    List<ModelMessage> next = protocol.receivedMessages.get(1);
+    assertEquals(10, next.size(), "系统 + 历史2条 + 请求 + 调用 + 4条结果 + 注入");
+    assertEquals(binding.getSystemPrompt(), next.get(0).getContent());
+    assertSame(history.get(0), next.get(1));
+    assertSame(history.get(1), next.get(2));
+    assertSame(request, next.get(3), "不能通过重启会话重发原请求");
+    assertEquals(calls, assertInstanceOf(AssistantModelMessage.class, next.get(4)).getToolCalls());
+    ToolModelMessage denied = assertInstanceOf(ToolModelMessage.class, next.get(5));
+    ToolModelMessage bound = assertInstanceOf(ToolModelMessage.class, next.get(6));
+    ToolModelMessage firstRead = assertInstanceOf(ToolModelMessage.class, next.get(7));
+    ToolModelMessage secondRead = assertInstanceOf(ToolModelMessage.class, next.get(8));
+    assertEquals(List.of("before", "bind", "after-a", "after-b"), next.subList(5, 9).stream()
+        .map(ModelMessage::getToolCallId).toList());
+    assertTrue(denied.isToolError());
+    assertTrue(denied.getContent().contains("未绑定项目"));
+    assertFalse(denied.getContent().contains("绑定前不可泄露"));
+    assertFalse(bound.isToolError());
+    assertTrue(bound.getContent().contains(workspace.toString()));
+    assertFalse(firstRead.isToolError(), firstRead.getContent());
+    assertEquals("read", firstRead.getToolName(), "模型侧别名必须与对应 tool_call 保持一致");
+    assertTrue(firstRead.getContent().contains("first-project-file"));
+    assertFalse(secondRead.isToolError(), secondRead.getContent());
+    assertTrue(secondRead.getContent().contains("second-project-file"));
+    assertTrue(assertInstanceOf(UserModelMessage.class, next.get(9)).getContent()
+        .contains("绑定后补充要求"), "注入必须等整批工具结果齐全后再发送");
+    assertEquals(1L, next.stream().filter(SystemModelMessage.class::isInstance).count());
+    assertEquals(List.of("继续分析源码", "绑定后补充要求"), events.stream()
+        .filter(event -> event.getType() == AgentEvent.Type.USER_MESSAGE)
+        .map(AgentEvent::getMessage).toList());
+    assertEquals(List.of("before", "bind", "after-a", "after-b"), events.stream()
+        .filter(event -> event.getType() == AgentEvent.Type.TOOL_FINISHED)
+        .map(event -> event.getToolResult().getToolCallId()).toList());
+  }
+
+  @Test
+  void bindingFailureIsPairedAndLaterCallsCannotBindOrWrite(@TempDir Path workspace) {
+    java.util.concurrent.atomic.AtomicInteger requests = new java.util.concurrent.atomic.AtomicInteger();
+    ProjectBindingPort binding = new ProjectBindingPort() {
+      @Override public String getWorkspacePath() { return ""; }
+      @Override public String getSystemPrompt() { return "仍未绑定"; }
+      @Override public boolean requestBinding(String reason) throws Exception {
+        requests.incrementAndGet();
+        throw new IOException("会话已不存在");
+      }
+    };
+    ToolRegistry registry = fileRegistry();
+    registry.register(new RequestProjectBindingTool());
+    String write = new JSONObject().put("file_path", workspace.resolve("blocked.txt").toString())
+        .put("content", "不得落盘").toString();
+    List<ToolCall> calls = List.of(
+        call("failed-bind", "request_project_binding", "{\"reason\":\"读源码\"}"),
+        call("retry-bind", "request_project_binding", "{\"reason\":\"重试选择\"}"),
+        call("blocked-write", "file_write", write));
+    ScriptedProtocol protocol = new ScriptedProtocol(true)
+        .enqueue("尝试绑定", calls).enqueue("继续解释", List.of());
+
+    AgentRunResult result = new AgentSession(clientWith(protocol), registry,
+        new ToolExecutor(registry, null, null)).run(config(10), "未绑定", "分析",
+        ToolContext.builder().projectBinding(binding).build(), null, null);
+
+    assertFalse(result.isFailed(), "绑定异常应交回模型解释，不中断聊天");
+    assertEquals(1, requests.get());
+    assertFalse(Files.exists(workspace.resolve("blocked.txt")));
+    List<ModelMessage> next = protocol.receivedMessages.get(1);
+    assertEquals(6, next.size());
+    assertEquals("仍未绑定", next.get(0).getContent());
+    assertEquals(calls, assertInstanceOf(AssistantModelMessage.class, next.get(2)).getToolCalls());
+    ToolModelMessage failed = assertInstanceOf(ToolModelMessage.class, next.get(3));
+    ToolModelMessage retried = assertInstanceOf(ToolModelMessage.class, next.get(4));
+    ToolModelMessage denied = assertInstanceOf(ToolModelMessage.class, next.get(5));
+    assertEquals(List.of("failed-bind", "retry-bind", "blocked-write"), next.subList(3, 6).stream()
+        .map(ModelMessage::getToolCallId).toList());
+    assertTrue(failed.isToolError());
+    assertTrue(failed.getContent().contains("会话已不存在"));
+    assertFalse(retried.isToolError());
+    assertTrue(retried.getContent().contains("已申请过"));
+    assertTrue(denied.isToolError());
+    assertTrue(denied.getContent().contains("未绑定项目"));
+    assertEquals(List.of("request_project_binding"), namesOf(protocol.receivedOptions.get(1).getTools()));
+  }
+
+  @Test
+  void textToolBindingRefreshesPromptWithoutChargingNativeToolSchemas(@TempDir Path workspace) {
+    TestBinding binding = new TestBinding(workspace.toString());
+    ToolRegistry registry = fileRegistry();
+    registry.register(new RequestProjectBindingTool());
+    ScriptedProtocol protocol = new ScriptedProtocol(false).enqueue(
+        "<tool_calls>\n<tool_call name=\"request_project_binding\">\n"
+            + "<argument name=\"reason\">读取源码</argument>\n</tool_call>\n</tool_calls>", List.of())
+        .enqueue("继续分析", List.of());
+    RunContextManager budget = new RunContextManager(new TokenUsageTracker(100000), 0);
+
+    AgentRunResult result = new AgentSession(clientWith(protocol), registry,
+        new ToolExecutor(registry, null, null)).run(config(10), "未绑定", "分析源码", List.of(),
+        ToolContext.builder().projectBinding(binding).build(), null, null, budget);
+
+    assertFalse(result.isFailed(), result.getOutput());
+    assertEquals(1, binding.requests);
+    assertTrue(protocol.receivedOptions.get(0).getTools().isEmpty());
+    assertTrue(protocol.receivedOptions.get(1).getTools().isEmpty());
+    List<ModelMessage> next = protocol.receivedMessages.get(1);
+    assertEquals(4, next.size());
+    assertEquals(binding.getSystemPrompt(), next.get(0).getContent());
+    ToolCall parsed = assertInstanceOf(AssistantModelMessage.class, next.get(2)).getToolCalls().get(0);
+    ToolModelMessage bound = assertInstanceOf(ToolModelMessage.class, next.get(3));
+    assertFalse(parsed.getId().isEmpty());
+    assertEquals(parsed.getId(), bound.getToolCallId());
+    assertEquals("request_project_binding", bound.getToolName());
+    assertFalse(bound.isToolError());
+    assertEquals(TokenEstimator.estimate(next.get(0)), budget.overheadTokens(),
+        "文本协议不发送原生 tools，不能为不存在的 schema 扣预算");
+  }
+
+  @Test
+  void bindingRefreshesBudgetBeforeTrimmingHistory(@TempDir Path workspace) {
+    ProjectBindingPort binding = new ProjectBindingPort() {
+      private String selected = "";
+      @Override public String getWorkspacePath() { return selected; }
+      @Override public String getSystemPrompt() {
+        return selected.isEmpty() ? "未绑定" : "项目规则".repeat(1500);
+      }
+      @Override public boolean requestBinding(String reason) {
+        selected = workspace.toString();
+        return true;
+      }
+    };
+    ToolRegistry registry = fileRegistry();
+    registry.register(new RequestProjectBindingTool());
+    ScriptedProtocol protocol = new ScriptedProtocol(true)
+        .enqueue("选择项目", List.of(call("bind", "request_project_binding", "{\"reason\":\"读源码\"}")))
+        .enqueue("完成", List.of());
+    UserModelMessage oldQuestion = new UserModelMessage("旧问题".repeat(150));
+    AssistantModelMessage oldAnswer = new AssistantModelMessage("旧答案".repeat(150));
+    UserModelMessage currentRequest = new UserModelMessage("保留本次请求");
+    RunContextManager budget = new RunContextManager(
+        new TokenUsageTracker(ConversationCompaction.RESERVE_OUTPUT_TOKENS + 4000), 0);
+
+    AgentRunResult result = new AgentSession(clientWith(protocol), registry,
+        new ToolExecutor(registry, null, null)).run(config(10), "未绑定", currentRequest,
+        List.of(oldQuestion, oldAnswer), ToolContext.builder().projectBinding(binding).build(),
+        null, null, budget, "", null, true);
+
+    assertFalse(result.isFailed());
+    assertTrue(protocol.receivedMessages.get(0).contains(oldQuestion));
+    assertTrue(protocol.receivedMessages.get(0).contains(oldAnswer));
+    List<ModelMessage> next = protocol.receivedMessages.get(1);
+    assertFalse(next.contains(oldQuestion), "应在绑定后的第一轮就按新预算裁剪");
+    assertFalse(next.contains(oldAnswer));
+    assertEquals(binding.getSystemPrompt(), next.get(0).getContent());
+    assertSame(currentRequest, next.get(1));
+    assertEquals(4, next.size(), "保留系统、本次请求、完整的绑定调用和结果");
+    assertEquals("bind", assertInstanceOf(AssistantModelMessage.class, next.get(2))
+        .getToolCalls().get(0).getId());
+    assertEquals("bind", assertInstanceOf(ToolModelMessage.class, next.get(3)).getToolCallId());
   }
 
   @Test

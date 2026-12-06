@@ -98,6 +98,7 @@ public final class ToolNames {
      * 一个能据以继续的决定。
      */
     public static final String ASK_USER_QUESTION = "ask_user_question";
+    public static final String REQUEST_PROJECT_BINDING = "request_project_binding";
     /**
      * 按需加载工具的发现入口：在延迟加载目录（当前是 MCP 工具）里按关键词检索，
      * 命中后把这些工具的完整定义放进后续每轮请求的 tools 数组。

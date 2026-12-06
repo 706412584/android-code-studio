@@ -155,6 +155,35 @@ public final class FileConversationStore implements ConversationStore {
   }
 
   @Override
+  public ConversationSummary bindWorkspace(String conversationId, String expectedCwd, String cwd)
+      throws IOException {
+    if (cwd == null || cwd.trim().isEmpty() || !new File(cwd).isAbsolute()) {
+      throw new IOException("请选择有效的项目绝对路径");
+    }
+    File project = new File(cwd).getCanonicalFile();
+    if (!project.isDirectory() || project.getParentFile() == null) {
+      throw new IOException("项目目录不存在或不是可绑定目录: " + cwd);
+    }
+    lock.writeLock().lock();
+    try {
+      if (!exists(conversationId)) {
+        throw new IOException("会话已不存在");
+      }
+      ConversationLog log = logFor(conversationId);
+      ConversationSummary current = ConversationReducer.summarize(conversationId, log.readAll());
+      if (!current.getCwd().equals(expectedCwd)) {
+        throw new IOException("会话绑定已变化，请重新选择项目");
+      }
+      if (!current.getCwd().equals(project.getPath())) {
+        log.append(new WorkspaceBindingEntry(null, null, System.currentTimeMillis(), project.getPath()));
+      }
+      return ConversationReducer.summarize(conversationId, log.readAll());
+    } finally {
+      lock.writeLock().unlock();
+    }
+  }
+
+  @Override
   public void delete(String conversationId) throws IOException {
     lock.writeLock().lock();
     try {

@@ -215,10 +215,15 @@ class ReferenceComposerTest {
     val raw = com.tom.rv2ide.ai.protocol.ImageInputPayload.rawInputJson(model, "image/png", "aW1hZ2U=")
     val attachments = listOf(com.tom.rv2ide.ai.protocol.AttachmentMeta("图片.png", "", "image/png", 5, true))
     val requestType = Class.forName("${AgentOrchestrator::class.java.name}\$QueuedRequest")
-    val requestConstructor = requestType.declaredConstructors.single { it.parameterCount == 9 }
+    val configuration = com.tom.rv2ide.ai.agent.prompt.RunConfiguration(
+        com.tom.rv2ide.ai.agent.prompt.ChatMode.PLAN, com.tom.rv2ide.ai.agent.prompt.WorkStyle.DEBUG)
+    val requestConstructor = requestType.declaredConstructors.single { it.parameterCount == 11 }
     requestConstructor.isAccessible = true
     val request = requestConstructor.newInstance(
-        "provider", "model", model, bridge.text, null, raw, null, attachments, refs)
+        "provider", "model", model, bridge.text, null, raw, null, attachments, refs, true, configuration)
+    bridge.configuration = com.tom.rv2ide.ai.agent.prompt.RunConfiguration(null, null)
+    val configField = requestType.getDeclaredField("configuration").apply { isAccessible = true }
+    assertEquals(configuration, configField.get(request))
     val entryConstructor = AgentOrchestrator.QueuedEntry::class.java.getDeclaredConstructor(requestType)
     entryConstructor.isAccessible = true
     val entry = entryConstructor.newInstance(request)

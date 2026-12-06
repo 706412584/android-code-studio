@@ -39,9 +39,8 @@ import java.util.List;
  *   <li>{@link #CONTROL}——执行 + 额外强调先确认危险操作。适合在陌生项目上放手让它跑。
  * </ul>
  *
- * <p>模式只影响**提示词**，不改变工具注册表。真正的强制拦截在权限层
- * （{@code ToolPermissionService} 的只读模式），两者是互补的：提示词引导模型不做，
- * 权限层保证它做不了。
+ * <p>主应用通过 {@link RunConfiguration} 把模式应用到提示词与运行级权限上限。
+ * 工具声明和执行端共用限制，不能由工作方式或自定义模板放宽。
  */
 public enum ChatMode {
 

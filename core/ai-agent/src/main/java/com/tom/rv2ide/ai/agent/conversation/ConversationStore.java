@@ -77,6 +77,12 @@ public interface ConversationStore {
    */
   void rename(String conversationId, String title) throws IOException;
 
+  /** 用户确认后追加项目绑定；expectedCwd 用于拒绝过期的选择结果。 */
+  default ConversationSummary bindWorkspace(String conversationId, String expectedCwd, String cwd)
+      throws IOException {
+    throw new IOException("该会话存储不支持项目绑定");
+  }
+
   /** 删除会话及其日志。 */
   void delete(String conversationId) throws IOException;
 

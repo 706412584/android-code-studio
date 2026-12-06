@@ -181,6 +181,7 @@ public final class ToolContext {
 
   /** 跨会话/跨子代理发消息端口；未注入时为 null（send_message 明确报「未接入」）。 */
   private final SessionMessagePort sessionMessage;
+  private final ProjectBindingPort projectBinding;
 
   private ToolContext(Builder builder) {
     this.homePath = builder.homePath == null ? "" : builder.homePath;
@@ -217,10 +218,28 @@ public final class ToolContext {
     this.ocr = builder.ocr;
     this.u2Proxy = builder.u2Proxy;
     this.sessionMessage = builder.sessionMessage;
+    this.projectBinding = builder.projectBinding;
   }
 
   public String getHomePath() {
-    return homePath;
+    return projectBinding == null ? homePath : projectBinding.getWorkspacePath();
+  }
+
+  public ProjectBindingPort getProjectBinding() {
+    return projectBinding;
+  }
+
+  /** 未绑定时采用明确白名单，新增工具默认不能访问本地或唤醒其他会话。 */
+  public boolean allowsTool(String name) {
+    String canonical = ToolRegistry.canonicalName(name);
+    if (!settings.allowsTool(canonical)) return false;
+    if (!getHomePath().trim().isEmpty()) return true;
+    return com.tom.rv2ide.ai.tool.api.ToolNames.REQUEST_PROJECT_BINDING.equals(canonical)
+        || com.tom.rv2ide.ai.tool.api.ToolNames.ASK_USER_QUESTION.equals(canonical)
+        || com.tom.rv2ide.ai.tool.api.ToolNames.WEB_SEARCH.equals(canonical)
+        || com.tom.rv2ide.ai.tool.api.ToolNames.WEB_FETCH.equals(canonical)
+        || com.tom.rv2ide.ai.tool.api.ToolNames.TODO_UPDATE.equals(canonical)
+        || com.tom.rv2ide.ai.tool.api.ToolNames.CONVERSATION_READ.equals(canonical);
   }
 
   /** 编辑器当前打开的项目根目录；未打开项目时为空串。 */
@@ -247,6 +266,7 @@ public final class ToolContext {
    * @return 不一致时的可执行错误文案；无需拦截时为空串
    */
   public String getProjectMismatchReason() {
+    String homePath = getHomePath();
     if (openProjectPath.isEmpty() || homePath.isEmpty()) {
       return "";
     }
@@ -444,6 +464,7 @@ public final class ToolContext {
         .ocr(this.ocr)
         .u2Proxy(this.u2Proxy)
         .sessionMessage(this.sessionMessage)
+        .projectBinding(this.projectBinding)
         .build();
   }
 
@@ -485,6 +506,7 @@ public final class ToolContext {
         .ocr(this.ocr)
         .u2Proxy(this.u2Proxy)
         .sessionMessage(this.sessionMessage)
+        .projectBinding(this.projectBinding)
         .build();
   }
 
@@ -549,6 +571,12 @@ public final class ToolContext {
     private OcrPort ocr;
     private U2ProxyPort u2Proxy;
     private SessionMessagePort sessionMessage;
+    private ProjectBindingPort projectBinding;
+
+    public Builder projectBinding(ProjectBindingPort value) {
+      this.projectBinding = value;
+      return this;
+    }
 
     public Builder homePath(String value) {
       this.homePath = value;

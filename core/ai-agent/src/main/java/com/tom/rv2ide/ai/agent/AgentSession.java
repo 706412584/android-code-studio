@@ -433,6 +433,8 @@ public final class AgentSession {
     // 下一轮据此重建，展开的按需工具随即进入 tools 数组。
     long toolsActivationVersion = -1L;
     List<ToolInfo> cachedTools = null;
+    String toolsWorkspace = null;
+    String bindingContext = null;
 
     int toolCallLimit = config == null ? -1 : config.getToolCallLimit();
     int toolCallCount = 0;
@@ -501,6 +503,36 @@ public final class AgentSession {
         messages.add(new UserModelMessage(wrapNotice(notice)));
       }
 
+      // 绑定完成后在完整工具结果边界更新系统上下文，不重发用户消息、不重启会话。
+      if (toolContext != null && toolContext.getProjectBinding() != null) {
+        String nextContext = toolContext.getProjectBinding().getSystemPrompt();
+        if (!java.util.Objects.equals(bindingContext, nextContext)) {
+          bindingContext = nextContext;
+          messages.set(0, new SystemModelMessage(nextContext));
+        }
+      }
+
+      // 工具展开或项目绑定变化后，在裁剪前刷新工具定义与预算。
+      long activationVersion = registry.getActivationVersion();
+      String workspace = toolContext == null ? "" : toolContext.getHomePath();
+      if (cachedTools == null || activationVersion != toolsActivationVersion
+          || !java.util.Objects.equals(workspace, toolsWorkspace)) {
+        cachedTools = new ArrayList<>();
+        ToolContext visibilityContext = toolContext == null ? ToolContext.builder().build() : toolContext;
+        for (ToolInfo tool : registry.getRequestableTools()) {
+          if (visibilityContext.allowsTool(tool.getName())) cachedTools.add(tool);
+        }
+        toolsActivationVersion = activationVersion;
+        toolsWorkspace = workspace;
+        if (contextManager != null && toolContext != null && toolContext.getProjectBinding() != null) {
+          contextManager.setOverheadTokens(
+              com.tom.rv2ide.ai.agent.context.TokenEstimator.estimate(messages.get(0))
+                  + (modelClient.supportsNativeTools(config)
+                      ? com.tom.rv2ide.ai.agent.context.TokenEstimator.estimateTools(cachedTools) : 0));
+        }
+      }
+      List<ToolInfo> tools = cachedTools;
+
       // mid-run 压缩：用量超触发点且距上次压缩已积累足够新消息时，把最旧一段历史
       // **摘要替换**（tryCompactMidRun），而不是等 fit 把它无声裁掉。
       // 摘要失败/段太短/未超触发都走原路径——下面的 fit 仍是保证请求能发出的硬约束。
@@ -531,19 +563,6 @@ public final class AgentSession {
 
       turnIndex++;
       emit(listener, AgentEvent.turnStarted(turnIndex));
-
-      // 展开版本没变就复用上一轮的工具列表（内容必然相同）；变了（tool_search
-      // 展开）才重建，展开的按需工具从这一轮起进入 tools 数组。
-      //
-      // 代价说明：tools 数组变化会打断服务端的前缀缓存（prompt cache），展开的那一轮
-      // 首 token 延迟上升。这是按需加载的固有代价（Aharou 同样如此），且只在
-      // 「模型真的检索并展开」的轮次发生——不展开时列表逐轮相同，缓存不受影响。
-      long activationVersion = registry.getActivationVersion();
-      if (cachedTools == null || activationVersion != toolsActivationVersion) {
-        cachedTools = new ArrayList<>(registry.getRequestableTools());
-        toolsActivationVersion = activationVersion;
-      }
-      List<ToolInfo> tools = cachedTools;
 
       ModelCompletionResponse response;
       try {

@@ -56,6 +56,10 @@ interface AssistantHost {
    */
   val container: ViewGroup
 
+  /** 只有实际可见的宿主才可接收需要用户回答的项目选择。 */
+  fun canShowProjectSelection(): Boolean =
+      container.isShown && container.windowVisibility == android.view.View.VISIBLE
+
   /**
    * 面板宽度预算（像素）。
    *

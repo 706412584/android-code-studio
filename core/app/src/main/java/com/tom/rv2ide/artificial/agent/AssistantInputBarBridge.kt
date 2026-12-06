@@ -23,7 +23,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import com.tom.rv2ide.artificial.agent.compose.compat.AgentMode
+import com.tom.rv2ide.ai.agent.prompt.RunConfiguration
 import com.tom.rv2ide.artificial.agent.compose.compat.PendingUploadAttachment
 import com.tom.rv2ide.artificial.agent.compose.components.independent.ProviderSelectionTarget
 import com.tom.rv2ide.artificial.agent.compose.compat.ReasoningEffort
@@ -234,8 +234,8 @@ internal class AssistantInputBarBridge {
    */
   var providers by mutableStateOf<List<ProviderSelectionTarget>>(emptyList())
 
-  /** 当前对话模式（Aharou 三档；ACS ChatMode 的投影由宿主换算）。 */
-  var mode by mutableStateOf(AgentMode.BUILD)
+  /** 真实偏好的只读投影；由宿主监听 PrefsChatModeStore 同步。 */
+  var configuration by mutableStateOf(RunConfiguration(null, null))
 
   /**
    * 推理强度档位。

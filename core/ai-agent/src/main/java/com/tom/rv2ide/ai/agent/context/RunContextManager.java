@@ -76,7 +76,7 @@ public final class RunContextManager {
   private final TokenUsageTracker tracker;
 
   /** 系统提示词 + 工具定义的估算成本；这些不占历史预算但确实占窗口。 */
-  private final int overheadTokens;
+  private int overheadTokens;
 
   /** 用量回调，可为 null。 */
   private final UsageListener usageListener;
@@ -120,6 +120,11 @@ public final class RunContextManager {
   /** 本次运行的系统提示词 + 工具定义估算成本。 */
   public int overheadTokens() {
     return overheadTokens;
+  }
+
+  /** 绑定项目或展开工具后，在下一次裁剪前更新固定开销。 */
+  public void setOverheadTokens(int tokens) {
+    overheadTokens = Math.max(0, tokens);
   }
 
   /** 上下文窗口大小；未配置时返回 0。 */

@@ -47,6 +47,9 @@ public interface ToolSettingsPort {
   /** 当前权限模式，取值为 {@link #PERMISSION_AUTO} / {@link #PERMISSION_CONFIRM} / {@link #PERMISSION_READONLY}。 */
   String getPermissionMode();
 
+  /** 运行级硬边界；默认沿用已有权限设置。 */
+  default boolean allowsTool(String toolName) { return true; }
+
   /** 当前启用的工具名集合。空集合表示全部启用。 */
   default Set<String> getEnabledToolNames() {
     return Collections.emptySet();

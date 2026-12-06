@@ -98,6 +98,9 @@ public final class ConversationCodec {
             // 旧文件没有这两个字段，optString 返回空串 → 判为普通根会话。
             json.optString(SessionMetaEntry.FIELD_PARENT_ID, ""),
             json.optString(SessionMetaEntry.FIELD_SUBAGENT_TYPE, ""));
+      case WORKSPACE_BINDING:
+        return new WorkspaceBindingEntry(
+            uuid, parentUuid, timestamp, json.getString(WorkspaceBindingEntry.FIELD_CWD));
       case USER:
         return new UserMessageEntry(
             uuid,

@@ -575,7 +575,9 @@ final class PromptTemplateTest {
     AgentPromptBuilder builder = new AgentPromptBuilder("MyBot", store);
     String prompt = builder.build("/ws", tools("t"), true);
 
-    assertEquals("ONLY MyBot at /ws", prompt);
+    assertTrue(prompt.startsWith("ONLY MyBot at /ws\n\n"));
+    assertTrue(prompt.contains(WorkStyle.DEFAULT.render()));
+    assertTrue(prompt.contains(PromptTemplates.defaultChatModeContext(ChatMode.AGENT)));
   }
 
   @Test

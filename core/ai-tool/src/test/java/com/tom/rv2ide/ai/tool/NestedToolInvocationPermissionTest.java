@@ -26,8 +26,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.tom.rv2ide.ai.tool.api.ToolCall;
 import com.tom.rv2ide.ai.tool.api.ToolCategory;
 import com.tom.rv2ide.ai.tool.api.ToolResult;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import org.json.JSONObject;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 /**
  * 编排类工具的子调用必须经过权限判定。
@@ -127,7 +130,7 @@ final class NestedToolInvocationPermissionTest {
 
     ToolExecutor executor = executorFor(registry, readonlySettings());
     ToolResult result =
-        new ExecutorToolInvoker(executor).invoke("probe_write", new JSONObject(), null);
+        new ExecutorToolInvoker(executor).invoke("probe_write", new JSONObject(), ToolContext.builder().homePath("/workspace").build());
 
     // 关键断言：只读模式下，子调用被拒绝，且工具**没有真正执行**。
     // 若改回直接 tool.execute(...)，这两条都会失败。
@@ -143,7 +146,7 @@ final class NestedToolInvocationPermissionTest {
 
     ToolExecutor executor = executorFor(registry, readonlySettings());
     ToolResult result =
-        new ExecutorToolInvoker(executor).invoke("probe_read", new JSONObject(), null);
+        new ExecutorToolInvoker(executor).invoke("probe_read", new JSONObject(), ToolContext.builder().homePath("/workspace").build());
 
     assertFalse(result.isError(), "只读模式下读工具应放行");
     assertTrue(read.executed);
@@ -167,15 +170,64 @@ final class NestedToolInvocationPermissionTest {
 
     // 对照：未经确认的普通调用在同样设置下会被拦下。
     ToolResult plain = executor.execute(
-        new ToolCall("plain", "probe_click", "{}"), null);
+        new ToolCall("plain", "probe_click", "{}"), ToolContext.builder().homePath("/workspace").build());
     assertTrue(plain.isError(), "未确认的交互工具普通调用应被拦下（对照组）");
     assertFalse(interactive.executed, "对照组不应真正执行");
 
     // 编排工具走 executeConfirmed：放行且真的执行。
     ToolResult result =
-        new ExecutorToolInvoker(executor).invoke("probe_click", new JSONObject(), null);
+        new ExecutorToolInvoker(executor).invoke("probe_click", new JSONObject(), ToolContext.builder().homePath("/workspace").build());
     assertFalse(result.isError(), "外层已确认时内层不应再被拦下");
     assertTrue(interactive.executed);
+  }
+
+  @Test
+  void confirmedNestedWriteCannotBypassUnboundWorkspace(@TempDir Path project) throws Exception {
+    Path target = Files.writeString(project.resolve("keep.txt"), "原始内容");
+    ToolRegistry registry = new ToolRegistry();
+    registry.register(new FileWriteTool());
+    ExecutorToolInvoker invoker = new ExecutorToolInvoker(executorFor(registry, confirmSettings()));
+    ToolContext unbound = ToolContext.builder().openProjectPath(project.toString())
+        .bypassPathProtection(true).extraWriteRoots(java.util.List.of(project.toString())).build()
+        .withToolCallId("outer").withProgressListener(message -> {});
+
+    ToolResult result = invoker.invoke("write",
+        new JSONObject().put("file_path", target.toString()).put("content", "不应写入"), unbound);
+
+    assertTrue(result.isError(), result.getContent());
+    assertTrue(result.getContent().contains("未绑定项目"), result.getContent());
+    assertEquals("nested:write", result.getToolCallId());
+    assertEquals("file_write", result.getToolName());
+    assertEquals("原始内容", Files.readString(target), "嵌套的已确认调用也不能写未绑定项目");
+  }
+
+  @Test
+  void nestedReadUsesWorkspaceBoundAfterContextWasCopied(@TempDir Path project) throws Exception {
+    Files.writeString(project.resolve("inside.txt"), "用户选中的项目内容");
+    java.util.concurrent.atomic.AtomicReference<String> workspace =
+        new java.util.concurrent.atomic.AtomicReference<>("");
+    ProjectBindingPort binding = new ProjectBindingPort() {
+      @Override public String getWorkspacePath() { return workspace.get(); }
+      @Override public String getSystemPrompt() { return "sys"; }
+      @Override public boolean requestBinding(String reason) { return false; }
+    };
+    ToolContext nested = ToolContext.builder().projectBinding(binding).build()
+        .withToolCallId("outer").withProgressListener(message -> {});
+    ToolRegistry registry = new ToolRegistry();
+    registry.register(new FileReadTool());
+    ExecutorToolInvoker invoker = new ExecutorToolInvoker(executorFor(registry, readonlySettings()));
+    JSONObject input = new JSONObject().put("file_path", "inside.txt");
+
+    ToolResult before = invoker.invoke("read", input, nested);
+    workspace.set(project.toString());
+    ToolResult after = invoker.invoke("read", input, nested);
+
+    assertTrue(before.isError());
+    assertTrue(before.getContent().contains("未绑定项目"));
+    assertFalse(after.isError(), after.getContent());
+    assertTrue(after.getContent().contains("用户选中的项目内容"));
+    assertEquals("nested:read", after.getToolCallId());
+    assertEquals("file_read", after.getToolName());
   }
 
   @Test
@@ -184,7 +236,7 @@ final class NestedToolInvocationPermissionTest {
     ToolExecutor executor = executorFor(registry, readonlySettings());
 
     ToolResult result =
-        new ExecutorToolInvoker(executor).invoke("no_such_tool", new JSONObject(), null);
+        new ExecutorToolInvoker(executor).invoke("no_such_tool", new JSONObject(), ToolContext.builder().homePath("/workspace").build());
     assertTrue(result.isError());
   }
 

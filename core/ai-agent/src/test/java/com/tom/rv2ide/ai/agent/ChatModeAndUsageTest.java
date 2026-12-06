@@ -88,8 +88,19 @@ final class ChatModeAndUsageTest {
     assertEquals(3, result.getToolCallCount());
     assertEquals(5, result.getTurns());
     assertTrue(result.isFailed());
+    assertFalse(result.isQueued());
     assertNotNull(result.toString());
     assertFalse(result.toString().isEmpty(), "toString 应有内容，便于日志排查");
+  }
+
+  @Test
+  void queuedRequestIsNotTreatedAsACompletedRun() {
+    AgentRunResult result = AgentRunResult.queued();
+    assertTrue(result.isQueued());
+    assertFalse(result.isFailed());
+    assertEquals("", result.getOutput());
+    assertEquals(0, result.getTurns());
+    assertEquals(0, result.getToolCallCount());
   }
 
   @Test

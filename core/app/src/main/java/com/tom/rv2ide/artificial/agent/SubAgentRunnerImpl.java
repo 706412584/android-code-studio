@@ -75,7 +75,7 @@ public final class SubAgentRunnerImpl implements SubAgentRunner {
   private final String modelId;
   /** 子 agent 用的模型槽位；决定从服务商记录里读哪个槽位的上下文声明。 */
   private final String slot;
-  private final String workspacePath;
+  private final java.util.function.Supplier<String> workspaceProvider;
   private final ToolSettingsPort settings;
   private final ModelCancellationToken parentCancellation;
   private final com.tom.rv2ide.ai.tool.DiffStore diffStore;
@@ -217,11 +217,22 @@ public final class SubAgentRunnerImpl implements SubAgentRunner {
       String conversationId,
       com.tom.rv2ide.ai.agent.conversation.ConversationStore conversationStore,
       SubAgentRegistry registry) {
+    this(endpoint, modelId, slot, () -> workspacePath, settings, parentCancellation,
+        diffStore, conversationId, conversationStore, registry);
+  }
+
+  public SubAgentRunnerImpl(
+      AgentModelConfigs.ProviderEndpoint endpoint, String modelId, String slot,
+      java.util.function.Supplier<String> workspaceProvider, ToolSettingsPort settings,
+      ModelCancellationToken parentCancellation, com.tom.rv2ide.ai.tool.DiffStore diffStore,
+      String conversationId,
+      com.tom.rv2ide.ai.agent.conversation.ConversationStore conversationStore,
+      SubAgentRegistry registry) {
     this.endpoint = endpoint;
     this.modelId = modelId;
     this.slot = slot == null ? ProviderConfig.SLOT_MAIN : slot;
-    this.workspacePath = workspacePath;
-    this.settings = settings;
+    this.workspaceProvider = workspaceProvider;
+    this.settings = settings == null ? ToolSettingsPort.defaults() : settings;
     this.parentCancellation = parentCancellation;
     this.diffStore = diffStore;
     this.conversationId = conversationId == null ? "" : conversationId;
@@ -231,6 +242,11 @@ public final class SubAgentRunnerImpl implements SubAgentRunner {
 
   @Override
   public Result run(Request request) throws Exception {
+    // 派遣时取一次快照，子会话、提示词和工具始终使用同一个项目。
+    String workspacePath = workspaceProvider.get();
+    if (workspacePath == null || workspacePath.isEmpty()) {
+      return new Result(false, "当前会话未绑定项目，不能启动项目子代理。", 0, 0);
+    }
     if (endpoint == null) {
       return new Result(false, "未配置服务商，无法运行子 agent。", 0, 0);
     }
@@ -246,19 +262,26 @@ public final class SubAgentRunnerImpl implements SubAgentRunner {
     // 子代理自己的会话：与主会话共用同一套存储与折叠，只是 meta 里带 parentId。
     // 建失败（磁盘满/权限）时降级为无会话运行——子代理本身不该因此跑不起来，
     // 代价只是它不可回看、不可被唤醒。
-    String subConversationId = createSubConversation(name, request);
+    String subConversationId = createSubConversation(name, request, workspacePath);
 
     // 子 agent 用自己那一档槽位的上下文声明（槽位由 AgentOrchestrator 按用户偏好传入，
     // 默认 SLOT_MAIN；副槽可把探索类子代理切到更便宜的模型）。
     ModelConfig config =
         AgentModelConfigs.build(endpoint, modelId, SUB_AGENT_TOOL_CALL_LIMIT, slot);
 
-    ToolRegistry registry = buildSubRegistry(request.getMode(), request.getToolFilter());
-    ToolPermissionService permissions = new ToolPermissionService(settings, registry);
+    Mode mode = settings.allowsTool("file_write")
+        && !ToolSettingsPort.PERMISSION_READONLY.equals(settings.getPermissionMode())
+        ? request.getMode() : Mode.EXPLORE;
+    ToolRegistry registry = buildSubRegistry(mode, request.getToolFilter());
+    java.util.Set<String> allowed = new java.util.HashSet<>();
+    for (com.tom.rv2ide.ai.tool.api.ToolInfo tool : registry.getAll()) allowed.add(tool.getName());
+    ToolSettingsPort childSettings = new com.tom.rv2ide.ai.tool.RunToolSettings(settings, allowed, false);
+    ToolPermissionService permissions = new ToolPermissionService(childSettings, registry);
     ToolExecutor executor =
         new ToolExecutor(registry, permissions, diffStore == null ? null : new com.tom.rv2ide.ai.tool.DiffRecorder(diffStore));
 
     List<com.tom.rv2ide.ai.tool.api.ToolInfo> tools = new java.util.ArrayList<>(registry.getAll());
+    tools.removeIf(tool -> !permissions.canExecuteTool(tool.getName(), tool.getCategory()).isAllowed());
     ModelClient modelClient = new ModelClient();
     boolean nativeTools = modelClient.supportsNativeTools(config);
 
@@ -266,8 +289,14 @@ public final class SubAgentRunnerImpl implements SubAgentRunner {
     // 通用子 agent 提示词（「只专注完成这一个任务」）会稀释角色焦点。
     String systemPrompt =
         request.getSystemPrompt().isEmpty()
-            ? buildSubPrompt(request.getMode(), tools, nativeTools)
-            : buildRolePrompt(request.getSystemPrompt(), tools, nativeTools);
+            ? buildSubPrompt(mode, tools, nativeTools, workspacePath)
+            : buildRolePrompt(request.getSystemPrompt(), tools, nativeTools, workspacePath);
+    systemPrompt += "\n\n仅使用实际列出的文件工具，不具备 shell、构建、CodeGraph 或真机操作能力；"
+        + "运行验证由主代理负责，报告中明确未验证项。";
+    if (mode == Mode.EXPLORE) systemPrompt += "\n本次为只读子任务，不得修改文件。";
+    String rules = com.tom.rv2ide.ai.agent.ProjectRulesLoader.renderForPrompt(
+        com.tom.rv2ide.ai.agent.ProjectRulesLoader.load(new java.io.File(workspacePath)));
+    if (!rules.isEmpty()) systemPrompt += "\n\n" + rules;
 
     // 取消要向下传播：父级被取消时子 agent 必须一起停，否则用户点了取消却仍在烧额度。
     // 用一个受父级影响的独立令牌：子级取消不影响父级，父级取消连带子级。
@@ -279,7 +308,7 @@ public final class SubAgentRunnerImpl implements SubAgentRunner {
     ToolContext toolContext =
         ToolContext.builder()
             .homePath(workspacePath)
-            .settings(settings)
+            .settings(childSettings)
             // 继承父会话 id：子 agent 的危险工具授权与父会话归入同一桶，
             // 既不重复弹窗，也不会跨会话泄漏。
             .conversationId(conversationId)
@@ -329,7 +358,7 @@ public final class SubAgentRunnerImpl implements SubAgentRunner {
     // 必须**先登记再 run**：登记晚于首个请求会让「刚开始就发的消息」落进空窗。
     if (subAgentRegistry != null) {
       subAgentRegistry.register(
-          name, subConversationId, conversationId, name, session, childCancellation);
+          name, subConversationId, conversationId, name, session, childCancellation, childSettings);
     }
 
     AgentRunResult result;
@@ -388,7 +417,7 @@ public final class SubAgentRunnerImpl implements SubAgentRunner {
    *
    * @return 新会话 id；存储不可用或建失败时返回空串（降级为无会话运行）
    */
-  private String createSubConversation(String name, Request request) {
+  private String createSubConversation(String name, Request request, String workspacePath) {
     if (conversationStore == null) {
       return "";
     }
@@ -465,7 +494,7 @@ public final class SubAgentRunnerImpl implements SubAgentRunner {
   private String buildRolePrompt(
       String rolePrompt,
       List<com.tom.rv2ide.ai.tool.api.ToolInfo> tools,
-      boolean nativeTools) {
+      boolean nativeTools, String workspacePath) {
     StringBuilder sb = new StringBuilder();
     sb.append(rolePrompt.trim()).append("\n\n");
 
@@ -516,7 +545,7 @@ public final class SubAgentRunnerImpl implements SubAgentRunner {
   private String buildSubPrompt(
       Mode mode,
       List<com.tom.rv2ide.ai.tool.api.ToolInfo> tools,
-      boolean nativeTools) {
+      boolean nativeTools, String workspacePath) {
     StringBuilder sb = new StringBuilder();
     sb.append("你是 ACS AI Agent 的子 agent，负责完成一个被委派的子任务。\n\n");
 

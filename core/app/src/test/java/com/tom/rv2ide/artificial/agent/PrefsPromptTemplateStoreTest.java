@@ -166,6 +166,25 @@ public class PrefsPromptTemplateStoreTest {
     assertEquals(id, store.activeProfileId());
   }
 
+  @org.junit.Test
+  public void workStyleAndScopePersistIndependentlyWithoutChangingTemplates() {
+    FakePrefs prefs = new FakePrefs();
+    PrefsPromptTemplateStore templates = new PrefsPromptTemplateStore(prefs);
+    String profile = templates.createProfile("保留的方案");
+    templates.write(com.tom.rv2ide.ai.agent.prompt.PromptTemplates.SYSTEM_PROMPT, "用户模板");
+    PrefsChatModeStore modes = new PrefsChatModeStore(prefs);
+    assertEquals(com.tom.rv2ide.ai.agent.prompt.WorkStyle.GENERAL, modes.getWorkStyle());
+    modes.set(com.tom.rv2ide.ai.agent.prompt.ChatMode.PLAN);
+    modes.setWorkStyle(com.tom.rv2ide.ai.agent.prompt.WorkStyle.DEBUG);
+    com.tom.rv2ide.ai.agent.prompt.RunConfiguration sent = modes.snapshot();
+    modes.setWorkStyle(com.tom.rv2ide.ai.agent.prompt.WorkStyle.LEARN);
+    assertEquals(com.tom.rv2ide.ai.agent.prompt.ChatMode.PLAN, modes.get());
+    assertEquals(com.tom.rv2ide.ai.agent.prompt.WorkStyle.DEBUG, sent.getWorkStyle());
+    assertEquals(modes.snapshot(), new PrefsChatModeStore(prefs).snapshot());
+    assertEquals(profile, templates.activeProfileId());
+    assertEquals("用户模板", templates.read(com.tom.rv2ide.ai.agent.prompt.PromptTemplates.SYSTEM_PROMPT));
+  }
+
   /** 内存版 SharedPreferences：只实现本类用到的查询与编辑语义。 */
   private static final class FakePrefs implements SharedPreferences {
 

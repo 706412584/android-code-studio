@@ -85,6 +85,11 @@ class ActivityHost(
     override val onOpenSidebarPage: ((String) -> Unit)? = null,
 ) : AssistantHost {
 
+  override fun canShowProjectSelection(): Boolean =
+      super.canShowProjectSelection() &&
+          (context as? androidx.lifecycle.LifecycleOwner)?.lifecycle?.currentState
+              ?.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) == true
+
   override fun widthPx(): Int = container.resources.displayMetrics.widthPixels
 
   override fun onOpenFileRequested(file: java.io.File) {
