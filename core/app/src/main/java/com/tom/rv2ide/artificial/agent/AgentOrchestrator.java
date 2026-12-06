@@ -2049,6 +2049,8 @@ public final class AgentOrchestrator {
     // 备份板上固件：烧录不可逆，出厂固件烧掉就没——先备份再烧是一次调用。
     registry.register(new com.tom.rv2ide.ai.tool.mcu.McuBackupTool(
         usbSerial, new McuStubAssets(appContext)));
+    // STM32 族（AN3155 UART bootloader）：与 ESP 协议互不兼容，独立工具防呆。
+    registry.register(new com.tom.rv2ide.ai.tool.mcu.McuStm32Tool(usbSerial));
     // 后台任务取回 / 停止（与 shell_execute 的 run_in_background 配对）。
     // 端口在 executeRun 里注入（需要 app 层实现 + 完成回调）。
     registry.register(new com.tom.rv2ide.ai.tool.TaskOutputTool());

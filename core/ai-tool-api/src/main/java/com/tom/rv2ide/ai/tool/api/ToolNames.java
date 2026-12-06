@@ -498,6 +498,14 @@ public final class ToolNames {
      * 单行写入，不常驻。
      */
     public static final String MCU_SERIAL = "mcu_serial";
+    /**
+     * STM32 烧录/备份/回读（ROM UART bootloader，AN3155）。
+     *
+     * <p>与 {@link #MCU_FLASH} 分开的原因：协议完全不同（SLIP+USB vs
+     * 裸字节+UART），模型选错协议的代价是砖，工具名带芯片家族更防呆。
+     * STM32 的 RM 原生可用，backup 与 flash 同一工具（无 ESP 的 stub 坑）。
+     */
+    public static final String MCU_STM32 = "mcu_stm32";
 
     private static final String CUSTOM_AGENT_PREFIX = "agentx_";
     private static final String CUSTOM_MCP_PREFIX = "mcpx_";
