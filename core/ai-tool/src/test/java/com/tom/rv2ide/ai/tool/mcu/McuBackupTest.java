@@ -121,6 +121,9 @@ final class McuBackupTest {
     chip.respondOk(EspRomProtocol.CMD_MEM_END);
     // OHAI（裸帧，无命令头）。
     chip.sendRaw("OHAI".getBytes(StandardCharsets.US_ASCII));
+    // SPI 初始化（attachSpi 补充命令）。
+    chip.respondOk(EspRomProtocol.CMD_SPI_ATTACH);
+    chip.respondOk(EspRomProtocol.CMD_SPI_SET_PARAMS);
     // READ_FLASH 的命令 ack（stub 风格 2 字节状态）。
     chip.respondOk(EspRomProtocol.CMD_READ_FLASH_STUB);
     // 裸数据帧 + 尾部 MD5 帧。

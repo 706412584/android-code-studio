@@ -93,6 +93,22 @@ public final class EspStubLoader {
     waitForOhai(3000);
   }
 
+  /**
+   * SPI flash 初始化（SPI_ATTACH + SPI_SET_PARAMS，stub 阶段）。
+   *
+   * <p><b>为什么必须</b>：ROM loader 不自动初始化 flash controller——
+   * stub 的 SPIRead 在未 attach 时直接失败，且失败路径是「发不出数据帧
+   * 卡在等主机 ack」的死锁（主机又在等数据帧）。esptool 的 attach_flash
+   * 在 stub 模式跳过是因为它的 UART 流程里 ROM 阶段已 attach 过；
+   * 我们 runStub 前只做了 SYNC（没走烧录序列的 attach），所以要补。
+   * stub_commands 对重复 attach 幂等。
+   */
+  public void attachSpi() throws IOException, ProtocolException {
+    transactStub(EspRomProtocol.CMD_SPI_ATTACH, EspRomProtocol.spiAttachData());
+    transactStub(EspRomProtocol.CMD_SPI_SET_PARAMS,
+        EspRomProtocol.spiSetParamsData(4 * 1024 * 1024L));
+  }
+
   private void uploadSegment(byte[] segment, long address, int blockSize)
       throws IOException, ProtocolException {
     int blocks = (segment.length + blockSize - 1) / blockSize;

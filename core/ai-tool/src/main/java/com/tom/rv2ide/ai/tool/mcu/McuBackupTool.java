@@ -190,6 +190,11 @@ public final class McuBackupTool extends BaseTool {
         EspStubLoader loader = new EspStubLoader(port, style == EspFlasher.UsbStyle.NATIVE_CDC);
         loader.runStub(stub);
 
+        // SPI 初始化：flash controller 不 attach，stub 的 SPIRead 直接失败
+        // → 死锁在等主机 ack（esptool 的 attach_flash 语义；对 stub 也发，
+        // stub_commands 对重复 attach 幂等）。
+        loader.attachSpi();
+
         // 分段读（2MB/段）：stub 的 READ_FLASH 一次喂太大会撑爆 RAM 缓冲。
         byte[] all = new byte[(int) size];
         int done = 0;
