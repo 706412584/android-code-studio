@@ -54,6 +54,56 @@ final class ConversationLogTest {
   }
 
   @Test
+  void durableExecutionEventsSurviveReopenAndPartialTail(@TempDir Path dir) throws Exception {
+    FileConversationStore store = new FileConversationStore(dir.toFile());
+    String id = store.create(null, "/w", "m", "auto").getId();
+    store.append(id, UserMessageEntry.create(null, T0, "诊断"));
+    Files.writeString(dir.resolve(id + ".jsonl"), "{broken",
+        java.nio.file.StandardOpenOption.APPEND);
+    com.tom.rv2ide.ai.tool.ToolExecutionAuditPort.Event event =
+        new com.tom.rv2ide.ai.tool.ToolExecutionAuditPort.Event(
+            "execution-1", "parent", id, "run", "process", "call", "shell_execute", T0 + 1,
+            com.tom.rv2ide.ai.tool.ToolExecutionAuditPort.Stage.DISPATCHING,
+            new org.json.JSONObject().put("backend", "root").put("uid", 0)
+                .put("arguments", "{\"password\":\"private-value\",\"command\":\"id\"}"));
+    store.appendDurable(id, ToolExecutionEntry.create(event));
+    FileConversationStore reopened = new FileConversationStore(dir.toFile());
+    List<ConversationLog.EntryLocation> entries = reopened.read(id);
+    ToolExecutionEntry execution = assertInstanceOf(ToolExecutionEntry.class,
+        entries.get(entries.size() - 1).getEntry());
+    assertEquals("execution-1", execution.getEvent().getExecutionId());
+    assertEquals(T0 + 1, execution.getTimestamp());
+    assertEquals(0, execution.getEvent().getDetails().getInt("uid"));
+    assertFalse(Files.readString(dir.resolve(id + ".jsonl")).contains("private-value"));
+    assertEquals(2, reopened.readPage(id, "").getEntries().size());
+    assertEquals(1, reopened.list().get(0).getMessageCount());
+    int ordinal = entries.get(entries.size() - 1).getOrdinal();
+    String fork = reopened.fork(id, ordinal).getId();
+    assertTrue(reopened.read(fork).stream().anyMatch(e -> e.getEntry() instanceof ToolExecutionEntry));
+    reopened.append(id, new CompactionEntry(null, null, T0 + 2, "摘要", ordinal));
+    reopened.deleteEntries(id, java.util.Collections.singletonList(1));
+    List<ConversationLog.EntryLocation> afterDelete = reopened.read(id);
+    assertTrue(afterDelete.stream().anyMatch(e -> e.getEntry() instanceof ToolExecutionEntry));
+    CompactionEntry compaction = assertInstanceOf(CompactionEntry.class,
+        afterDelete.get(afterDelete.size() - 1).getEntry());
+    assertEquals(ordinal - 1, compaction.getUpToOrdinal());
+  }
+
+  @Test
+  void durableAppendPropagatesFilesystemFailure(@TempDir Path dir) throws Exception {
+    Path file = Files.writeString(dir.resolve("not-directory"), "x");
+    ConversationLog log = new ConversationLog(file.resolve("c.jsonl").toFile());
+    org.junit.jupiter.api.Assertions.assertThrows(IOException.class,
+        () -> log.appendDurable(UserMessageEntry.create(null, T0, "不能丢失")));
+  }
+
+  @Test
+  void malformedExecutionEventIsSkipped() {
+    assertNull(ConversationCodec.parse("{\"type\":\"tool-execution\",\"event\":{}}"));
+    assertNull(ConversationCodec.parse("{\"type\":\"tool-execution\",\"event\":{\"stage\":\"future\"}}"));
+  }
+
+  @Test
   void appendsAndReadsBackInOrder(@TempDir Path dir) throws IOException {
     ConversationLog log = logAt(dir, "c1.jsonl");
     log.append(SessionMetaEntry.create(T0, "/workspace", "agnes-2.5-flash", "confirm"));

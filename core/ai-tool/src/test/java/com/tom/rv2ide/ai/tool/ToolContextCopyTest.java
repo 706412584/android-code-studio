@@ -67,6 +67,7 @@ final class ToolContextCopyTest {
     b.conversationId("conv-1");
     b.progressListener(message -> {});
     b.settings(ToolSettingsPort.defaults());
+    b.executionScope(ToolExecutionScope.forRun("conv-1", event -> {}, () -> false));
     // 其余端口用最小可用实现填充；未注入的端口保持 null（同样纳入复制验证）。
     return b.build();
   }

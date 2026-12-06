@@ -372,9 +372,12 @@ final class AgentSessionTest {
     assertEquals(List.of("继续分析源码", "绑定后补充要求"), events.stream()
         .filter(event -> event.getType() == AgentEvent.Type.USER_MESSAGE)
         .map(AgentEvent::getMessage).toList());
-    assertEquals(List.of("before", "bind", "after-a", "after-b"), events.stream()
+    List<String> completed = events.stream()
         .filter(event -> event.getType() == AgentEvent.Type.TOOL_FINISHED)
-        .map(event -> event.getToolResult().getToolCallId()).toList());
+        .map(event -> event.getToolResult().getToolCallId()).toList();
+    assertEquals(List.of("before", "bind"), completed.subList(0, 2));
+    assertEquals(List.of("after-a", "after-b"), completed.subList(2, 4).stream().sorted().toList(),
+        "并行完成事件立即保存，先后顺序不影响上面验证的模型消息配对");
   }
 
   @Test

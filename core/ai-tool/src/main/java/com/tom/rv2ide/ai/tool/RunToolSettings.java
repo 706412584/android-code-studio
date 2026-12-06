@@ -57,6 +57,26 @@ public final class RunToolSettings implements ToolSettingsPort {
   @Override public boolean confirmSensitiveTool(String conversationId, String name, String arguments) {
     return delegate.confirmSensitiveTool(conversationId, name, arguments);
   }
+  @Override public boolean confirmSensitiveTool(String conversationId, String name, String arguments,
+      ToolContext.CancellationSignal cancellation) {
+    return delegate.confirmSensitiveTool(conversationId, name, arguments, cancellation);
+  }
+  @Override public boolean confirmExecution(ControlledShellBackend.Approval request) {
+    return delegate.confirmExecution(request);
+  }
+  @Override public boolean confirmExecutionRecovery(String conversationId, String warning,
+      ToolContext.CancellationSignal cancellation) {
+    return delegate.confirmExecutionRecovery(conversationId, warning, cancellation);
+  }
+  @Override public boolean isUserApplication(String packageName) {
+    return delegate.isUserApplication(packageName);
+  }
+  @Override public boolean isInstallableUserApk(String path) {
+    return delegate.isInstallableUserApk(path);
+  }
+  @Override public boolean isDeviceArtifactPath(String path) {
+    return delegate.isDeviceArtifactPath(path);
+  }
   @Override public void clearRunApprovedRules(String id) { delegate.clearRunApprovedRules(id); }
   @Override public List<String> askUserQuestion(List<Question> questions) {
     return delegate.askUserQuestion(questions);

@@ -845,7 +845,7 @@ public final class BinaryDisasmTool extends BaseTool {
     if (registry == null) {
       return R2Outcome.unavailable(noR2Message());
     }
-    ShellBackendRegistry.Resolution resolution = registry.resolveActive();
+    ShellBackendRegistry.Resolution resolution = registry.forContext(context).resolveActive();
     if (!resolution.isUsable()) {
       return R2Outcome.unavailable(noR2Message() + "\n（没有可用的 shell 后端，无法回退外部 r2）");
     }

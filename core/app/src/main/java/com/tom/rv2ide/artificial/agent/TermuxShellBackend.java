@@ -122,6 +122,15 @@ public final class TermuxShellBackend implements ShellBackend {
   }
 
   @Override
+  public ShellBackend forExecution() { return new TermuxShellBackend(appContext); }
+
+  @Override
+  public ShellBackend.Identity identity() {
+    return new ShellBackend.Identity(android.os.Process.myUid(),
+        com.tom.rv2ide.ai.tool.ToolExecutionScope.processInstanceId());
+  }
+
+  @Override
   public ShellRequest.ShellResult execute(
       ShellRequest request, ShellRequest.ShellOutputSink sink) {
     if (request == null || request.getCommand().trim().isEmpty()) {
@@ -157,6 +166,9 @@ public final class TermuxShellBackend implements ShellBackend {
               .getMatchedAllowedTermuxWorkingDirectoryParentPathForPath(resultDir.getAbsolutePath());
       command.resultConfig.resultFilesSuffix = "";
 
+      if (!request.matchesIdentity(identity()) || request.isCancellationRequested()) {
+        return ShellRequest.ShellResult.error("执行身份已改变或调用已取消，未创建进程。");
+      }
       AppShell shell = service.createTermuxTask(command);
       if (shell == null) {
         return ShellRequest.ShellResult.error("命令未能启动");

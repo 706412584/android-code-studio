@@ -305,8 +305,20 @@ public final class SubAgentRunnerImpl implements SubAgentRunner {
       parentCancellation.onCancel(childCancellation::cancel);
     }
 
+    com.tom.rv2ide.ai.tool.ToolExecutionAuditPort childAudit = event -> {
+      if (conversationStore == null || subConversationId.isEmpty()) {
+        throw new java.io.IOException("子会话执行记录不可用");
+      }
+      conversationStore.appendDurable(subConversationId,
+          com.tom.rv2ide.ai.agent.conversation.ToolExecutionEntry.create(event));
+    };
+    com.tom.rv2ide.ai.tool.ToolExecutionScope parentScope = request.getParentExecutionScope();
+    com.tom.rv2ide.ai.tool.ToolExecutionScope childScope = parentScope == null
+        ? com.tom.rv2ide.ai.tool.ToolExecutionScope.forRun(subConversationId, childAudit, childCancellation::isCancelled)
+        : parentScope.subRun(subConversationId, childAudit, childCancellation::isCancelled);
     ToolContext toolContext =
         ToolContext.builder()
+            .executionScope(childScope)
             .homePath(workspacePath)
             .settings(childSettings)
             // 继承父会话 id：子 agent 的危险工具授权与父会话归入同一桶，
@@ -362,6 +374,7 @@ public final class SubAgentRunnerImpl implements SubAgentRunner {
     }
 
     AgentRunResult result;
+    toolContext.getExecutionScope().startRun();
     try {
       result =
           session.run(
@@ -378,6 +391,7 @@ public final class SubAgentRunnerImpl implements SubAgentRunner {
               null,
               true);
     } finally {
+      toolContext.getExecutionScope().finishRun();
       // 无论成功/失败/取消，都要标记为已停止：send_message 据此走「唤醒」而不是
       // 「注入」路径，否则会向一个已经没有循环在跑的 session 投递、消息石沉大海。
       if (subAgentRegistry != null) {

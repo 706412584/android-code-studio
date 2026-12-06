@@ -246,7 +246,9 @@ public final class BuildVariantTool extends BaseTool {
       timeout = DEFAULT_TIMEOUT_MS;
     }
 
-    BuildVariantPort.Result result = port.switchTo(module, variant, timeout, context.getCancellation());
+    BuildVariantPort.Result result = context.getExecutionScope() == null
+        ? port.switchTo(module, variant, timeout, context.getCancellation())
+        : port.switchToControlled(module, variant, timeout, context);
     return ok(formatSwitchResult(result, timeout));
   }
 

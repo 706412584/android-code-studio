@@ -72,6 +72,11 @@ public interface ConversationStore {
    */
   long append(String conversationId, ConversationEntry entry) throws IOException;
 
+  /** 执行边界的可靠落盘；不支持时禁止把普通追加冒充持久化屏障。 */
+  default long appendDurable(String conversationId, ConversationEntry entry) throws IOException {
+    throw new IOException("该会话存储未接入执行审计的可靠落盘");
+  }
+
   /**
    * 重命名。实现必须表达为追加 {@link TitleEntry}，不得回写历史。
    */

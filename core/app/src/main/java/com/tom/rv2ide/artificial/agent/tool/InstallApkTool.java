@@ -135,6 +135,17 @@ public final class InstallApkTool extends BaseTool {
       context.reportProgress("安装 APK: " + apk.getName());
     }
 
+    if (context != null && context.getExecutionScope() != null) {
+      com.tom.rv2ide.ai.tool.ShellBackendRegistry shells = PhoneShellRunner.defaultRegistry(appContext);
+      shells.setActiveId(context.getSettings().getShellBackendId());
+      PhoneShellRunner.Output output = PhoneShellRunner.exec(shells.forCall(context),
+          "pm install -r '" + apk.getAbsolutePath().replace("'", "'\\''") + "'", INSTALL_TIMEOUT_MS);
+      if (!output.ok || !output.stdout.trim().equals("Success")) {
+        return error("安装未确认成功，不自动改换后端或重试。\n" + output.note + "\n" + output.combined());
+      }
+      return ok("已通过受控后端安装：" + apk.getName());
+    }
+
     if (preferShizuku) {
       ShizukuInstallOutcome outcome = installViaShizuku(apk);
       if (outcome.handled) {

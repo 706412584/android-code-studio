@@ -143,6 +143,16 @@ public final class FileConversationStore implements ConversationStore {
   }
 
   @Override
+  public long appendDurable(String conversationId, ConversationEntry entry) throws IOException {
+    lock.readLock().lock();
+    try {
+      return logFor(conversationId).appendDurable(entry);
+    } finally {
+      lock.readLock().unlock();
+    }
+  }
+
+  @Override
   public void rename(String conversationId, String title) throws IOException {
     // 追加而非回写：保持 append-only，崩溃不会损坏既有历史。
     lock.readLock().lock();

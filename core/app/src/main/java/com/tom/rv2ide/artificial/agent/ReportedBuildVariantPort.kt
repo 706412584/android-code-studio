@@ -93,7 +93,24 @@ class ReportedBuildVariantPort : BuildVariantPort {
     }
   }
 
+  override fun switchToControlled(
+      modulePath: String, variantName: String, timeoutMs: Long, context: ToolContext,
+  ): BuildVariantPort.Result {
+    val tasks = arrayOf("同步变体 $modulePath:$variantName")
+    if (!com.tom.rv2ide.artificial.agent.tool.GradleBuildTool.confirmBuild(context, tasks)) {
+      return BuildVariantPort.Result.failed("变体同步未获单次执行批准，未启动。")
+    }
+    return switchToInternal(modulePath, variantName, timeoutMs, context.cancellation, context, tasks)
+  }
+
   override fun switchTo(
+      modulePath: String,
+      variantName: String,
+      timeoutMs: Long,
+      cancel: ToolContext.CancellationSignal?,
+  ): BuildVariantPort.Result = switchToInternal(modulePath, variantName, timeoutMs, cancel, null, emptyArray())
+
+  private fun switchToInternal(
       modulePath: String,
       variantName: String,
       timeoutMs: Long,

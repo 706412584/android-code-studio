@@ -530,6 +530,7 @@ class FloatingAssistantView(
   private var workspace: java.io.File? = null
   private var disposed = false
   private var pendingProjectSelectionCancel: (() -> Unit)? = null
+  private var pendingExecutionCancel: (() -> Unit)? = null
   private val projectSelectionLifecycle = object : androidx.lifecycle.DefaultLifecycleObserver {
     override fun onPause(owner: androidx.lifecycle.LifecycleOwner) = cancelProjectSelection()
   }
@@ -540,6 +541,8 @@ class FloatingAssistantView(
 
   private fun cancelProjectSelection() {
     pendingProjectSelectionCancel?.invoke()
+    pendingExecutionCancel?.invoke()
+    pendingExecutionCancel = null
   }
 
   /**
@@ -703,6 +706,12 @@ class FloatingAssistantView(
           askDangerousToolOnMain(toolName, args)
         }
     )
+    orchestrator.settings.setExecutionConfirmer { request ->
+      askSingleUseOnMain(request.conversationId, request.displayText()) { request.isCancelled }
+    }
+    orchestrator.settings.setSingleUseConfirmer { conversationId, message, cancellation ->
+      askSingleUseOnMain(conversationId, message) { cancellation.isCancelled }
+    }
     orchestrator.settings.setQuestionAsker(
         AgentToolSettings.QuestionAsker { questions ->
           askUserQuestionsOnMain(questions)
@@ -4390,6 +4399,7 @@ class FloatingAssistantView(
     runningToolOutput.clear()
     publishLiveToolOutput()
     throttle.reset()
+    pendingReplayToolCards.clear()
     replayMessagesRange(messages)
     // 回放完成 = 用户刚打开/切换了这个会话：请求面板滚到底（用户要看的是最新内容）。
     // 走面板代次而不是直接 scrollToItem：此刻列表尚未按新条目布局，直接读
@@ -4397,8 +4407,8 @@ class FloatingAssistantView(
     composePanel?.requestScrollToBottom("replay(${messages.size})")
   }
 
-  /** 回放期的工具卡片配对队列；跨分帧 chunk 共享（见 [replayMessagesRange]）。 */
-  private val pendingReplayToolCards = java.util.ArrayDeque<Long>()
+  /** 按调用 id 配对，避免并行工具的完成顺序与调用顺序不同而串卡。 */
+  private val pendingReplayToolCards = linkedMapOf<String, Long>()
 
   /**
    * 把一段历史消息渲染进列表（不清表、不重置指针）。
@@ -4408,12 +4418,6 @@ class FloatingAssistantView(
    * 是实例字段——尾部 chunk 与头部 chunk 之间连续使用，配对语义不受分帧影响。
    */
   private fun replayMessagesRange(messages: List<com.tom.rv2ide.ai.protocol.ModelMessage>) {
-    // 待回填的工具卡片，按建立顺序排队。工具结果到达时取队首回填——
-    // 与实时路径用 lastToolCardId 的语义一致（成对、按序）。
-    // 实例字段：分帧补帧时尾部 chunk 与头部 chunk 分开渲染，但配对队列
-    // 必须跨 chunk 连续（头部 chunk 的调用要等尾部 chunk 已排队的结果配对）。
-    // 首次回放（replayMessages）前清空。
-    pendingReplayToolCards.clear()
     val pendingToolCards = pendingReplayToolCards
     for (message in messages) {
       when (message) {
@@ -4451,7 +4455,7 @@ class FloatingAssistantView(
                       summary = summarizeArgs(call.arguments),
                       input = call.arguments.orEmpty(),
                   )
-              pendingToolCards.addLast(id)
+              pendingToolCards[call.id] = id
             }
           }
           val text = message.getContent()
@@ -4460,9 +4464,7 @@ class FloatingAssistantView(
           }
         }
         is com.tom.rv2ide.ai.protocol.ToolModelMessage -> {
-          // 回填到最早一张仍在等待的卡片。卡片用运行中状态建出来，不回填就会永久停在
-          // 「运行中」——历史里一条早已结束的工具显示成还在跑，是明确的错误信息。
-          val cardId = pendingToolCards.pollFirst()
+          val cardId = pendingToolCards.remove(message.toolCallId)
           if (cardId != null) {
             // 历史里的工具图片：必须用 fromImageResult 而不是 fromRawInputJson。
             // 两者只差一个 kind 字符串，用错**不会报错**——fromRawInputJson 只认用户附件的
@@ -4575,8 +4577,8 @@ class FloatingAssistantView(
     // 并行派遣时可能同时有多张在途卡片：逐张恢复，否则未恢复的那几个子 agent
     // 的 PROGRESS 会全部挤到同一张卡上（「第二个代理显示在第一个工具下面」）。
     for (pending in snapshot.pendingToolCalls) {
-      val id =
-          adapter.appendToolCall(
+      val id = pendingReplayToolCards.remove(pending.id)
+          ?: adapter.appendToolCall(
               toolName = pending.name,
               summary = summarizeArgs(pending.arguments),
               input = pending.arguments.orEmpty(),
@@ -5157,6 +5159,54 @@ class FloatingAssistantView(
    * 从 agent 循环线程调用，切主线程弹窗等待用户决定。
    * 面板不可见或超时则拒绝，宁可让工具失败也不无确认执行。
    */
+  private fun askSingleUseOnMain(
+      conversationId: String, message: String, isCancelled: () -> Boolean,
+  ): Boolean {
+    if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) return false
+    val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    val latch = java.util.concurrent.CountDownLatch(1)
+    val finished = java.util.concurrent.atomic.AtomicBoolean(false)
+    val accepted = java.util.concurrent.atomic.AtomicBoolean(false)
+    val cancelUi = java.util.concurrent.atomic.AtomicReference<(() -> Unit)?>(null)
+    val complete: (Boolean) -> Unit = { allow ->
+      if (finished.compareAndSet(false, true)) {
+        accepted.set(allow && !isCancelled())
+        latch.countDown()
+      }
+    }
+    handler.post {
+      if (!finished.get()) {
+        val target = this.takeIf { it.canSelectProject(conversationId) }
+            ?: liveViews[orchestrator]?.firstOrNull { it.canSelectProject(conversationId) }
+        if (target == null || isCancelled()) complete(false)
+        else try {
+          val cancel = com.tom.rv2ide.artificial.agent.host.showExecutionConfirmation(
+              target.host, message,
+              { !finished.get() && !isCancelled() && target.canSelectProject(conversationId) },
+              complete)
+          target.pendingExecutionCancel = cancel
+          cancelUi.set {
+            cancel()
+            if (target.pendingExecutionCancel === cancel) target.pendingExecutionCancel = null
+          }
+        } catch (_: Exception) { complete(false) }
+      }
+    }
+    val deadline = android.os.SystemClock.elapsedRealtime() + com.tom.rv2ide.artificial.agent.host.DialogTimeouts.AWAIT_MS
+    try {
+      while (!latch.await(100, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+        if (isCancelled() || android.os.SystemClock.elapsedRealtime() >= deadline) {
+          complete(false)
+          break
+        }
+      }
+      return accepted.get() && !isCancelled()
+    } finally {
+      complete(false)
+      handler.post { cancelUi.get()?.invoke() }
+    }
+  }
+
   private fun askDangerousToolOnMain(toolName: String, args: String?): Boolean {
     if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
       return false

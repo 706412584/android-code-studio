@@ -43,6 +43,7 @@ public abstract class ConversationEntry {
     USER("user"),
     ASSISTANT("assistant"),
     TOOL_RESULT("tool-result"),
+    TOOL_EXECUTION("tool-execution"),
     /** 用户显式重命名。 */
     CUSTOM_TITLE("custom-title"),
     /** 模型生成的标题。 */

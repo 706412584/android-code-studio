@@ -108,7 +108,7 @@ public final class ApkResourcesTool extends BaseTool {
       return error("apk_path 不能为空");
     }
     String cwd = context == null ? "" : context.getHomePath();
-    ShellBackendRegistry.Resolution resolution = registry.resolveActive();
+    ShellBackendRegistry.Resolution resolution = registry.forContext(context).resolveActive();
     if (!resolution.isUsable()) {
       return error("没有可用的 shell 后端，无法运行 apktool。请在设置里启用 Termux 或 Shizuku 后端。");
     }

@@ -20,6 +20,7 @@ package com.tom.rv2ide.artificial.agent.host
 import android.content.Context
 import android.view.ViewGroup
 import androidx.lifecycle.LifecycleCoroutineScope
+import kotlinx.coroutines.launch
 
 /**
  * 助手视图的宿主能力抽象。
@@ -297,6 +298,58 @@ interface AssistantDialogs {
 
   /** 打开 AI 助手设置屏。 */
   fun openSettings()
+}
+
+/** 专用执行审批：两个宿主共用全文展示、单次答复与取消守卫，不提供持久授权。 */
+internal fun showExecutionConfirmation(
+    host: AssistantHost,
+    message: String,
+    isActive: () -> Boolean,
+    onAnswer: (Boolean) -> Unit,
+): () -> Unit {
+  val finished = java.util.concurrent.atomic.AtomicBoolean(false)
+  var dialog: androidx.appcompat.app.AlertDialog? = null
+  var watch: kotlinx.coroutines.Job? = null
+  lateinit var guard: DialogTimeouts.Guard
+  fun complete(accepted: Boolean) {
+    if (finished.compareAndSet(false, true)) {
+      guard.cancel()
+      watch?.cancel()
+      onAnswer(accepted && isActive())
+      dialog?.dismiss()
+    }
+  }
+  guard = DialogTimeouts.Guard { complete(false) }.start()
+  val padding = (20 * host.context.resources.displayMetrics.density).toInt()
+  val text = android.widget.TextView(host.context).apply {
+    this.text = message
+    setPadding(padding, padding, padding, padding)
+    setTextIsSelectable(true)
+    typeface = android.graphics.Typeface.MONOSPACE
+  }
+  val scroll = android.widget.ScrollView(host.context).apply { addView(text) }
+  dialog = com.tom.rv2ide.utils.DialogUtils.newMaterialDialogBuilder(host.context)
+      .setTitle(com.tom.rv2ide.resources.R.string.ai_assistant_dangerous_title)
+      .setView(scroll)
+      .setPositiveButton(com.tom.rv2ide.resources.R.string.ai_assistant_dangerous_allow_once) { _, _ -> complete(true) }
+      .setNegativeButton(com.tom.rv2ide.resources.R.string.ai_assistant_dangerous_deny) { _, _ -> complete(false) }
+      .create()
+  dialog.setOnDismissListener { complete(false) }
+  host.prepareDialog(dialog)
+  if (isActive()) {
+    dialog.show()
+    dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).filterTouchesWhenObscured = true
+    guard.attach(dialog)
+    watch = host.lifecycleScope.launch {
+      try {
+        while (!finished.get()) {
+          if (!isActive()) { complete(false); break }
+          kotlinx.coroutines.delay(100)
+        }
+      } finally { complete(false) }
+    }
+  } else complete(false)
+  return { complete(false) }
 }
 
 /**

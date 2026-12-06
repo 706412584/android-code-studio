@@ -139,7 +139,7 @@ public final class CustomAgentTool extends BaseTool {
                   com.tom.rv2ide.ai.tool.ToolNameFilter.unrestricted(),
                   forward,
                   // 自定义 agent 的名字即它的寻址键（见 BuiltinAgentTool 的同一处理）。
-                  agent.getName()));
+                  agent.getName()).withExecutionScope(context == null ? null : context.getExecutionScope()));
 
       if (result == null) {
         return error("自定义 agent 没有返回结果。");

@@ -110,7 +110,8 @@ public final class RefusalRecovery {
 
     int limit = Math.max(1, policy.maxAttempts);
     boolean announced = false;
-    while (verdict.isRefused() && attempts < limit) {
+    while (verdict.isRefused() && result.getToolCallCount() == 0 && !result.isFailed()
+        && attempts < limit) {
       // 只在**首次**检测到拒绝时播报一条(不带次数):逐次 "n/N" 会在 UI 堆出
       // 一串提示行,用户要的反馈是「正在重试」,而新尝试的流式正文本身就是进展。
       if (!announced) {
@@ -125,7 +126,9 @@ public final class RefusalRecovery {
       }
     }
 
-    if (verdict.isRefused()) {
+    if (verdict.isRefused() && result.getToolCallCount() > 0) {
+      announce(listener, "本次已进入工具执行，不自动重跑；请先检查执行记录与实际状态。");
+    } else if (verdict.isRefused()) {
       announce(listener, "已重试 " + (attempts - 1) + " 次,模型仍拒绝执行,返回最后一次回复");
     }
     return result;

@@ -42,6 +42,21 @@ public interface ShellBackend {
   /** 展示名，用于设置界面。 */
   String displayName();
 
+  /** 有调用级连接状态的后端返回独立实例；不得重新读取权限偏好。 */
+  default ShellBackend forExecution() { return this; }
+
+  /** 无副作用读取当前执行身份；未知时禁止 AI 创建进程。binding 标识具体服务实例。 */
+  default Identity identity() { return new Identity(-1, ""); }
+
+  final class Identity {
+    public final int uid;
+    public final Object binding;
+    public Identity(int uid, Object binding) { this.uid = uid; this.binding = binding; }
+    public boolean sameAs(Identity other) {
+      return other != null && uid == other.uid && java.util.Objects.equals(binding, other.binding);
+    }
+  }
+
   /** 当前是否可用。不可用时调用方应改用其它后端或向用户报告。 */
   boolean isAvailable();
 

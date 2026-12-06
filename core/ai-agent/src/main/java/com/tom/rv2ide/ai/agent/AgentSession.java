@@ -377,6 +377,9 @@ public final class AgentSession {
       return runLoop(
           config, systemPrompt, userRequest, history, toolContext, cancellationToken, listener,
           contextManager, reasoningEffort, midRunCompactor, emitInitialUserMessage);
+    } catch (com.tom.rv2ide.ai.tool.ToolExecutionScope.AuditFailure e) {
+      if (cancellationToken != null) cancellationToken.cancel();
+      return finish(listener, AgentEvent.failed(e.getMessage()), e.getMessage(), 0, 0);
     } catch (OutOfMemoryError oom) {
       // OOM 是 Error 不是 Exception，此前会一路冒到 UI 的 catch(Throwable)，用户看到的是
       // 「出错了：OutOfMemoryError — Failed to allocate a 22055512 byte allocation with
@@ -452,6 +455,11 @@ public final class AgentSession {
     boolean initialUserMessagePending = emitInitialUserMessage;
 
     while (true) {
+      if (toolContext != null && toolContext.getExecutionScope() != null
+          && toolContext.getExecutionScope().getFailure() != null) {
+        String reason = toolContext.getExecutionScope().getFailure();
+        return finish(listener, AgentEvent.failed(reason), reason, toolCallCount, turnIndex);
+      }
       // 终止条件一：外部取消
       if (isCancelled(cancellationToken)) {
         return finish(listener, AgentEvent.failed("已取消"), lastOutput, toolCallCount, turnIndex);
@@ -668,17 +676,16 @@ public final class AgentSession {
         }
 
         // 并行批：全部 toolStarted 先发（UI 一次看到 N 张运行中的卡片），
-        // 然后并发执行，最后按序发 toolFinished 并回灌。
+        // 然后并发执行、完成即发 toolFinished，最后按原调用顺序回灌模型。
         List<ToolCall> batch = new ArrayList<>(calls.subList(i, batchEnd));
         for (ToolCall call : batch) {
           emit(listener, AgentEvent.toolStarted(call));
         }
-        List<ToolResult> results = executeParallel(batch, toolContext, cancellationToken);
+        List<ToolResult> results = executeParallel(batch, toolContext, cancellationToken, listener);
         for (int j = 0; j < batch.size(); j++) {
           ToolCall call = batch.get(j);
           ToolResult result = results.get(j);
           toolCallCount++;
-          emit(listener, AgentEvent.toolFinished(call, result));
           messages.add(
               new ToolModelMessage(
                   result.getContent(),
@@ -716,7 +723,8 @@ public final class AgentSession {
    * {@link ToolExecutor} 约定一致——错误回灌给模型，而不是中断对话）。
    */
   private List<ToolResult> executeParallel(
-      List<ToolCall> batch, ToolContext toolContext, ModelCancellationToken cancellationToken) {
+      List<ToolCall> batch, ToolContext toolContext, ModelCancellationToken cancellationToken,
+      AgentEvent.Listener listener) {
     int size = Math.min(batch.size(), MAX_PARALLEL_TOOLS);
     java.util.concurrent.ExecutorService pool =
         java.util.concurrent.Executors.newFixedThreadPool(size);
@@ -727,19 +735,7 @@ public final class AgentSession {
         futures.add(
             pool.submit(
                 () -> {
-                  if (isCancelled(cancellationToken)) {
-                    return ToolResult.error("已取消");
-                  }
-                  try {
-                    return executor.execute(call, toolContext);
-                  } catch (RuntimeException e) {
-                    ExceptionUtils.restoreInterrupt(e);
-                    return ToolResult.of(
-                        call.getId(),
-                        call.getName(),
-                        "工具执行失败: " + ExceptionUtils.describeException(e),
-                        true);
-                  }
+                  return executeAndNotify(call, toolContext, cancellationToken, listener, batch);
                 }));
       }
       List<ToolResult> results = new ArrayList<>(batch.size());
@@ -751,28 +747,45 @@ public final class AgentSession {
             Thread.currentThread().interrupt();
             results.add(ToolResult.error("已取消"));
           } catch (java.util.concurrent.ExecutionException e) {
+            if (e.getCause() instanceof com.tom.rv2ide.ai.tool.ToolExecutionScope.AuditFailure) {
+              if (cancellationToken != null) cancellationToken.cancel();
+              throw (com.tom.rv2ide.ai.tool.ToolExecutionScope.AuditFailure) e.getCause();
+            }
             results.add(ToolResult.error("工具执行失败: " + e.getMessage()));
           }
         } else {
           // 超出上限的尾部：串行补执行，保证每个调用都有结果。
-          ToolCall call = batch.get(j);
-          try {
-            results.add(executor.execute(call, toolContext));
-          } catch (RuntimeException e) {
-            ExceptionUtils.restoreInterrupt(e);
-            results.add(
-                ToolResult.of(
-                    call.getId(),
-                    call.getName(),
-                    "工具执行失败: " + ExceptionUtils.describeException(e),
-                    true));
-          }
+          results.add(executeAndNotify(batch.get(j), toolContext, cancellationToken, listener, batch));
         }
       }
       return results;
     } finally {
       pool.shutdownNow();
     }
+  }
+
+  private ToolResult executeAndNotify(ToolCall call, ToolContext context,
+      ModelCancellationToken cancellation, AgentEvent.Listener listener, Object eventLock) {
+    ToolResult result;
+    try {
+      result = isCancelled(cancellation)
+          ? ToolResult.of(call.getId(), call.getName(), "已取消", true)
+          : executor.execute(call, context);
+    } catch (RuntimeException e) {
+      ExceptionUtils.restoreInterrupt(e);
+      result = ToolResult.of(call.getId(), call.getName(),
+          "工具执行失败: " + ExceptionUtils.describeException(e), true);
+    }
+    // 完成即保存，不等同批最慢调用；回灌模型仍按原调用顺序。
+    try {
+      synchronized (eventLock) {
+        emit(listener, AgentEvent.toolFinished(call, result));
+      }
+    } catch (com.tom.rv2ide.ai.tool.ToolExecutionScope.AuditFailure e) {
+      if (cancellation != null) cancellation.cancel();
+      throw e;
+    }
+    return result;
   }
 
   /** mid-run 压缩：距上次压缩至少需积累的新消息数（含助手轮次与工具结果）。 */

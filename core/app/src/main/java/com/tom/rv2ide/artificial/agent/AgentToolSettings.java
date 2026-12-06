@@ -112,6 +112,45 @@ public final class AgentToolSettings implements ToolSettingsPort {
   /** 确认闸门；null 表示无法询问用户（后台运行），危险工具将被拒绝。 */
   private volatile DangerousToolConfirmer confirmer;
 
+  public interface ExecutionConfirmer {
+    boolean confirm(com.tom.rv2ide.ai.tool.ControlledShellBackend.Approval request);
+  }
+
+  public interface SingleUseConfirmer {
+    boolean confirm(String conversationId, String message,
+        com.tom.rv2ide.ai.tool.ToolContext.CancellationSignal cancellation);
+  }
+
+  private volatile SingleUseConfirmer singleUseConfirmer;
+
+  public void setSingleUseConfirmer(SingleUseConfirmer confirmer) {
+    singleUseConfirmer = confirmer;
+  }
+
+  @Override
+  public boolean confirmExecutionRecovery(String conversationId, String warning,
+      com.tom.rv2ide.ai.tool.ToolContext.CancellationSignal cancellation) {
+    synchronized (confirmationLock) {
+      SingleUseConfirmer c = singleUseConfirmer;
+      return c != null && !cancellation.isCancelled()
+          && c.confirm(conversationId, warning, cancellation) && !cancellation.isCancelled();
+    }
+  }
+
+  private volatile ExecutionConfirmer executionConfirmer;
+
+  public void setExecutionConfirmer(ExecutionConfirmer confirmer) {
+    executionConfirmer = confirmer;
+  }
+
+  @Override
+  public boolean confirmExecution(com.tom.rv2ide.ai.tool.ControlledShellBackend.Approval request) {
+    synchronized (confirmationLock) {
+      ExecutionConfirmer c = executionConfirmer;
+      return !request.isCancelled() && c != null && c.confirm(request) && !request.isCancelled();
+    }
+  }
+
   /** 提问闸门；null 表示无法询问用户，提问将返回 null。 */
   private volatile QuestionAsker asker;
 
@@ -135,10 +174,61 @@ public final class AgentToolSettings implements ToolSettingsPort {
   private final Object confirmationLock = new Object();
 
   private final SharedPreferences prefs;
+  private final Context appContext;
 
   public AgentToolSettings(Context context) {
-    this.prefs = context.getApplicationContext()
-        .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+    this.appContext = context.getApplicationContext();
+    this.prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+  }
+
+  @Override
+  public boolean isUserApplication(String packageName) {
+    if (packageName == null || packageName.equals(appContext.getPackageName())
+        || packageName.equals("android") || packageName.startsWith("com.android.")
+        || packageName.startsWith("android.")) return false;
+    try {
+      android.content.pm.ApplicationInfo info = appContext.getPackageManager().getApplicationInfo(packageName, 0);
+      return info.uid >= 10000 && (info.flags & (android.content.pm.ApplicationInfo.FLAG_SYSTEM
+          | android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) == 0;
+    } catch (android.content.pm.PackageManager.NameNotFoundException | RuntimeException e) {
+      return false;
+    }
+  }
+
+  @Override
+  public boolean isInstallableUserApk(String path) {
+    try {
+      android.content.pm.PackageManager pm = appContext.getPackageManager();
+      android.content.pm.PackageInfo archive = pm.getPackageArchiveInfo(path, 0);
+      if (archive == null || archive.packageName == null) return false;
+      String name = archive.packageName;
+      if (!name.matches("[A-Za-z][A-Za-z0-9_]*(?:\\.[A-Za-z0-9_]+)+")
+          || name.equals(appContext.getPackageName()) || name.startsWith("com.android.")
+          || name.startsWith("com.google.android.") || name.startsWith("android.")) return false;
+      try {
+        pm.getApplicationInfo(name, 0);
+        return isUserApplication(name);
+      } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+        return true;
+      }
+    } catch (RuntimeException e) {
+      return false;
+    }
+  }
+
+  @Override
+  public boolean isDeviceArtifactPath(String path) {
+    java.io.File base = appContext.getExternalFilesDir(null);
+    if (base == null || path == null) return false;
+    try {
+      java.io.File file = new java.io.File(path);
+      java.io.File phone = new java.io.File(base, "phone").getCanonicalFile();
+      return file.isAbsolute() && !java.nio.file.Files.isSymbolicLink(file.toPath())
+          && phone.equals(file.getCanonicalFile().getParentFile())
+          && file.getName().matches("(?:acs_ui_dump_[0-9]+_[0-9]+\\.xml|screen_[0-9]+\\.png)");
+    } catch (java.io.IOException | RuntimeException e) {
+      return false;
+    }
   }
 
   public void setDangerousToolConfirmer(DangerousToolConfirmer confirmer) {
@@ -318,13 +408,19 @@ public final class AgentToolSettings implements ToolSettingsPort {
   @Override
   public boolean confirmSensitiveTool(
       String conversationId, String toolName, String arguments) {
+    return confirmSensitiveTool(conversationId, toolName, arguments, () -> false);
+  }
+
+  @Override
+  public boolean confirmSensitiveTool(String conversationId, String toolName, String arguments,
+      com.tom.rv2ide.ai.tool.ToolContext.CancellationSignal cancellation) {
     synchronized (confirmationLock) {
-      DangerousToolConfirmer c = confirmer;
-      if (c == null) {
-        // 没有 UI 可问（后台运行）→ 拒绝。敏感档尤其不能因「无法询问」而放行。
-        return false;
-      }
-      return c.confirm(toolName, arguments);
+      SingleUseConfirmer c = singleUseConfirmer;
+      if (arguments != null && arguments.length() > (1 << 20)) return false;
+      String message = "敏感操作仅允许本次执行，不保存授权。\n工具：" + toolName + "\n\n"
+          + com.tom.rv2ide.ai.tool.api.ErrorLogRedactor.redact(arguments == null ? "{}" : arguments);
+      return c != null && !cancellation.isCancelled()
+          && c.confirm(conversationId, message, cancellation) && !cancellation.isCancelled();
     }
   }
 

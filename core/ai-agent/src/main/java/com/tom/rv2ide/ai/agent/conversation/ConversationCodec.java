@@ -143,6 +143,10 @@ public final class ConversationCodec {
             json.optString(ToolResultEntry.FIELD_IMAGE_REF, ""),
             imageDir,
             readStringArray(json.optJSONArray(ToolResultEntry.FIELD_STEPS)));
+      case TOOL_EXECUTION:
+        return new ToolExecutionEntry(uuid, parentUuid,
+            com.tom.rv2ide.ai.tool.ToolExecutionAuditPort.Event.fromJson(
+                json.getJSONObject(ToolExecutionEntry.FIELD_EVENT)));
       case CUSTOM_TITLE:
       case AI_TITLE:
         return new TitleEntry(

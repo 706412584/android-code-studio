@@ -229,6 +229,19 @@ public final class ShizukuShellBackend implements ShellBackend {
   }
 
   @Override
+  public ShellBackend.Identity identity() {
+    try {
+      if (!isAvailable()) return new ShellBackend.Identity(-1, "");
+      IBinder binder = Shizuku.getBinder();
+      int uid = Shizuku.getUid();
+      return binder != null && binder == Shizuku.getBinder()
+          ? new ShellBackend.Identity(uid, binder) : new ShellBackend.Identity(-1, "");
+    } catch (RuntimeException e) {
+      return new ShellBackend.Identity(-1, "");
+    }
+  }
+
+  @Override
   public ShellRequest.ShellResult execute(
       ShellRequest request, ShellRequest.ShellOutputSink sink) {
     if (request == null || request.getCommand().trim().isEmpty()) {
@@ -254,6 +267,10 @@ public final class ShizukuShellBackend implements ShellBackend {
       String[] env = null;
       String cwd = request.getCwd().isEmpty() ? null : request.getCwd();
 
+      if (!request.matchesIdentity(new ShellBackend.Identity(Shizuku.getUid(), binder))
+          || request.isCancellationRequested()) {
+        return ShellRequest.ShellResult.error("批准后身份已变化或执行已取消，未创建进程。");
+      }
       process = service.newProcess(command, env, cwd);
       if (process == null) {
         return ShellRequest.ShellResult.error("Shizuku 未能创建进程。");

@@ -387,14 +387,14 @@ public class ConversationPersistingListenerTest {
             ToolResult.withImage("file_read", "第二张", "image/jpeg", "REJT")
                 .withCall(call2.getId(), call2.getName())));
 
-    // defer 入队期间：assistant 与 tool_result 都不该提前落盘
+    // 不等待 attempt 结束：进程此刻退出也必须能恢复已经执行的工具事实。
     assertEquals(
-        "defer 入队期间不该有 assistant 落盘",
-        0,
+        "带工具的 assistant 必须在执行前落盘",
+        2,
         entries(id).stream().filter(e -> e instanceof AssistantMessageEntry).count());
     assertEquals(
-        "defer 入队期间不该有 tool_result 落盘",
-        0,
+        "工具结果必须完成即落盘",
+        2,
         entries(id).stream().filter(e -> e instanceof ToolResultEntry).count());
 
     // attempt 收尾：非拒绝 → 全部按事件顺序落盘（带 toolCalls + 图片）
@@ -457,9 +457,9 @@ public class ConversationPersistingListenerTest {
     assertEquals("fold 后两张图片都应水合", 2, toolImages);
   }
 
-  /** 被拒的 attempt：整批入队轮次被丢弃，不落盘。 */
+  /** 拒绝判定不能抹去带工具的执行事实。 */
   @Test
-  public void refusedAttemptIsDiscarded() throws IOException {
+  public void refusedAttemptPreservesToolCalls() throws IOException {
     String id = newConversation();
     ConversationPersistingListener l = listener(id, "问题");
     l.setDeferAssistantPersistence(true);
@@ -470,12 +470,36 @@ public class ConversationPersistingListenerTest {
     l.onAttemptFinished(true);
 
     assertEquals(
-        "被拒的轮次不应落盘（拒绝原文不进模型上下文）",
-        0,
+        "带工具的轮次必须留痕，即便最终回复被判定拒绝",
+        1,
         entries(id).stream().filter(e -> e instanceof AssistantMessageEntry).count());
   }
 
-  /** 第一次被拒、第二次成功：第一次的轮次被丢弃，第二次的轮次保留。 */
+  @Test
+  public void durableWriteFailureStopsBeforeForwardingToolTurn() throws Exception {
+    String id = newConversation();
+    ConversationStore real = store();
+    ConversationStore failing = (ConversationStore) java.lang.reflect.Proxy.newProxyInstance(
+        ConversationStore.class.getClassLoader(), new Class<?>[] {ConversationStore.class},
+        (proxy, method, args) -> {
+          if (method.getName().equals("appendDurable")) throw new IOException("disk full");
+          return method.invoke(real, args);
+        });
+    List<AgentEvent> delivered = new ArrayList<>();
+    ConversationPersistingListener l = new ConversationPersistingListener(
+        id, "测试", delivered::add, null, failing, new Object());
+    l.setDeferAssistantPersistence(true);
+    org.junit.Assert.assertThrows(com.tom.rv2ide.ai.tool.ToolExecutionScope.AuditFailure.class,
+        () -> l.onEvent(AgentEvent.turnFinished("执行前",
+            Collections.singletonList(new ToolCall("c", "shell_execute", "{}")))));
+    assertTrue(delivered.isEmpty());
+    org.junit.Assert.assertThrows(com.tom.rv2ide.ai.tool.ToolExecutionScope.AuditFailure.class,
+        () -> l.onEvent(AgentEvent.toolFinished(new ToolCall("c", "shell_execute", "{}"),
+            ToolResult.of("c", "shell_execute", "已执行", false))));
+    assertTrue(delivered.isEmpty());
+  }
+
+  /** 被拒文本保留供用户回看，但不泄漏到下一次模型上下文。 */
   @Test
   public void refusedAttemptDoesNotLeakIntoNextAttempt() throws IOException {
     String id = newConversation();
@@ -484,7 +508,7 @@ public class ConversationPersistingListenerTest {
 
     l.onEvent(
         AgentEvent.turnFinished(
-            "第一次被拒", java.util.Collections.singletonList(new ToolCall("c1", "file_read", "{}"))));
+            "第一次被拒", java.util.Collections.emptyList()));
     l.onAttemptFinished(true);
 
     l.onEvent(
@@ -498,7 +522,10 @@ public class ConversationPersistingListenerTest {
         assistants.add((AssistantMessageEntry) e);
       }
     }
-    assertEquals("只有第二次的轮次落盘", 1, assistants.size());
-    assertEquals("第二次成功", assistants.get(0).getContent());
+    assertEquals("两次回复均可回看", 2, assistants.size());
+    assertTrue(assistants.get(0).isRefused());
+    assertEquals("第二次成功", assistants.get(1).getContent());
+    assertTrue(ConversationHistory.fold(store().read(id)).stream()
+        .noneMatch(message -> message.getContent().contains("第一次被拒")));
   }
 }

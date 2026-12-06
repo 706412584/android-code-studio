@@ -1172,6 +1172,12 @@ public final class AgentOrchestrator {
     }
     synchronized (activeCancellations) {
       if (isRunning(conversationId)) return;
+      try {
+        if (!ConversationHistory.pendingExecutionRecovery(conversationStore.read(conversationId)).isEmpty()) return;
+      } catch (IOException | RuntimeException e) {
+        // 无法核实旧执行时保留队列，不静默续跑。
+        return;
+      }
       java.util.ArrayDeque<QueuedRequest> queue = queuedRequests.get(conversationId);
       if (queue == null) return;
       final QueuedRequest next = queue.pollFirst();
@@ -2527,7 +2533,7 @@ public final class AgentOrchestrator {
         new com.tom.rv2ide.ssh.SshShellBackend(
             () -> com.tom.rv2ide.ssh.SshComponents.sessions()));
     registry.setActiveId(settings.getShellBackendId());
-    return registry;
+    return registry.forCall(null);
   }
 
   /**
@@ -2927,6 +2933,32 @@ public final class AgentOrchestrator {
       return new AgentRunResult(
           "该会话绑定的项目目录已不存在：" + sessionCwd + "。请恢复目录，或点击顶部项目入口重新选择。", 0, 0, true);
     }
+    List<ConversationLog.EntryLocation> entries;
+    try {
+      entries = conversationStore.read(conversationId);
+      String warning = ConversationHistory.pendingExecutionRecovery(entries);
+      if (!warning.isEmpty()) {
+        ModelCancellationToken recoveryToken = activeCancellations.get(conversationId);
+        if (!userAuthored || recoveryToken == null || !settings.confirmExecutionRecovery(
+            conversationId, warning + "\n\n允许一次仅表示继续本次请求，后续命令仍须单独审批。",
+            recoveryToken::isCancelled)) {
+          return new AgentRunResult(warning, 0, 0, true);
+        }
+        synchronized (deliveryLock) {
+          for (String executionId : ConversationHistory.pendingExecutionIds(entries)) {
+            conversationStore.appendDurable(conversationId,
+                com.tom.rv2ide.ai.agent.conversation.ToolExecutionEntry.create(
+                    new com.tom.rv2ide.ai.tool.ToolExecutionAuditPort.Event(
+                        executionId, "", conversationId, "",
+                        com.tom.rv2ide.ai.tool.ToolExecutionScope.processInstanceId(), "", "execution_recovery",
+                        System.currentTimeMillis(), com.tom.rv2ide.ai.tool.ToolExecutionAuditPort.Stage.RECOVERY_ACKNOWLEDGED,
+                        new org.json.JSONObject())));
+          }
+        }
+      }
+    } catch (IOException | RuntimeException e) {
+      return new AgentRunResult("无法可靠读取或保存执行恢复记录，已停止；未启动后续工具。", 0, 0, true);
+    }
     // 只重置**本会话**的危险工具运行内授权：并发会话各有各的桶，
     // 全局清理会让别的会话已批准的规则丢失、重复弹窗。
     settings.beginRun(conversationId);
@@ -3103,6 +3135,13 @@ public final class AgentOrchestrator {
     ToolContext toolContext =
         ToolContext.builder()
             .projectBinding(projectBinding)
+            .executionScope(com.tom.rv2ide.ai.tool.ToolExecutionScope.forRun(conversationId,
+                event -> {
+                  synchronized (deliveryLock) {
+                    conversationStore.appendDurable(conversationId,
+                        com.tom.rv2ide.ai.agent.conversation.ToolExecutionEntry.create(event));
+                  }
+                }, runToken::isCancelled))
             // 编辑器当前打开的项目：构建类工具（gradle_build/build_variant/test_coverage）
             // 走全局构建服务、只服务于它。会话绑定别的项目时由工具层守卫拦截
             //（见 ToolContext.getProjectMismatchReason），而不是静默构建错误的项目。
@@ -3174,7 +3213,6 @@ public final class AgentOrchestrator {
             .cancellation(runToken::isCancelled)
             .build();
 
-    List<ConversationLog.EntryLocation> entries = loadEntries(conversationId);
     List<ModelMessage> history =
         entries.isEmpty() ? new ArrayList<>() : ConversationHistory.fold(entries);
 
@@ -3273,6 +3311,7 @@ public final class AgentOrchestrator {
     // 这一步在循环之外，因为压缩结果需要持久化，而循环不接触存储。
     maybeCompact(persistingListener, entries, history, config, overhead);
 
+    toolContext.getExecutionScope().startRun();
     try {
       // 拒绝恢复:首跑正常完成则直接返回;模型拒绝执行时**原地重发**(同参数再请求
       // 一次,翻盘靠系统提示词与采样随机性,工具层不做策略升级)。每次尝试重建会话
@@ -3356,6 +3395,7 @@ public final class AgentOrchestrator {
       persistingListener.resetDeferAssistantPersistence();
       return runResult;
     } finally {
+      toolContext.getExecutionScope().finishRun();
       // 丢弃本会话的运行内危险工具授权记忆（「本次运行内允许」随运行结束失效），
       // 避免条目随会话数累积。
       settings.clearRunApprovedRules(conversationId);

@@ -182,6 +182,13 @@ public final class ToolContext {
   /** 跨会话/跨子代理发消息端口；未注入时为 null（send_message 明确报「未接入」）。 */
   private final SessionMessagePort sessionMessage;
   private final ProjectBindingPort projectBinding;
+  private final ToolExecutionScope executionScope;
+
+  public ToolExecutionScope getExecutionScope() { return executionScope; }
+
+  public ToolContext withExecutionScope(ToolExecutionScope scope) {
+    return copyBuilder().executionScope(scope).build();
+  }
 
   private ToolContext(Builder builder) {
     this.homePath = builder.homePath == null ? "" : builder.homePath;
@@ -219,6 +226,7 @@ public final class ToolContext {
     this.u2Proxy = builder.u2Proxy;
     this.sessionMessage = builder.sessionMessage;
     this.projectBinding = builder.projectBinding;
+    this.executionScope = builder.executionScope;
   }
 
   public String getHomePath() {
@@ -379,7 +387,7 @@ public final class ToolContext {
 
   /** 本次运行的取消信号；未注入时为 null（长操作据此判断是否应终止）。 */
   public CancellationSignal getCancellation() {
-    return cancellation;
+    return executionScope == null ? cancellation : executionScope;
   }
 
   /** 编辑器会话端口；未注入时为 null（编辑器工具报「未接入」）。 */
@@ -434,12 +442,16 @@ public final class ToolContext {
    * 能关联回正确的调用，而调用方传入的其它字段（工作区、权限设置等）保持不变。
    */
   public ToolContext withToolCallId(String newToolCallId) {
+    return copyBuilder().toolCallId(newToolCallId).build();
+  }
+
+  private Builder copyBuilder() {
     return builder()
         .homePath(this.homePath)
         .openProjectPath(this.openProjectPath)
         .extraWriteRoots(this.extraWriteRoots)
         .bypassPathProtection(this.bypassPathProtection)
-        .toolCallId(newToolCallId)
+        .toolCallId(this.toolCallId)
         .conversationId(this.conversationId)
         .readableConversationIds(this.readableConversationIds)
         .progressListener(this.progressListener)
@@ -465,7 +477,7 @@ public final class ToolContext {
         .u2Proxy(this.u2Proxy)
         .sessionMessage(this.sessionMessage)
         .projectBinding(this.projectBinding)
-        .build();
+        .executionScope(this.executionScope);
   }
 
   /**
@@ -476,38 +488,7 @@ public final class ToolContext {
    * 的会话信息）。其它字段原样保留。
    */
   public ToolContext withProgressListener(ProgressListener newProgressListener) {
-    return builder()
-        .homePath(this.homePath)
-        .openProjectPath(this.openProjectPath)
-        .extraWriteRoots(this.extraWriteRoots)
-        .bypassPathProtection(this.bypassPathProtection)
-        .toolCallId(this.toolCallId)
-        .conversationId(this.conversationId)
-        .readableConversationIds(this.readableConversationIds)
-        .progressListener(newProgressListener)
-        .settings(this.settings)
-        .imageDataProvider(this.imageDataProvider)
-        .imageGeneration(this.imageGeneration)
-        .videoGeneration(this.videoGeneration)
-        .diagnostics(this.diagnostics)
-        .ideLog(this.ideLog)
-        .lspNavigation(this.lspNavigation)
-        .codeFormat(this.codeFormat)
-        .backgroundShell(this.backgroundShell)
-        .documentSync(this.documentSync)
-        .terminal(this.terminal)
-        .cancellation(this.cancellation)
-        .editorSession(this.editorSession)
-        .codeActions(this.codeActions)
-        .buildVariant(this.buildVariant)
-        .signing(this.signing)
-        .workspaceSymbol(this.workspaceSymbol)
-        .imageProcessing(this.imageProcessing)
-        .ocr(this.ocr)
-        .u2Proxy(this.u2Proxy)
-        .sessionMessage(this.sessionMessage)
-        .projectBinding(this.projectBinding)
-        .build();
+    return copyBuilder().progressListener(newProgressListener).build();
   }
 
   /** 报告工具执行进度。无监听者时静默忽略。 */
@@ -572,6 +553,12 @@ public final class ToolContext {
     private U2ProxyPort u2Proxy;
     private SessionMessagePort sessionMessage;
     private ProjectBindingPort projectBinding;
+    private ToolExecutionScope executionScope;
+
+    public Builder executionScope(ToolExecutionScope value) {
+      this.executionScope = value;
+      return this;
+    }
 
     public Builder projectBinding(ProjectBindingPort value) {
       this.projectBinding = value;

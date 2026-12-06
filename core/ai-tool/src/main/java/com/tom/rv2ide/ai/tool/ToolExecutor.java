@@ -71,6 +71,24 @@ public final class ToolExecutor {
   }
 
   private ToolResult execute(ToolCall toolCall, ToolContext context, boolean confirmed) {
+    ToolExecutionScope scope = context == null ? null : context.getExecutionScope();
+    if (scope != null && toolCall != null) {
+      scope = scope.child(toolCall.getId(), ToolRegistry.canonicalName(toolCall.getName()));
+      context = context.withExecutionScope(scope);
+      try {
+        scope.requireActive();
+        scope.record(ToolExecutionAuditPort.Stage.REQUESTED, new JSONObject()
+            .put("arguments", toolCall.getArguments()).put("cwd", context.getHomePath())
+            .put("fingerprint", ToolExecutionScope.fingerprint(toolCall.getArguments())));
+        ToolResult result = executeTool(toolCall, context, confirmed);
+        scope.record(scope.wasDispatched() ? ToolExecutionAuditPort.Stage.FINISHED
+                : ToolExecutionAuditPort.Stage.DENIED,
+            new JSONObject().put("content", result.getContent()).put("error", result.isError()));
+        return result;
+      } catch (ToolExecutionScope.AuditFailure | java.util.concurrent.CancellationException e) {
+        return ToolResult.of(toolCall.getId(), toolCall.getName(), e.getMessage(), true);
+      }
+    }
     ToolResult result = executeTool(toolCall, context, confirmed);
     if (result.isError()) {
       ErrorLog.record(
@@ -156,14 +174,20 @@ public final class ToolExecutor {
           callId, toolName, "参数解析失败: " + ExceptionUtils.describeException(e), true);
     }
 
+    if (com.tom.rv2ide.ai.tool.api.ToolNames.FRIDA_HOOK.equals(toolName)) {
+      return ToolResult.of(callId, toolName, "动态注入可能影响系统核心进程，AI 路径禁止执行 Frida。", true);
+    }
+
     // 敏感档（如影子屏 label 命中「确认支付」）：逐次确认、不可记忆。**不受 AUTO 模式豁免**
     // ——用户选 AUTO 是为了少弹窗，不是为了让模型静默按下支付按钮。跳过一切规则/全局放行
     // 捷径，直接询问；答复不写入任何记忆——见 confirmSensitiveTool。
-    if (!confirmed && tool.needsConfirmation() && tool.isSensitiveCall(input)) {
+    if (!confirmed && tool.isSensitiveCall(input)) {
       ToolSettingsPort callSettings =
           context == null ? ToolSettingsPort.defaults() : context.getSettings();
       String conversationId = context == null ? "" : context.getConversationId();
-      if (!callSettings.confirmSensitiveTool(conversationId, toolName, toolCall.getArguments())) {
+      ToolContext.CancellationSignal cancellation = effectiveContext.getCancellation();
+      if (!callSettings.confirmSensitiveTool(conversationId, toolName, toolCall.getArguments(),
+          cancellation == null ? () -> false : cancellation)) {
         return ToolResult.of(
             callId, toolName, "用户拒绝执行敏感操作 " + toolName + "（或未确认）。", true);
       }
@@ -186,12 +210,20 @@ public final class ToolExecutor {
             ? ToolContext.builder().homePath("").build()
             : context.withToolCallId(callId);
 
+    ToolExecutionScope scope = callContext.getExecutionScope();
+    if (scope != null) {
+      scope.requireActive();
+      scope.record(ToolExecutionAuditPort.Stage.APPROVED, new JSONObject());
+      scope.record(ToolExecutionAuditPort.Stage.DISPATCHING, new JSONObject());
+    }
     try {
       ToolResult result =
           diffRecorder != null && diffRecorder.shouldRecordDiff(tool)
               ? diffRecorder.executeWithDiff(tool, input, callContext)
               : tool.execute(input, callContext);
       return result.withCall(callId, toolName);
+    } catch (ToolExecutionScope.AuditFailure e) {
+      throw e;
     } catch (Exception e) {
       ExceptionUtils.restoreInterrupt(e);
       return ToolResult.of(

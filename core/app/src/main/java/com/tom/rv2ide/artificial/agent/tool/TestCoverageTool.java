@@ -167,6 +167,11 @@ public final class TestCoverageTool extends BaseTool {
       }
     }
     String projectPath = context == null ? "" : context.getHomePath();
+    String module = input.optString("module", "").trim();
+    String task = coverageTask(module);
+    if (!GradleBuildTool.confirmBuild(context, new String[] {task})) {
+      return error("覆盖率任务未获单次执行批准，未启动。");
+    }
     BuildService service =
         buildServiceProvider == null ? null : buildServiceProvider.get(projectPath);
     if (service == null) {
@@ -194,8 +199,6 @@ public final class TestCoverageTool extends BaseTool {
       return error("拿不到项目根目录，无法定位覆盖率报告。请确认已打开项目。");
     }
 
-    String module = input.optString("module", "").trim();
-    String task = coverageTask(module);
     List<String> tasks = Collections.singletonList(task);
 
     long timeout = (long) input.optDouble("timeoutMs", DEFAULT_TIMEOUT_MS);
@@ -435,6 +438,7 @@ public final class TestCoverageTool extends BaseTool {
       BuildService service, List<String> tasks, long timeout, ToolContext context)
       throws InterruptedException {
     java.util.concurrent.CompletableFuture<TaskExecutionResult> future;
+    GradleBuildTool.beforeBuildDispatch(context, tasks.toArray(new String[0]));
     future = service.executeTasks(tasks.toArray(new String[0]));
 
     ToolContext.CancellationSignal cancel = context == null ? null : context.getCancellation();

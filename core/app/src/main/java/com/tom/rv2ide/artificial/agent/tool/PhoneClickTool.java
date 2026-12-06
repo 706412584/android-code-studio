@@ -105,6 +105,7 @@ public final class PhoneClickTool extends BaseTool {
 
   @Override
   public ToolResult execute(JSONObject input, ToolContext context) {
+    ShellBackendRegistry registry = this.registry.forContext(context);
     if (!input.has("x") || !input.has("y")) {
       return error("必须提供 x 与 y 坐标（物理像素）。");
     }

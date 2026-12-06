@@ -280,7 +280,7 @@ public final class ApkArscEditTool extends BaseTool {
       String keyPass,
       String home,
       ToolContext context) {
-    ShellBackendRegistry.Resolution resolution = registry.resolveActive();
+    ShellBackendRegistry.Resolution resolution = registry.forContext(context).resolveActive();
     if (!resolution.isUsable()) {
       unsigned.delete();
       return error("没有可用的 shell 后端，无法重签名。可在设置里启用 Termux 或 Shizuku，或不传 keystore 输出未签名副本。");
