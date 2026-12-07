@@ -83,6 +83,16 @@ internal object BackgroundBuildManager {
       return null
     }
 
+    // 跨平台工程预检：缺 SDK/依赖/hermesc 时不再拉起 tooling JVM，
+    // 让调用方（gradle_build 工具）把可操作的指引报给模型。
+    try {
+      CrossPlatformBuildEnvironment.check(
+          com.tom.rv2ide.tooling.api.CrossPlatformProject.resolve(root))
+    } catch (e: IllegalStateException) {
+      log.warn("Background build preflight failed for {}: {}", path, e.message)
+      return null
+    }
+
     val service = bindBuildService(context) ?: return null
     val connection = service.createBackgroundConnection(path) ?: return null
 
@@ -95,7 +105,8 @@ internal object BackgroundBuildManager {
       return null
     }
 
-    // 初始化项目：只做 sync，绝不触发编辑器事件。
+    // 初始化项目：只做 sync，绝不触发编辑器事件。Flutter 工程的 Gradle 根在
+    // android/ 子目录，由 ToolingConnection.initializeProject 内部重定向。
     val params =
         InitializeProjectParams(
             root.absolutePath,

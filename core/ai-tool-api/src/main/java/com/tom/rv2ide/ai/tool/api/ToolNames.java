@@ -507,6 +507,15 @@ public final class ToolNames {
      */
     public static final String MCU_STM32 = "mcu_stm32";
 
+    /**
+     * 安装构建环境工具链（hermesc / Flutter SDK / node 等）。
+     *
+     * <p>与手动入口「构建环境 → 工具链」同一批安装器（Gitee 镜像 + sha256 校验），
+     * 让 AI 在构建预检报缺时能就地补全依赖，而不是让用户自己去设置页。
+     * 下载会改变设备状态（约 2MB～1.3GB），默认需要用户确认。
+     */
+    public static final String INSTALL_BUILD_TOOL = "install_build_tool";
+
     private static final String CUSTOM_AGENT_PREFIX = "agentx_";
     private static final String CUSTOM_MCP_PREFIX = "mcpx_";
 

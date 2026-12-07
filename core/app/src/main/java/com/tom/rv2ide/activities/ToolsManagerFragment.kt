@@ -100,8 +100,50 @@ class ToolsManagerFragment : Fragment() {
       withContext(Dispatchers.IO) { FlutterMirror.install(log::append) }
     } }
 
+    container.addEnvironmentDivider()
+
+    // 检测当前打开工程（或缓存里最近工程）实际使用的 RN 版本，没有 RN 工程时
+    // 展示受支持的默认版本。RN release 构建没有 arm64 hermesc 必挂，这里是
+    // 「缺少环境 → 指引下载」闭环的入口之一。
+    val rnVersion = currentReactNativeVersion()
+    addToolRow(
+        container,
+        title = getString(R.string.tools_hermes_title),
+        meta = getString(R.string.tools_hermes_meta),
+        installed = com.tom.rv2ide.utils.HermesMirror.isInstalled(rnVersion),
+        unavailable = !com.tom.rv2ide.utils.HermesMirror.isAvailable(),
+    ) { confirmInstall(R.string.tools_hermes_title, R.string.tools_hermes_confirm,
+        R.string.tools_installing, R.string.tools_install_ok, R.string.tools_install_failed) { log ->
+      withContext(Dispatchers.IO) { com.tom.rv2ide.utils.HermesMirror.install(rnVersion, log::append) }
+    } }
+
     container.addEnvironmentHint(R.string.tools_install_hint)
   }
+
+  /**
+   * 当前工程使用的 RN 版本（读 node_modules/react-native/package.json）。
+   *
+   * 没有打开的 RN 工程时回落到 HermesMirror 分发表的默认版本（第一个 key），
+   * 让用户在拿到 RN 工程前也能预装工具链。
+   */
+  private fun currentReactNativeVersion(): String {
+    return try {
+      val projectDir = com.tom.rv2ide.projects.internal.ProjectManagerImpl
+          .getInstance().projectDirPath
+      val manifest = projectDir?.let { java.io.File(it, "node_modules/react-native/package.json") }
+      if (manifest != null && manifest.isFile) {
+        com.google.gson.JsonParser.parseReader(manifest.reader()).asJsonObject
+            .get("version")?.takeIf { it.isJsonPrimitive }?.asString
+            ?.takeIf { com.tom.rv2ide.utils.HermesMirror.isSupported(it) }
+            ?: fallbackReactNativeVersion()
+      } else fallbackReactNativeVersion()
+    } catch (_: Exception) {
+      fallbackReactNativeVersion()
+    }
+  }
+
+  private fun fallbackReactNativeVersion(): String =
+      com.tom.rv2ide.utils.HermesMirror.defaultReactNativeVersion()
 
   /** 复用版本行布局：图标 + 标题 + 描述 + 右侧动作按钮。 */
   private fun addToolRow(

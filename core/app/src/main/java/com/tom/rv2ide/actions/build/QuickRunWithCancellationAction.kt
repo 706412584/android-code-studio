@@ -218,6 +218,24 @@ class QuickRunWithCancellationAction(context: Context, override val order: Int) 
           // 整个构建链都必须兜住异常：未捕获异常会走到线程的默认 handler，直接 FATAL 杀进程。
           // 之前只包了 executeTasks，saveAllResult() / handleResult() 抛异常同样致命。
           try {
+            // 跨平台工程预检：缺 arm64 hermesc / Flutter SDK 时弹窗就地安装、
+            // 装完自动重试构建（不再让用户跑去「构建环境 → 工具链」）；
+            // 其余预检失败（缺 node_modules、wrapper 等）仍走 toast 提示。
+            try {
+              com.tom.rv2ide.services.builder.CrossPlatformBuildEnvironment
+                  .checkProject(activity)
+            } catch (e: IllegalStateException) {
+              val handled = com.tom.rv2ide.services.builder.MissingToolDialog
+                  .showOrFallback(activity, e) {
+                    // 安装完成：重新走整条构建链（重新选模块/变体，保持行为一致）。
+                    if (!activity.isFinishing && !activity.isDestroyed) {
+                      activity.runOnUiThread { quickRun(data) }
+                    }
+                  }
+              if (!handled) return@launch  // toast 已由 checkProject 弹出
+              return@launch  // 弹窗已接手（安装或说明），本次构建中止
+            }
+
             activity.saveAllResult()
 
             val result = withContext(Dispatchers.IO) { buildService.executeTasks(taskName).get() }
@@ -230,6 +248,9 @@ class QuickRunWithCancellationAction(context: Context, override val order: Int) 
             }
 
             handleResult(data, result, module, variant)
+            // RN debug：安装前确保 Metro 在跑（debug APK 不内嵌 JS，启动时从
+            // 127.0.0.1:8081 加载）。release 变体内嵌 Hermes 字节码，不需要。
+            maybeStartMetro(variant)
           } catch (e: Throwable) {
             // lifecycleScope 被取消（编辑器销毁）时照常向上传播，不要当成构建失败弹提示。
             coroutineContext.ensureActive()
@@ -245,6 +266,27 @@ class QuickRunWithCancellationAction(context: Context, override val order: Int) 
             log.error("Failed to run '{}'", taskName, error)
           }
         }
+  }
+
+  /**
+   * RN 工程 + debug 变体时拉起 Metro dev server。
+   *
+   * 只在 RN 工程生效（原生/Flutter 工程没有 Metro 概念）；失败不阻断安装——
+   * release 产物或已手动起过 Metro 时用户照常能装能跑，缺 Metro 只影响
+   * debug 冷启动加载 JS，提示即可。
+   */
+  private fun maybeStartMetro(variant: BasicAndroidVariantMetadata) {
+    val projectDir = try {
+      com.tom.rv2ide.projects.internal.ProjectManagerImpl.getInstance().projectDirPath
+    } catch (e: Exception) { null } ?: return
+    val kind = com.tom.rv2ide.tooling.api.CrossPlatformProject
+        .resolve(java.io.File(projectDir)).kind
+    if (kind != com.tom.rv2ide.tooling.api.CrossPlatformProject.Kind.REACT_NATIVE) return
+    if (!variant.name.contains("debug", ignoreCase = true)) return
+    val failure = com.tom.rv2ide.services.builder.MetroServer.ensureRunning(projectDir)
+    if (failure != null) {
+      log.warn("Metro 未启动: {}", failure)
+    }
   }
 
   private fun cancelBuild(): Boolean {
@@ -291,24 +333,40 @@ class QuickRunWithCancellationAction(context: Context, override val order: Int) 
 
     val main = variant.mainArtifact
     val outputListingFile = main.assembleTaskOutputListingFile
-    if (outputListingFile == null) {
-      log.error("No output listing file provided with project model")
-      return
+    var apkFile: File? = null
+    if (outputListingFile != null) {
+      log.trace("Parsing metadata")
+      apkFile = ApkMetadata.findApkFile(outputListingFile)
     }
 
-    log.trace("Parsing metadata")
-    val apkFile = ApkMetadata.findApkFile(outputListingFile)
+    // Flutter 工程：`android/build.gradle.kts` 把 buildDirectory 重定向到工程根的
+    // build/，变体模型里的 listing 路径仍指向 android/ 下的旧位置——按工程根
+    // 扫描产物（与 GradleBuildTool.ApkLocator 同一策略）。
+    if (apkFile == null || !apkFile!!.exists()) {
+      val projectDir = com.tom.rv2ide.projects.internal.ProjectManagerImpl
+          .getInstance().projectDirPath
+      if (projectDir != null &&
+          com.tom.rv2ide.tooling.api.CrossPlatformProject.resolve(File(projectDir)).kind !=
+              com.tom.rv2ide.tooling.api.CrossPlatformProject.Kind.ANDROID) {
+        apkFile = com.tom.rv2ide.artificial.agent.tool.GradleBuildTool.ApkLocator
+            .findApkPath(projectDir)?.let(::File)
+        log.debug("Cross-platform APK fallback scan: {}", apkFile)
+      }
+    }
+
     if (apkFile == null) {
       log.error("No apk file specified in output listing file: {}", outputListingFile)
+      data.getActivity()?.flashError(
+          data.getActivity()!!.getString(R.string.err_apk_not_found))
       return
     }
 
-    if (!apkFile.exists()) {
+    if (!apkFile!!.exists()) {
       log.error("APK file specified in output listing file does not exist! {}", apkFile)
       return
     }
 
-    install(data, apkFile)
+    install(data, apkFile!!)
   }
 
   private fun install(data: ActionData, apk: File) {

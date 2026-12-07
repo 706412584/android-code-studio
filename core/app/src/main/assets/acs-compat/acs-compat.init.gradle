@@ -26,6 +26,54 @@
  * 内置 aapt2 升到支持该参数的版本（≥ build-tools 36）后，第一段可以整段撤掉。
  */
 
+// 只在 ACS 的 Android 宿主环境中启用，不影响导出后的桌面或云端构建。
+def prefix = System.getenv('PREFIX')
+def deviceHost = prefix && new File('/system/bin/linker64').isFile()
+if (deviceHost) gradle.settingsEvaluated { settings ->
+    def gradleRoot = settings.rootDir
+    def languageRoot = new File(gradleRoot, 'package.json').isFile() ||
+            new File(gradleRoot, 'pubspec.yaml').isFile() ? gradleRoot : gradleRoot.parentFile
+    def rnPackage = new File(languageRoot, 'node_modules/react-native/package.json')
+    def isFlutter = new File(languageRoot, 'pubspec.yaml').isFile()
+    def isReactNative = rnPackage.isFile()
+    if (isFlutter || isReactNative) {
+        def nativeView = System.getenv('ACS_NATIVE_NDK_VIEW')
+        def nativeToolchain = System.getenv('ACS_NATIVE_TOOLCHAIN')
+        def cmakeVersion = System.getenv('ACS_NATIVE_CMAKE_VERSION')
+        gradle.beforeProject { p ->
+            p.plugins.withId('com.android.application') {
+                def android = p.extensions.getByName('android')
+                // 早于 RN 插件的 native 配置，保留项目自己的 newArchEnabled。
+                if (nativeView && cmakeVersion) {
+                    android.ndkPath = nativeView
+                    android.externalNativeBuild.cmake.version = cmakeVersion
+                    android.defaultConfig.externalNativeBuild.cmake.arguments.add(
+                            '-DCMAKE_TOOLCHAIN_FILE=' + nativeToolchain)
+                }
+                p.plugins.withId('com.facebook.react') {
+                    def react = p.extensions.getByName('react')
+                    react.nodeExecutableAndArgs.set([new File(prefix, 'bin/node').absolutePath])
+                    def rnVersion = new groovy.json.JsonSlurper().parse(rnPackage).version
+                    def hermesc = new File(prefix, 'opt/react-native/' + rnVersion + '/hermesc')
+                    if (hermesc.canExecute()) {
+                        react.hermesCommand.set(hermesc.absolutePath)
+                    } else {
+                        // 禁止静默回落到 npm 自带的 x86-64 编译器。
+                        p.tasks.configureEach { t ->
+                            if (t.name.startsWith('createBundle') && t.name.endsWith('JsAndAssets')) {
+                                t.doFirst {
+                                    throw new GradleException('缺少 RN ' + rnVersion +
+                                            ' 对应的 arm64 hermesc，请在 ACS 中准备 Hermes 工具链。')
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 gradle.allprojects { p ->
     p.plugins.withId('com.android.base') {
         p.tasks.configureEach { t ->

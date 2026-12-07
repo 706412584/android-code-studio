@@ -22,6 +22,7 @@ import com.tom.rv2ide.plugins.AndroidIDEPlugin
 import com.tom.rv2ide.plugins.conf.configureAndroidModule
 import com.tom.rv2ide.plugins.conf.configureJavaModule
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
+import org.gradle.api.tasks.compile.JavaCompile
 
 plugins {
   id("build-logic.root-project")
@@ -142,6 +143,13 @@ tasks.withType<KotlinCompile>().configureEach {
     jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.fromTarget(BuildConfig.javaVersion.toString()))
     freeCompilerArgs.addAll("-Xstring-concat=inline")
   }
+}
+
+// javac 统一 UTF-8：中文 Windows 控制台是 GBK，kapt 解析含中文注释的源码时
+// 按平台编码读取会把多字节序列错读，产生「不是语句」等伪语法错误
+// （实测：CrossPlatformBuildTest.java 在 GBK 控制台下编不过、CI/Linux 正常）。
+tasks.withType<JavaCompile>().configureEach {
+  options.encoding = "UTF-8"
 }
 }
 

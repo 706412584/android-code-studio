@@ -1836,6 +1836,7 @@ This AI agent is designed to assist you in developing Android applications direc
   <string name="title_choose_application">Choose application</string>
   <string name="msg_output_share_failed">Failed to prepare output for sharing</string>
   <string name="err_selected_variant_not_found">Selected build variant not found</string>
+  <string name="err_apk_not_found">APK not found after build; check build output</string>
   <string name="title_disconnect_log_senders">Disconnect log senders</string>
   <string name="title_begin_long_select">Begin long select</string>
   <string name="idepref_editor_stickScroll_title">Sticky scroll</string>

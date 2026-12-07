@@ -146,6 +146,10 @@
   <string name="tools_hermes_title" translatable="false">Hermes toolchain (RN 0.81)</string>
   <string name="tools_hermes_meta">arm64 hermesc for React Native release builds on device. Required only for RN projects; installs to the Termux prefix (about 2.3 MB).</string>
   <string name="tools_hermes_confirm">Downloads the arm64 hermesc binary (about 2.3 MB) from the Gitee mirror, verifies SHA-256, and installs it for the RN version used by your project. Needs network.</string>
+  <string name="missing_tool_install" translatable="false">Install</string>
+  <string name="missing_tool_installing">Installing %1$s…</string>
+  <string name="missing_tool_installed">%1$s installed</string>
+  <string name="missing_tool_install_failed">Failed to install %1$s. Check your network and try again from Build environment → Tools.</string>
   <string name="tools_installed">Installed</string>
   <string name="tools_installed_badge" translatable="false">READY</string>
   <string name="tools_unavailable_arch">Only available on arm64 devices.</string>

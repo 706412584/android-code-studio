@@ -1781,6 +1781,7 @@
   <string name="title_choose_application">选择应用项</string>
   <string name="msg_output_share_failed">无法准备要分享的输出</string>
   <string name="err_selected_variant_not_found">找不到选定的构建变体</string>
+  <string name="err_apk_not_found">构建后未找到 APK，请查看构建输出</string>
   <string name="title_disconnect_log_senders">断开日志发送器</string>
   <string name="title_begin_long_select">开始长选</string>
   <string name="idepref_editor_stickScroll_title">粘滞滚动</string>

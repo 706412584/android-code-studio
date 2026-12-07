@@ -174,19 +174,11 @@ public final class GradleBuildTool extends BaseTool {
       // 区分两种「不可用」：项目没打开 vs 该项目还没有构建连接。
       // 混为一谈会让模型反复重试同一个调用。
       if (projectPath != null && !projectPath.trim().isEmpty()) {
-        // Flutter 工程：Gradle 根在 android/ 子目录，根目录没有 settings 文件，
-        // Tooling API 建不了连接。这条路径只能走 shell（实测可用配方）。
-        if (isFlutterProject(projectPath)) {
-          return error(
-              "Flutter 工程的 Gradle 根在 android/ 子目录，无法建立 Tooling API 连接。"
-                  + "请改用 shell_execute：先 `flutter pub get`，然后 "
-                  + "`cd android && bash gradlew assembleDebug`。");
-        }
         return error(
             "项目 " + projectPath + " 尚未建立构建连接。"
                 + "请先在 IDE 中打开该项目并等待初始化完成、"
-                + "或在 AI 设置里开启「后台项目构建」，"
-                + "或改用 shell_execute 执行 ./gradlew。");
+                + "或在 AI 设置里开启「后台项目构建」"
+                + "（开启后会为该工程自动创建后台构建连接）。");
       }
       return error("构建服务不可用。请确认已打开一个项目并完成初始化。");
     }
@@ -200,6 +192,19 @@ public final class GradleBuildTool extends BaseTool {
       // 成功记录，产物核验据此放行安装旧 APK（真机实测正是如此）。
       service.recordRejectedBuildAttempt();
       return error("已有构建正在进行，请等待其完成后再试。");
+    }
+
+    // 跨平台工程预检（Flutter/RN）：依赖、SDK、私有目录、arm64 hermesc。
+    // 放在拿许可之前——前置失败不该占住全局唯一的构建闸门。
+    try {
+      com.tom.rv2ide.services.builder.CrossPlatformBuildEnvironment.check(
+          com.tom.rv2ide.tooling.api.CrossPlatformProject.resolve(new File(projectPath)));
+    } catch (com.tom.rv2ide.services.builder.MissingHermesException e) {
+      return error(e.getMessage()
+          + "\n可直接调用 install_build_tool（tool=hermesc, version=" + e.getRnVersion()
+          + "）安装后重试本构建。");
+    } catch (IllegalStateException e) {
+      return error(e.getMessage());
     }
 
     long timeout = (long) input.optDouble("timeoutMs", DEFAULT_TIMEOUT_MS);
@@ -292,13 +297,23 @@ public final class GradleBuildTool extends BaseTool {
     // 会话绑 B、编辑器开 A，它会把 A 的 APK 路径报给模型——真机实测：ProjectB
     // 的 APK 确实被重新构建（01:31），工具却回了 MyBasicActivity 的路径（01:21），
     // 模型据此以为构建打错了项目，还主动向用户报告了这个错误结论。
-    String apkPath = ApkLocator.findApkPath(projectPath);
+    //
+    // Flutter/RN：语言根是项目根，扫描必须从那里开始（Flutter 的产物在根的
+    // build/ 而不是 android/build/——`android/build.gradle.kts` 把 buildDirectory
+    // 重定向到了 `../../build`）。
+    com.tom.rv2ide.tooling.api.CrossPlatformProject project =
+        com.tom.rv2ide.tooling.api.CrossPlatformProject.resolve(new File(projectPath));
+    String scanRoot = project.getKind()
+            == com.tom.rv2ide.tooling.api.CrossPlatformProject.Kind.ANDROID
+        ? projectPath
+        : project.getRoot().getAbsolutePath();
+    String apkPath = ApkLocator.findApkPath(scanRoot);
     if (apkPath != null) {
       sb.append("APK: ").append(apkPath).append('\n');
     } else {
       sb.append("(未能自动定位 APK 路径，可用 install_apk 时手动指定)\n");
     }
-    String applicationId = ApkLocator.findApplicationId(projectPath);
+    String applicationId = ApkLocator.findApplicationId(scanRoot);
     if (applicationId != null) {
       sb.append("applicationId: ").append(applicationId).append('\n');
     }
@@ -390,14 +405,24 @@ public final class GradleBuildTool extends BaseTool {
     return new File(root, "pubspec.yaml").isFile() && new File(root, "android/gradlew").isFile();
   }
 
+  /** 跨平台工程的 APK 输出在 android/ 外层的 build/ 下；Flutter Gradle 根在 android/ 子目录。 */
+  static boolean isCrossPlatformProject(String projectPath) {
+    return com.tom.rv2ide.tooling.api.CrossPlatformProject.resolve(new File(projectPath))
+            .getKind()
+        != com.tom.rv2ide.tooling.api.CrossPlatformProject.Kind.ANDROID;
+  }
+
   /**
    * 从构建产物元数据里解析 APK 路径与 applicationId。
    *
    * <p>AGP 不通过 TaskExecutionResult 返回产物路径，而是把清单写在
    * {@code assembleTaskOutputListingFile} 指向的 JSON 里，因此需要遍历
    * 各 Android 模块的选中变体去定位。
+   *
+   * <p>public：手动构建入口（QuickRun）对 Flutter 工程也用同一套按项目扫描
+   * 的定位逻辑——两条入口必须找到同一个产物，不能各写一套。
    */
-  static final class ApkLocator {
+  public static final class ApkLocator {
 
     private ApkLocator() {}
 
@@ -415,7 +440,7 @@ public final class GradleBuildTool extends BaseTool {
      *
      * <p>扫描失败（目录不存在/无产物）时返回 null，由调用方给出「未能自动定位」。
      */
-    static String findApkPath(String projectPath) {
+    public static String findApkPath(String projectPath) {
       File root = new File(projectPath);
       if (!root.isDirectory()) {
         return null;
@@ -436,9 +461,14 @@ public final class GradleBuildTool extends BaseTool {
           if (child.isDirectory()) {
             String name = child.getName();
             if ("build".equals(name)) {
-              File apk = newestApkUnder(new File(child, "outputs/apk"));
-              if (apk != null && (newest == null || apk.lastModified() > newest.lastModified())) {
-                newest = apk;
+              // AGP 产物在 build/outputs/apk/**；Flutter Gradle 插件在
+              // build/app/outputs/flutter-apk/（buildDirectory 被重定向到工程根后
+              // 就是 <root>/build/app/outputs/flutter-apk/）。两处都扫，取最新。
+              for (String outputsDir : new String[] {"outputs/apk", "app/outputs/flutter-apk"}) {
+                File apk = newestApkUnder(new File(child, outputsDir));
+                if (apk != null && (newest == null || apk.lastModified() > newest.lastModified())) {
+                  newest = apk;
+                }
               }
               continue;
             }

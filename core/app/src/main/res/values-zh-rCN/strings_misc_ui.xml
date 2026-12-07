@@ -154,6 +154,9 @@
   <string name="tools_flutter_confirm">从 Gitee 镜像下载两卷（共 122MB），校验 SHA-256 后解压到 Termux 前缀。需要联网。</string>
   <string name="tools_hermes_meta">React Native release 构建所需的 arm64 hermesc（npm 包只带 x86-64 版）。仅 RN 工程需要；安装到 Termux 前缀，约 2.3MB。</string>
   <string name="tools_hermes_confirm">从 Gitee 镜像下载 arm64 hermesc（约 2.3MB），校验 SHA-256 后按工程使用的 RN 版本安装。需要联网。</string>
+  <string name="missing_tool_installing">正在安装 %1$s…</string>
+  <string name="missing_tool_installed">%1$s 已安装</string>
+  <string name="missing_tool_install_failed">安装 %1$s 失败，请检查网络后重试（也可到构建环境 → Tools 安装）。</string>
   <string name="tools_installed">已安装</string>
   <string name="tools_unavailable_arch">仅 arm64 设备可用。</string>
   <string name="tools_install_confirm">将从 Gitee 镜像下载并安装，需要联网。</string>

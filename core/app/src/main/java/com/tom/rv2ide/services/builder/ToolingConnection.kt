@@ -21,6 +21,7 @@ import com.tom.rv2ide.lookup.Lookup
 import com.tom.rv2ide.projects.builder.BuildOutcome
 import com.tom.rv2ide.projects.builder.BuildService
 import com.tom.rv2ide.projects.builder.BuildOutputBuffer
+import com.tom.rv2ide.tooling.api.CrossPlatformProject
 import com.tom.rv2ide.tooling.api.ForwardingToolingApiClient
 import com.tom.rv2ide.tooling.api.IProject
 import com.tom.rv2ide.tooling.api.IToolingApiClient
@@ -191,7 +192,9 @@ internal class ToolingConnection(
       listener: ToolingServerRunner.OnServerStartListener?,
   ) {
     if (toolingServerRunner?.isStarted != true) {
-      toolingServerRunner = ToolingServerRunner(listener, this).also { it.startAsync(envs) }
+      toolingServerRunner = ToolingServerRunner(listener, this).also {
+        it.startAsync(CrossPlatformBuildEnvironment.apply(projectPath, envs))
+      }
       return
     }
     if (listener != null) {
@@ -358,7 +361,13 @@ internal class ToolingConnection(
   ): CompletableFuture<InitializeResult> {
     checkServerStarted()
     Objects.requireNonNull(params)
-    return performBuildTasks(server!!.initialize(params))
+    val project = CrossPlatformProject.resolve(java.io.File(projectPath))
+    val effective = params.copy(
+        directory = project.gradleRoot.absolutePath,
+        gradleDistribution = if (project.kind == CrossPlatformProject.Kind.ANDROID)
+            params.gradleDistribution else com.tom.rv2ide.tooling.api.messages.GradleDistributionParams.WRAPPER,
+    )
+    return performBuildTasks { server!!.initialize(effective) }
   }
 
   override fun executeTasks(vararg tasks: String): CompletableFuture<TaskExecutionResult> =
@@ -383,7 +392,14 @@ internal class ToolingConnection(
 
     val message = TaskExecutionMessage(tasks, arguments)
     val startedAt = System.currentTimeMillis()
-    return performBuildTasks(server!!.executeTasks(message))
+    val future = try {
+      performBuildTasks { server!!.executeTasks(message) }
+    } catch (error: Throwable) {
+      registry?.releaseBuildPermit()
+      recordRejectedBuildAttempt()
+      return CompletableFuture.failedFuture(error)
+    }
+    return future
         .whenComplete { result, error ->
           val successful = error == null && result != null && result.isSuccessful
           _lastBuildOutcome = BuildOutcome(successful, startedAt)
@@ -407,7 +423,7 @@ internal class ToolingConnection(
    */
   override fun checkGradleWrapperAvailability():
       CompletableFuture<com.tom.rv2ide.tooling.api.messages.result.GradleWrapperCheckResult> {
-    val root = java.io.File(projectPath)
+    val root = CrossPlatformProject.resolve(java.io.File(projectPath)).gradleRoot
     val complete =
         root.isDirectory &&
             java.io.File(root, "gradlew").exists() &&
@@ -419,21 +435,20 @@ internal class ToolingConnection(
 
   // ---- 内部 ----
 
-  private fun <T> performBuildTasks(future: CompletableFuture<T>): CompletableFuture<T> {
-    return CompletableFuture.runAsync(this::onPrepareBuildRequest)
-        .handleAsync { _, _ ->
-          try {
-            future.get()
-          } catch (e: Throwable) {
-            throw CompletionException(e)
-          }
-        }
-        .handle { result, _ ->
-          _isBuildInProgress = false
-          result
-        }
+  private fun <T> performBuildTasks(dispatch: () -> CompletableFuture<T>): CompletableFuture<T> {
+    // 先占用本连接再发 RPC，不能先发请求、随后才异步检查 busy，也不能吞掉异常。
+    onPrepareBuildRequest()
+    val future = CompletableFuture.supplyAsync { dispatch() }.thenCompose { it }
+    return future.whenComplete { _, error ->
+      _isBuildInProgress = false
+      if (error != null) {
+        logOutput("构建未完成：${error.cause?.message ?: error.message}")
+        onBuildFailed(BuildResult(emptyList()))
+      }
+    }
   }
 
+  @Synchronized
   private fun onPrepareBuildRequest() {
     checkServerStarted()
     if (_isBuildInProgress) {

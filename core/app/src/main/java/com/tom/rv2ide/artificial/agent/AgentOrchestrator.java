@@ -2172,6 +2172,10 @@ public final class AgentOrchestrator {
     // 运行测试闭环：构建 → 安装 → 启动 → 读日志
     registry.register(new GradleBuildTool(this::lookupBuildService));
     registry.register(new InstallApkTool(appContext));
+    // 构建环境工具链安装：与「构建环境 → 工具链」同一安装器（Gitee 镜像 + sha256）。
+    // gradle_build 预检报缺 hermesc / Flutter SDK 时，模型可以就地补全再重试构建，
+    // 不必让用户自己去设置页。
+    registry.register(new com.tom.rv2ide.artificial.agent.tool.InstallBuildToolTool());
     // 测试覆盖率：改完代码后自查「哪里没被测到」（跑 kover + 解析报告，与 gradle_build 同档）。
     registry.register(new TestCoverageTool(this::lookupBuildService));
     // 单元测试结果：覆盖率回答「测到多少」，这个回答「挂了哪几个、为什么挂」。

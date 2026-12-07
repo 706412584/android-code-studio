@@ -29,6 +29,7 @@ import com.tom.rv2ide.tooling.api.util.ToolingApiLauncher
 import com.tom.rv2ide.tooling.impl.internal.ProjectImpl
 import com.tom.rv2ide.tooling.impl.progress.ForwardingProgressListener
 import java.io.ByteArrayInputStream
+import java.io.File
 import java.nio.charset.StandardCharsets
 import java.util.Locale
 import java.util.concurrent.CancellationException
@@ -149,7 +150,9 @@ object Main {
     )
 
     // Also enforce via environment for any forked JVM
-    val env: MutableMap<String, String> = HashMap()
+    val env: MutableMap<String, String> = HashMap(System.getenv())
+    // 传空映射会丢失 PATH、HOME 与手机端工具库；只清理构建子进程的预加载。
+    env.remove("LD_PRELOAD")
     env["JAVA_TOOL_OPTIONS"] =
         "-Dfile.encoding=UTF-8 -Dsun.jnu.encoding=UTF-8 -Duser.language=en -Duser.country=US"
     env["GRADLE_OPTS"] = "-Dfile.encoding=UTF-8 -Dsun.jnu.encoding=UTF-8"
@@ -177,6 +180,15 @@ object Main {
           "-Djava.net.useSystemProxies=false",
       )
     }
+    // 跨平台工程（RN 0.81 / Flutter 3.51）的 Gradle 与 Java 25 不兼容（Groovy 解析
+    // settings 阶段抛 Unsupported class file major version 69，真机实测）。客户端在
+    // 构建环境注入 ACS_JAVA_HOME=JDK17；普通工程不注入，行为不变。
+    val crossPlatformJavaHome = System.getenv("ACS_JAVA_HOME")
+    if (!crossPlatformJavaHome.isNullOrBlank() && File(crossPlatformJavaHome).isDirectory) {
+      LOG.info("Using Java home {} for cross-platform build", crossPlatformJavaHome)
+      launcher.setJavaHome(File(crossPlatformJavaHome))
+    }
+
     launcher.setEnvironmentVariables(env)
 
     // launcher.addArguments("--no-daemon")
