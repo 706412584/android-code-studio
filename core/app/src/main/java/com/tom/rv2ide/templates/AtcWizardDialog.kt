@@ -293,6 +293,7 @@ class AtcWizardDialog : BottomSheetDialogFragment() {
     val category = when (binding.templateCategories.checkedChipId) {
       R.id.categoryAndroid -> 0
       R.id.categoryNative -> 1
+      R.id.categoryMcu -> 3
       R.id.categoryCross -> 2
       else -> null
     }
@@ -841,10 +842,15 @@ class TemplateAdapter(
 
   fun filter(query: String, category: Int?): Int {
     visibleTemplates = templates.filter { template ->
+      // 分类分组：0=Android 1=原生/游戏 2=跨平台 3=单片机。
+      // 单片机（固件工程，无 Gradle）与原生（含 NDK 的 Android 工程）
+      // 是不同世界，独立分类避免用户在「原生」里误选。
       val group = when {
         template.isCrossPlatform -> 2
         template.javaClass.simpleName in setOf(
-            "GameActivity", "NativeCpp", "LibGdx", "McuEsp32Template", "McuStm32Template") -> 1
+            "McuEsp32Template", "McuStm32Template") -> 3
+        template.javaClass.simpleName in setOf(
+            "GameActivity", "NativeCpp", "LibGdx") -> 1
         else -> 0
       }
       (category == null || group == category) &&

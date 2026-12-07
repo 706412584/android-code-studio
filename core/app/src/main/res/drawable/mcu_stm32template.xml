@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- STM32 固件模板图标：芯片 + 电路走线，示意 MCU 控制器 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+  android:width="24dp"
+  android:height="24dp"
+  android:viewportWidth="24"
+  android:viewportHeight="24">
+  <!-- 芯片主体（圆角） -->
+  <path
+    android:fillColor="#FF000000"
+    android:pathData="M6,8a2,2 0,0 1,2 -2h8a2,2 0,0 1,2 2v8a2,2 0,0 1,-2 2h-8a2,2 0,0 1,-2 -2z" />
+  <!-- 引脚 -->
+  <path
+    android:strokeColor="#FF000000"
+    android:strokeWidth="1.4"
+    android:pathData="M8,4v2M12,4v2M16,4v2M8,18v2M12,18v2M16,18v2" />
+  <!-- die + 走线弧 -->
+  <path
+    android:fillColor="#FFFFFFFF"
+    android:pathData="M10,10h4v4h-4z" />
+  <path
+    android:strokeColor="#FF000000"
+    android:strokeWidth="1.4"
+    android:fillColor="#00000000"
+    android:pathData="M12,12m-1.2,0a1.2,1.2 0,1 1,2.4 0a1.2,1.2 0,1 1,-2.4 0" />
+</vector>

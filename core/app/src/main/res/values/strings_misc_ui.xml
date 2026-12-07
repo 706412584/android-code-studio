@@ -83,6 +83,7 @@
   <string name="atc_category_all_count">All · %1$d</string>
   <string name="atc_category_android">Android</string>
   <string name="atc_category_native">Native / games</string>
+  <string name="atc_category_mcu">MCU</string>
   <string name="atc_category_cross">Cross-platform</string>
   <string name="atc_templates_empty">No matching templates</string>
   <string name="atc_clear_filters">Clear filters</string>
@@ -142,6 +143,9 @@
   <string name="tools_flutter_title" translatable="false">Flutter SDK 3.51</string>
   <string name="tools_flutter_meta">TermuxVoid prebuilt (bionic native). Build Flutter projects on device, with debug and release (all-ABI AOT) APKs. Downloads 122 MB, expands to about 1.3 GB; 2 GB of free space recommended.</string>
   <string name="tools_flutter_confirm">Downloads two parts (122 MB total) from the Gitee mirror, verifies SHA-256, and extracts to the Termux prefix. Needs network.</string>
+  <string name="tools_hermes_title" translatable="false">Hermes toolchain (RN 0.81)</string>
+  <string name="tools_hermes_meta">arm64 hermesc for React Native release builds on device. Required only for RN projects; installs to the Termux prefix (about 2.3 MB).</string>
+  <string name="tools_hermes_confirm">Downloads the arm64 hermesc binary (about 2.3 MB) from the Gitee mirror, verifies SHA-256, and installs it for the RN version used by your project. Needs network.</string>
   <string name="tools_installed">Installed</string>
   <string name="tools_installed_badge" translatable="false">READY</string>
   <string name="tools_unavailable_arch">Only available on arm64 devices.</string>

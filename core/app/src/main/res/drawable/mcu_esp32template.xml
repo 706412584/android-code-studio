@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- ESP32 固件模板图标：芯片 + 电波（WiFi/BT），示意 ESP32 无线 SoC -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+  android:width="24dp"
+  android:height="24dp"
+  android:viewportWidth="24"
+  android:viewportHeight="24">
+  <!-- 芯片主体 -->
+  <path
+    android:fillColor="#FF000000"
+    android:pathData="M7,7h10v10h-10z" />
+  <!-- 引脚（左） -->
+  <path
+    android:strokeColor="#FF000000"
+    android:strokeWidth="1.4"
+    android:pathData="M5,9h2M5,12h2M5,15h2" />
+  <!-- 引脚（右） -->
+  <path
+    android:strokeColor="#FF000000"
+    android:strokeWidth="1.4"
+    android:pathData="M17,9h2M17,12h2M17,15h2" />
+  <!-- 引脚（上/下） -->
+  <path
+    android:strokeColor="#FF000000"
+    android:strokeWidth="1.4"
+    android:pathData="M9,5v2M12,5v2M15,5v2M9,17v2M12,17v2M15,17v2" />
+  <!-- 芯片上的小方（die） -->
+  <path
+    android:fillColor="#FF000000"
+    android:pathData="M10,10h4v4h-4z" />
+</vector>

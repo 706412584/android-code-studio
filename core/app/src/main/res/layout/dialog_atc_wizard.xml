@@ -123,6 +123,12 @@
                 android:layout_height="wrap_content"
                 android:text="@string/atc_category_native" />
               <com.google.android.material.chip.Chip
+                android:id="@+id/categoryMcu"
+                style="@style/Widget.Material3.Chip.Filter"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/atc_category_mcu" />
+              <com.google.android.material.chip.Chip
                 android:id="@+id/categoryCross"
                 style="@style/Widget.Material3.Chip.Filter"
                 android:layout_width="wrap_content"
