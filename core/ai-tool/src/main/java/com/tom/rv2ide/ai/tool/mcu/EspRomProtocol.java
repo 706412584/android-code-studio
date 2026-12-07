@@ -94,13 +94,20 @@ public final class EspRomProtocol {
     return data;
   }
 
-  /** FLASH_BEGIN 参数：擦除大小、包数、单包大小、flash 偏移。 */
+  /**
+   * FLASH_BEGIN 参数：擦除大小、包数、单包大小、flash 偏移、加密标志。
+   *
+   * <p>第 5 个 word（encrypted_write）是 ESP32-S2/S3/C3 及之后 ROM 的
+   * 扩展格式——实机踩坑：只发 16 字节时 S3 ROM 按 20 字节期待解帧，
+   * 直接回 error=5「消息格式无效」（经典 ESP32/ESP8266 才是 16 字节）。
+   */
   public static byte[] flashBeginData(long eraseSize, int blockCount, int blockSize, long offset) {
-    ByteArrayOutputStream out = new ByteArrayOutputStream(16);
+    ByteArrayOutputStream out = new ByteArrayOutputStream(20);
     writeIntLE(out, (int) eraseSize);
     writeIntLE(out, blockCount);
     writeIntLE(out, blockSize);
     writeIntLE(out, (int) offset);
+    writeIntLE(out, 0); // encrypted_write = 0
     return out.toByteArray();
   }
 

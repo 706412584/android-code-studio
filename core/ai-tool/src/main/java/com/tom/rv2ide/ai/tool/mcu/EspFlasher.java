@@ -51,17 +51,13 @@ public final class EspFlasher {
   public static final int SYNC_BAUD = 115200;
 
   /**
-   * 数据块大小（UART 桥）：esptool 的 ESP_RAM_BLOCK 同款 16K。
+   * FLASH_DATA 的写块大小（esptool FLASH_WRITE_SIZE 同款 1KB）。
    *
-   * <p><b>USB-JTAG 上必须用小块</b>（{@link #USB_BLOCK_SIZE}）：实机
-   * 踩坑——16KB 的 FLASH_DATA 帧（SLIP 编码后 16KB+ 单帧）超过
-   * USB-JTAG ROM 的接收缓冲，ROM 收到截断帧直接回 error=5
-   * 「消息格式无效」。esptool 对 OTG 设备用 0x800（USB_OTG_BLOCK_SIZE）。
+   * <p>实机验证的取值：USB-JTAG 与 UART 桥都用 0x400——这是 esptool
+   * 的 FLASH_WRITE_SIZE（写 flash 的块），与 MEM 上传的块
+   * （ESP_RAM_BLOCK 0x1800 / USB_OTG 0x800）是两个不同的量。
    */
-  private static final int BLOCK_SIZE = 0x4000;
-
-  /** USB-JTAG-Serial 的块上限（esptool USB_OTG_BLOCK_SIZE 同款）。 */
-  private static final int USB_BLOCK_SIZE = 0x800;
+  private static final int FLASH_WRITE_BLOCK = 0x400;
 
   /** SYNC 尝试次数与间隔（esptool 同款节奏）。 */
   private static final int SYNC_ATTEMPTS = 8;
@@ -123,18 +119,20 @@ public final class EspFlasher {
         EspRomProtocol.spiSetParamsData(flashSizeBytes), 0, CMD_TIMEOUT_MS);
     if (progress != null) progress.onProgress(10, "SPI 已配置");
 
-    // FLASH_BEGIN：ROM loader 在此擦除目标区（eraseSize 按块对齐向上取整）。
-    // USB-JTAG 用小块（见 USB_BLOCK_SIZE 的注释）。
-    int blockSize = usbStyle == UsbStyle.NATIVE_CDC ? USB_BLOCK_SIZE : BLOCK_SIZE;
-    int blocks = (firmware.length + blockSize - 1) / blockSize;
-    long eraseSize = ((long) blocks) * blockSize;
+    // FLASH_BEGIN：ROM loader 在此擦除目标区。eraseSize 按扇区（4KB）对齐
+    // （esptool 的 get_erase_size 语义：覆盖 [offset, offset+size) 的整扇区）。
+    long eraseEnd = offset + firmware.length;
+    long sector = 0x1000;
+    long eraseSize = ((eraseEnd + sector - 1) / sector) * sector - (offset / sector) * sector;
+    int blocks = (firmware.length + FLASH_WRITE_BLOCK - 1) / FLASH_WRITE_BLOCK;
     command(EspRomProtocol.CMD_FLASH_BEGIN,
-        EspRomProtocol.flashBeginData(eraseSize, blocks, blockSize, offset), 0, ERASE_TIMEOUT_MS);
+        EspRomProtocol.flashBeginData(eraseSize, blocks, FLASH_WRITE_BLOCK, offset), 0,
+        ERASE_TIMEOUT_MS);
 
     // FLASH_DATA × N：每块 16 字节参数头 + 数据，checksum 只算数据段。
     for (int seq = 0; seq < blocks; seq++) {
-      int from = seq * blockSize;
-      int len = Math.min(blockSize, firmware.length - from);
+      int from = seq * FLASH_WRITE_BLOCK;
+      int len = Math.min(FLASH_WRITE_BLOCK, firmware.length - from);
       byte[] block = new byte[len];
       System.arraycopy(firmware, from, block, 0, len);
       byte[] header = EspRomProtocol.flashDataHeader(len, seq);
@@ -148,8 +146,9 @@ public final class EspFlasher {
       }
     }
 
-    // FLASH_END(0)：留在 loader（还要做 MD5 校验，不能先重启）。
-    command(EspRomProtocol.CMD_FLASH_END, new byte[] {0, 0, 0, 0}, 0, CMD_TIMEOUT_MS);
+    // 文档：想留在 loader 就**不发** FLASH_END——MD5 校验不需要它。
+    // （实机两轮踩坑：发 1（跳用户代码）会被 ROM 校验 app 入口报
+    // error=6；写完直接校验即可。）
     if (progress != null) progress.onProgress(92, "写入完成，校验中");
 
     // MD5 校验：ROM 返回 32 字节 hex ASCII。
@@ -165,9 +164,15 @@ public final class EspFlasher {
     return romMd5;
   }
 
-  /** 烧录后重启运行用户代码（FLASH_END(1) 语义）。 */
+  /**
+   * 烧录完成后让芯片重启运行新固件（FLASH_END 参数 0 = reboot）。
+   *
+   * <p>唯一一次 FLASH_END：MD5 校验通过后调用。参数 0 = reboot
+   * （芯片复位后从 flash 启动新固件）；1 = 跳用户代码（ROM 校验
+   * app 入口，实机会报 error=6，不要用）。
+   */
   public void runUserCode() throws IOException, ProtocolException {
-    command(EspRomProtocol.CMD_FLASH_END, new byte[] {1, 0, 0, 0}, 0, CMD_TIMEOUT_MS);
+    command(EspRomProtocol.CMD_FLASH_END, new byte[] {0, 0, 0, 0}, 0, CMD_TIMEOUT_MS);
   }
 
   /**
@@ -335,6 +340,10 @@ public final class EspFlasher {
       throws IOException, ProtocolException {
     port.write(SlipCodec.encode(EspRomProtocol.command(cmd, data, checksum)));
     Response response = readResponse(cmd, timeoutMs);
+    // 临时诊断（error=5 定位）：打印每条命令的应答状态。
+    System.err.println("acs-mcu: cmd=0x" + Integer.toHexString(cmd)
+        + " statusBytes=" + (response.data == null ? 0 : response.data.length)
+        + " cmd0x" + Integer.toHexString(response.command));
     EspRomProtocol.checkStatus(response);
     return response;
   }

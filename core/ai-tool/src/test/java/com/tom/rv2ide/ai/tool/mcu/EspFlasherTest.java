@@ -121,7 +121,7 @@ final class EspFlasherTest {
     chip.respondOk(EspRomProtocol.CMD_SPI_ATTACH);
     chip.respondOk(EspRomProtocol.CMD_SPI_SET_PARAMS);
     chip.respondOk(EspRomProtocol.CMD_FLASH_BEGIN);
-    int blocks = (firmware.length + 0x4000 - 1) / 0x4000;
+    int blocks = (firmware.length + 0x400 - 1) / 0x400; // FLASH_WRITE_SIZE
     for (int i = 0; i < blocks; i++) {
       chip.respondOk(EspRomProtocol.CMD_FLASH_DATA);
     }
@@ -143,15 +143,15 @@ final class EspFlasherTest {
     String md5 = new EspFlasher(chip).flash(firmware, 0x10000, 4 * 1024 * 1024, null);
 
     assertEquals(EspFlasher.md5Hex(firmware), md5);
-    // 命令序列：sync → attach → params → begin → data×1 → end → md5。
-    assertEquals(7, chip.sentFrames.size());
+    // 命令序列：sync → attach → params → begin → data×1 → md5。
+    // （FLASH_END 不在 flash() 里发——留在 loader 校验；reboot 由 runUserCode 发。）
+    assertEquals(6, chip.sentFrames.size());
     int[] expectedCmds = {
       EspRomProtocol.CMD_SYNC,
       EspRomProtocol.CMD_SPI_ATTACH,
       EspRomProtocol.CMD_SPI_SET_PARAMS,
       EspRomProtocol.CMD_FLASH_BEGIN,
       EspRomProtocol.CMD_FLASH_DATA,
-      EspRomProtocol.CMD_FLASH_END,
       EspRomProtocol.CMD_SPI_FLASH_MD5,
     };
     for (int i = 0; i < expectedCmds.length; i++) {
@@ -238,18 +238,18 @@ final class EspFlasherTest {
 
   @Test
   void multiBlockFirmwareSendsAllSequences() throws Exception {
-    // 3 块（0x4000 × 3 > 0x8000）。
+    // 0x9000 按 0x400（FLASH_WRITE_SIZE）分块 = 36 块。
     byte[] firmware = new byte[0x9000];
     Arrays.fill(firmware, (byte) 0x7E);
     FakeChip chip = healthyChip(firmware, 0x10000);
     String md5 = new EspFlasher(chip).flash(firmware, 0x10000, 4 * 1024 * 1024, null);
     assertEquals(EspFlasher.md5Hex(firmware), md5);
-    // FLASH_BEGIN 声明 3 块。
+    // FLASH_BEGIN 声明 37 块（0x9000/0x400 = 37）。
     byte[] beginFrame = chip.sentFrames.stream()
         .filter(f -> (f[1] & 0xFF) == EspRomProtocol.CMD_FLASH_BEGIN)
         .findFirst().orElseThrow();
-    assertEquals(3, (int) EspRomProtocol.readIntLE(beginFrame, 8 + 4));
-    // FLASH_DATA 发了 3 帧，seq 0/1/2。
+    assertEquals(36, (int) EspRomProtocol.readIntLE(beginFrame, 8 + 4));
+    // FLASH_DATA 发了 37 帧，seq 递增。
     int dataCount = 0;
     for (byte[] frame : chip.sentFrames) {
       if ((frame[1] & 0xFF) == EspRomProtocol.CMD_FLASH_DATA) {
@@ -257,6 +257,6 @@ final class EspFlasherTest {
         dataCount++;
       }
     }
-    assertEquals(3, dataCount);
+    assertEquals(36, dataCount);
   }
 }

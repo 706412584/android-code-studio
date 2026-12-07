@@ -66,13 +66,15 @@ final class EspRomProtocolTest {
   }
 
   @Test
-  void flashBeginDataIsLittleEndianWords() {
-    byte[] data = EspRomProtocol.flashBeginData(0x8000, 2, 0x4000, 0x10000);
-    assertEquals(16, data.length);
+  void flashBeginDataIsLittleEndianWordsWithEncryptedFlag() {
+    // S3 扩展格式：5 个 word（含尾部 encrypted=0）。
+    byte[] data = EspRomProtocol.flashBeginData(0x8000, 2, 0x400, 0x10000);
+    assertEquals(20, data.length);
     assertEquals(0x8000, (int) EspRomProtocol.readIntLE(data, 0));
     assertEquals(2, (int) EspRomProtocol.readIntLE(data, 4));
-    assertEquals(0x4000, (int) EspRomProtocol.readIntLE(data, 8));
+    assertEquals(0x400, (int) EspRomProtocol.readIntLE(data, 8));
     assertEquals(0x10000, (int) EspRomProtocol.readIntLE(data, 12));
+    assertEquals(0, (int) EspRomProtocol.readIntLE(data, 16), "encrypted=0");
   }
 
   @Test
