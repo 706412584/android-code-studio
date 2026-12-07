@@ -132,6 +132,7 @@ public final class PhoneViewHierarchyTool extends BaseTool {
 
   @Override
   public ToolResult execute(JSONObject input, ToolContext context) {
+    ShellBackendRegistry shellBackends = this.shellBackends.forContext(context);
     int maxNodes = (int) input.optDouble("maxNodes", DEFAULT_MAX_NODES);
     if (maxNodes <= 0) {
       maxNodes = DEFAULT_MAX_NODES;
@@ -148,7 +149,7 @@ public final class PhoneViewHierarchyTool extends BaseTool {
 
     // 1) 屏幕尺寸/密度（并入本工具，省一次往返）。
     if (includeScreenInfo) {
-      out.append(renderScreenInfo());
+      out.append(renderScreenInfo(shellBackends));
     }
 
     // 2) dump + 解析 + 渲染。
@@ -172,15 +173,14 @@ public final class PhoneViewHierarchyTool extends BaseTool {
   }
 
   /** 查询并渲染屏幕尺寸/密度。查询失败时只提示，不阻断节点树。 */
-  private String renderScreenInfo() {
-    PhoneUiSelector.Exec exec =
-        PhoneUiSelector.exec(shellBackends, "wm size; wm density", 8_000L);
-    if (!exec.ok) {
-      // 无 adb 权限等：此处不直接返回错误，让后面的 dump 给出统一、完整的错误信息。
+  private String renderScreenInfo(ShellBackendRegistry shellBackends) {
+    PhoneUiSelector.Exec sizeQuery = PhoneUiSelector.exec(shellBackends, "wm size", 8_000L);
+    PhoneUiSelector.Exec densityQuery = PhoneUiSelector.exec(shellBackends, "wm density", 8_000L);
+    if (!sizeQuery.ok || !densityQuery.ok) {
       return "";
     }
 
-    String stdout = exec.stdout;
+    String stdout = sizeQuery.stdout + "\n" + densityQuery.stdout;
     String size = firstMatch(stdout, OVERRIDE_SIZE);
     String physicalSize = firstMatch(stdout, PHYSICAL_SIZE);
     String density = firstMatch(stdout, OVERRIDE_DENSITY);

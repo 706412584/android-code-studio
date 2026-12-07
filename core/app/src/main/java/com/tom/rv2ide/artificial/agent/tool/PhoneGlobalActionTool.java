@@ -139,6 +139,7 @@ public final class PhoneGlobalActionTool extends BaseTool {
 
   @Override
   public ToolResult execute(JSONObject input, ToolContext context) {
+    ShellBackendRegistry registry = this.registry.forContext(context);
     String key = input.optString("key", "").trim();
     if (key.isEmpty()) {
       return error("key 不能为空。可用键：" + String.join(", ", WHITELIST.keySet()));

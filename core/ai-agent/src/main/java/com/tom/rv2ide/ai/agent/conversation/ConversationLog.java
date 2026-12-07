@@ -89,6 +89,15 @@ public final class ConversationLog {
    * @return 本条条目的起始字节偏移
    */
   public long append(ConversationEntry entry) throws IOException {
+    return append(entry, false);
+  }
+
+  /** 执行边界必须在文件锁内完成写入与刷盘，失败不得继续派发工具。 */
+  public long appendDurable(ConversationEntry entry) throws IOException {
+    return append(entry, true);
+  }
+
+  private long append(ConversationEntry entry, boolean durable) throws IOException {
     String line;
     try {
       line = serializeForAppend(entry);
@@ -121,6 +130,9 @@ public final class ConversationLog {
           }
           raf.seek(length);
           raf.write(payload);
+          if (durable) {
+            channel.force(true);
+          }
           return length;
         }
       }
@@ -279,7 +291,8 @@ public final class ConversationLog {
           continue;
         }
         boolean visible = entry instanceof AssistantMessageEntry
-            || entry instanceof ToolResultEntry || entry instanceof CompactionEntry
+            || entry instanceof ToolResultEntry || entry instanceof ToolExecutionEntry
+            || entry instanceof CompactionEntry
             || (entry instanceof UserMessageEntry && !((UserMessageEntry) entry).isMeta());
         if (!visible) {
           continue;

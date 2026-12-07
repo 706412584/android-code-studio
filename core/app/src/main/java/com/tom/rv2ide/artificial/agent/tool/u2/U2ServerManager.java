@@ -135,6 +135,9 @@ public final class U2ServerManager {
    * @return null=成功；非 null=失败原因
    */
   public synchronized String ensureRunning() {
+    if (registry != null && registry.isControlled()) {
+      return "U2 服务尚未提供可绑定真实身份的受控通道，拒绝复用未知进程或启动脱管后台服务。";
+    }
     if (ping()) {
       state = State.RUNNING;
       return null;
@@ -176,6 +179,9 @@ public final class U2ServerManager {
 
   /** 停掉 server（幂等）。 */
   public synchronized void stop() {
+    if (registry != null && registry.isControlled()) {
+      throw new SecurityException("不能核实 U2 进程归属，拒绝按名称停服。");
+    }
     stopServer();
     state = State.IDLE;
     lastError = "";
@@ -573,7 +579,7 @@ public final class U2ServerManager {
       return backend.execute(
           new ShellRequest(command, "", timeoutMs, null), ShellRequest.ShellOutputSink.NOOP);
     } catch (RuntimeException e) {
-      log.warn("u2 shell 命令执行失败: {}", command, e);
+      log.warn("u2 shell 执行失败 ({})", e.getClass().getSimpleName());
       return null;
     }
   }

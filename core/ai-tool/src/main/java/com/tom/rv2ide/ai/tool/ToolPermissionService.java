@@ -58,6 +58,9 @@ public final class ToolPermissionService {
       return PermissionResult.denied("工具名为空");
     }
 
+    if (!settings.allowsTool(ToolRegistry.canonicalName(toolName))) {
+      return PermissionResult.denied("本次行动范围不允许执行 " + toolName + "，请为下一条请求选择合适的行动范围。");
+    }
     if (!isToolEnabled(toolName)) {
       return PermissionResult.denied("工具未启用: " + toolName);
     }

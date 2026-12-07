@@ -55,7 +55,6 @@ import com.tom.rv2ide.artificial.agent.AssistantOrchestratorProvider
 import com.tom.rv2ide.artificial.agent.FloatingAssistantView
 import com.tom.rv2ide.artificial.agent.host.OverlayHost
 import com.tom.rv2ide.artificial.agent.host.deliverAttachmentResult
-import com.tom.rv2ide.preferences.internal.GeneralPreferences
 import com.tom.rv2ide.resources.R as ResourcesR
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -977,20 +976,11 @@ class AssistantOverlayService :
     super.onTaskRemoved(rootIntent)
   }
 
-  /**
-   * 当前工作区。
-   *
-   * <p>悬浮形态下没有 Activity 提供项目上下文，只能从「最近打开的项目」推得——与
-   * 主屏助手（`MainFragment.currentWorkspace()`）同源，保证两种形态看到的是同一个项目。
-   */
-  private fun currentWorkspace(): File? {
-    val path = GeneralPreferences.lastOpenedProject
-    if (path.isEmpty() || path == GeneralPreferences.NO_OPENED_PROJECT) {
-      return null
-    }
-    val dir = File(path)
-    return if (dir.exists() && dir.isDirectory) dir else null
-  }
+  /** 只采用当前编辑器工程；没有工程时保持未绑定，不猜测最近项目。 */
+  private fun currentWorkspace(): File? =
+      (com.tom.rv2ide.projects.IProjectManager.getInstance().getWorkspace()?.getProjectDir()
+          ?: com.tom.rv2ide.projects.internal.ProjectManagerImpl.getInstance()
+              .activeSession()?.projectDir)?.takeIf { it.isDirectory }
 
   override fun onBind(intent: Intent?): IBinder? = null
 

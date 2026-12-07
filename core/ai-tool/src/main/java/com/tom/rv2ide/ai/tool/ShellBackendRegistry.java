@@ -65,6 +65,27 @@ public final class ShellBackendRegistry {
   private final Map<String, ShellBackend> backends = new LinkedHashMap<>();
   private final ReentrantReadWriteLock lock = new ReentrantReadWriteLock();
   private volatile String activeId = "";
+  private boolean controlled;
+
+  /** 每个调用独立绑定作用域；不修改注册表或共享后端的运行状态。 */
+  public ShellBackendRegistry forCall(ToolContext context) {
+    ShellBackendRegistry copy = new ShellBackendRegistry();
+    copy.controlled = true;
+    for (ShellBackend backend : all()) {
+      copy.register(backend instanceof ControlledShellBackend
+          ? ((ControlledShellBackend) backend).forCall(context)
+          : new ControlledShellBackend(backend, context));
+    }
+    copy.activeId = activeId;
+    return copy;
+  }
+
+  public ShellBackendRegistry forContext(ToolContext context) {
+    return controlled || (context != null && context.getExecutionScope() != null)
+        ? forCall(context) : this;
+  }
+
+  public boolean isControlled() { return controlled; }
 
   /** 登记一个后端。同名会覆盖。 */
   public void register(ShellBackend backend) {
@@ -167,6 +188,11 @@ public final class ShellBackendRegistry {
   public Resolution resolve(String preferredId) {
     String wanted = preferredId == null || preferredId.trim().isEmpty() ? activeId : preferredId.trim();
     ShellBackend selected = get(wanted);
+    if (controlled) {
+      return selected != null && selected.isPresent()
+          ? new Resolution(selected, "")
+          : new Resolution(null, "指定后端不可用；AI 禁止隐式切换执行身份。");
+    }
 
     if (selected != null && selected.isAvailable()) {
       return new Resolution(selected, "");

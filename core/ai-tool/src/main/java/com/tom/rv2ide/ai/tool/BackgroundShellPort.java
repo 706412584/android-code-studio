@@ -163,6 +163,11 @@ public interface BackgroundShellPort {
    */
   TaskStatus start(String command, String cwd, String backendId, long timeoutMs);
 
+  /** 受管路径必须使用前台已审批的对象；未接入时禁止退回重新解析后端。 */
+  default TaskStatus startPrepared(ControlledShellBackend.Prepared prepared, long timeoutMs) {
+    return TaskStatus.startFailed(prepared.getCommand(), "后台端口尚未接入受控执行");
+  }
+
   /**
    * 查询任务当前状态（非阻塞）。
    *

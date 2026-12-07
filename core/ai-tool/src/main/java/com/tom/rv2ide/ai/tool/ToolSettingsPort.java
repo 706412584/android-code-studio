@@ -47,6 +47,9 @@ public interface ToolSettingsPort {
   /** 当前权限模式，取值为 {@link #PERMISSION_AUTO} / {@link #PERMISSION_CONFIRM} / {@link #PERMISSION_READONLY}。 */
   String getPermissionMode();
 
+  /** 运行级硬边界；默认沿用已有权限设置。 */
+  default boolean allowsTool(String toolName) { return true; }
+
   /** 当前启用的工具名集合。空集合表示全部启用。 */
   default Set<String> getEnabledToolNames() {
     return Collections.emptySet();
@@ -129,8 +132,7 @@ public interface ToolSettingsPort {
    * 无法撤销，保护的对象是「模型别乱按」，而不是「用户嫌弹窗烦」——用户对普通命令
    * 点的「始终允许」不应顺带放行支付按钮。
    *
-   * <p>默认委托到 {@link #confirmDangerousTool}（行为退化为普通确认）：
-   * 未覆写的实现方仍能执行，只是没有「不可记忆」的加强语义。
+   * <p>未接入专用单次确认的宿主默认拒绝，不能退回可持久授权的普通确认。
    *
    * @param conversationId 产生该调用的会话 id；空串表示无会话
    * @param toolName 工具规范名
@@ -139,8 +141,30 @@ public interface ToolSettingsPort {
    */
   default boolean confirmSensitiveTool(
       String conversationId, String toolName, String arguments) {
-    return confirmDangerousTool(conversationId, toolName, arguments);
+    return false;
   }
+
+  default boolean confirmSensitiveTool(String conversationId, String toolName, String arguments,
+      ToolContext.CancellationSignal cancellation) {
+    return !cancellation.isCancelled() && confirmSensitiveTool(conversationId, toolName, arguments)
+        && !cancellation.isCancelled();
+  }
+
+  /** 先查看结果未知的旧执行；只允许恢复本次运行，不代表批准任何命令。 */
+  default boolean confirmExecutionRecovery(String conversationId, String warning,
+      ToolContext.CancellationSignal cancellation) { return false; }
+
+  /** 特权/任意代码执行只能允许一次；未接入专用 UI 时拒绝，绝不复用历史规则。 */
+  default boolean confirmExecution(ControlledShellBackend.Approval request) { return false; }
+
+  /** 由 Android PackageManager 验证已安装且非系统应用，未知目标默认拒绝。 */
+  default boolean isUserApplication(String packageName) { return false; }
+
+  /** 解析 APK 包名并排除系统关键包/助手自身；无法确认时拒绝。 */
+  default boolean isInstallableUserApk(String path) { return false; }
+
+  /** 只允许应用自己的临时截图/XML 文件，不接受公共目录或符号链接。 */
+  default boolean isDeviceArtifactPath(String path) { return false; }
 
   /**
    * 丢弃某个会话的运行内授权记忆。会话运行结束时调用，避免条目随会话数累积。

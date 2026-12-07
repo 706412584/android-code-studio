@@ -192,8 +192,15 @@ public final class PythonTool extends BaseTool {
       File script = writeScript(code, context);
 
       String stdin = input.optString("stdin", "");
-      PythonBackend.Result result = backend.run(script, cwd, timeout, stdin);
-      script.delete();
+      PythonBackend.Result result;
+      try {
+        result = context.getExecutionScope() == null
+            ? backend.run(script, cwd, timeout, stdin)
+            : backend.runControlled(script, cwd, timeout, stdin, context,
+                ToolExecutionScope.fingerprint(code));
+      } finally {
+        script.delete();
+      }
 
       if (result == null) {
         return error("执行失败（进程未启动或超时 " + (timeout / 1000) + "s）。"

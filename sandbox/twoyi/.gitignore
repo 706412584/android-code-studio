@@ -1,0 +1,9 @@
+/build/
+/app/build/
+/app/rs/target/
+.gradle/
+/app/src/main/jniLibs/
+__pycache__/
+*.pyc
+*.apk
+*.aab

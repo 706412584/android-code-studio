@@ -18,17 +18,25 @@
 package com.tom.rv2ide.ai.tool;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.TreeSet;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 /**
  * {@code with*} 派生方法必须**逐字段复制**。
@@ -48,12 +56,18 @@ final class ToolContextCopyTest {
   private static ToolContext fullyPopulated() {
     ToolContext.Builder b = ToolContext.builder();
     b.homePath("/workspace");
+    b.projectBinding(new ProjectBindingPort() {
+      @Override public String getWorkspacePath() { return "/workspace"; }
+      @Override public boolean requestBinding(String reason) { return false; }
+      @Override public String getSystemPrompt() { return "项目规则"; }
+    });
     b.extraWriteRoots(List.of("/extra"));
     b.bypassPathProtection(true);
     b.toolCallId("call-1");
     b.conversationId("conv-1");
     b.progressListener(message -> {});
     b.settings(ToolSettingsPort.defaults());
+    b.executionScope(ToolExecutionScope.forRun("conv-1", event -> {}, () -> false));
     // 其余端口用最小可用实现填充；未注入的端口保持 null（同样纳入复制验证）。
     return b.build();
   }
@@ -111,6 +125,117 @@ final class ToolContextCopyTest {
     // 构造器把 null 规整为空串（调用方只需判 isEmpty），这里钉住这个归一化。
     assertEquals("", original.withToolCallId(null).getToolCallId());
     assertEquals("", original.withToolCallId("").getToolCallId());
+  }
+
+  private static final class MutableBinding implements ProjectBindingPort {
+    private String workspace = "";
+
+    @Override public String getWorkspacePath() { return workspace; }
+    @Override public String getSystemPrompt() { return "项目规则：" + workspace; }
+    @Override public boolean requestBinding(String reason) { return false; }
+  }
+
+  @Test
+  void copiesMadeBeforeBindingFollowWorkspaceAndMismatchChanges(@TempDir Path dir) {
+    MutableBinding binding = new MutableBinding();
+    String openProject = dir.resolve("open").toString();
+    String selected = dir.resolve("selected").toString();
+    ToolContext original = ToolContext.builder().homePath(openProject)
+        .openProjectPath(openProject).projectBinding(binding).build();
+    ToolContext callCopy = original.withToolCallId("binding-call");
+    ToolContext progressCopy = original.withProgressListener(message -> {});
+
+    assertEquals("", original.getHomePath(), "未绑定端口必须遮蔽旧 homePath");
+    assertEquals("", callCopy.getHomePath());
+    assertEquals("", progressCopy.getHomePath());
+    assertFalse(callCopy.allowsTool("file_read"));
+    assertFalse(progressCopy.allowsTool("file_read"));
+
+    binding.workspace = selected;
+
+    assertEquals(selected, original.getHomePath());
+    assertEquals(selected, callCopy.getHomePath(), "副本不能快照旧路径");
+    assertEquals(selected, progressCopy.getHomePath(), "进度副本也必须共享动态绑定");
+    assertTrue(callCopy.allowsTool("file_read"));
+    assertTrue(progressCopy.getProjectMismatchReason().contains(selected));
+    assertTrue(progressCopy.getProjectMismatchReason().contains(openProject));
+
+    binding.workspace = openProject;
+    assertEquals("", callCopy.getProjectMismatchReason());
+    assertEquals("", progressCopy.getProjectMismatchReason());
+    assertEquals("binding-call", callCopy.getToolCallId());
+  }
+
+  @Test
+  void unboundAllowlistKeepsChatCapabilitiesButDeniesLocalAndExtensionTools() {
+    ToolContext unbound = ToolContext.builder().homePath(" \t\n")
+        .openProjectPath("/open/project").bypassPathProtection(true)
+        .extraWriteRoots(List.of("/allowed/skills")).build();
+
+    assertTrue(unbound.allowsTool("request_project_binding"));
+    assertTrue(unbound.allowsTool("ask_user_question"));
+    assertTrue(unbound.allowsTool("web_search"));
+    assertTrue(unbound.allowsTool("web_fetch"));
+    assertTrue(unbound.allowsTool("todo_update"));
+    assertTrue(unbound.allowsTool("conversation_read"));
+    assertFalse(unbound.allowsTool("read"));
+    assertFalse(unbound.allowsTool("bash"));
+    assertFalse(unbound.allowsTool("file_write"));
+    assertFalse(unbound.allowsTool("agent"));
+    assertFalse(unbound.allowsTool("agent_pipeline"));
+    assertFalse(unbound.allowsTool("agentx_reviewer"));
+    assertFalse(unbound.allowsTool("mcpx_server_read"));
+    assertFalse(unbound.allowsTool("send_message"));
+    assertFalse(unbound.allowsTool("tool_search"));
+    assertFalse(unbound.allowsTool("new_local_tool"), "新增工具必须默认拒绝");
+    assertFalse(unbound.allowsTool(null));
+    assertFalse(unbound.allowsTool(""));
+  }
+
+  @Test
+  void dynamicBindingKeepsNestedPathsInsideSelectedWorkspaceAndExplicitRoots(@TempDir Path dir)
+      throws Exception {
+    Path oldProject = Files.createDirectory(dir.resolve("old"));
+    Path project = Files.createDirectory(dir.resolve("selected"));
+    Path skills = Files.createDirectory(dir.resolve("skills"));
+    Path prefixSibling = Files.createDirectory(dir.resolve("skills-other"));
+    MutableBinding binding = new MutableBinding();
+    ToolContext copy = ToolContext.builder().homePath(oldProject.toString())
+        .projectBinding(binding).extraWriteRoots(List.of(skills.toString())).build()
+        .withToolCallId("nested").withProgressListener(message -> {});
+
+    assertThrows(IOException.class,
+        () -> FileToolPathPolicy.resolve(copy, skills.resolve("a.txt").toString()),
+        "额外授权根不能代替项目绑定");
+    binding.workspace = project.toString();
+
+    assertEquals(project.resolve("src/Main.java").toFile().getCanonicalFile(),
+        FileToolPathPolicy.resolve(copy, "src/Main.java"));
+    assertEquals(skills.resolve("nested/instructions.txt").toFile().getCanonicalFile(),
+        FileToolPathPolicy.resolve(copy, skills.resolve("nested/instructions.txt").toString()));
+    assertThrows(IOException.class,
+        () -> FileToolPathPolicy.resolve(copy, oldProject.resolve("secret.txt").toString()));
+    assertThrows(IOException.class, () -> FileToolPathPolicy.resolve(copy, "../old/secret.txt"));
+    assertThrows(IOException.class,
+        () -> FileToolPathPolicy.resolve(copy, prefixSibling.resolve("secret.txt").toString()));
+  }
+
+  @Test
+  void contextCopiesDoNotExpandExplicitConversationReadAuthorizationAfterBinding() {
+    MutableBinding binding = new MutableBinding();
+    Set<String> referenced = new HashSet<>(Set.of("explicit-reference"));
+    ToolContext original = ToolContext.builder().conversationId("current")
+        .readableConversationIds(referenced).projectBinding(binding).build();
+    ToolContext copy = original.withToolCallId("read").withProgressListener(message -> {});
+
+    referenced.add("unapproved-reference");
+    binding.workspace = "/selected";
+
+    assertEquals(Set.of("explicit-reference"), original.getReadableConversationIds());
+    assertEquals(Set.of("explicit-reference"), copy.getReadableConversationIds());
+    assertEquals("current", copy.getConversationId());
+    assertThrows(UnsupportedOperationException.class,
+        () -> copy.getReadableConversationIds().add("unapproved-reference"));
   }
 
   @Test

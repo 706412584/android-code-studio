@@ -20,6 +20,8 @@ package com.tom.rv2ide.artificial.agent;
 import android.content.Context;
 import android.content.SharedPreferences;
 import com.tom.rv2ide.ai.agent.prompt.ChatMode;
+import com.tom.rv2ide.ai.agent.prompt.WorkStyle;
+import com.tom.rv2ide.ai.agent.prompt.RunConfiguration;
 
 /**
  * 对话模式的持久化。
@@ -36,11 +38,16 @@ public final class PrefsChatModeStore {
   /** 对话模式键。 */
   public static final String KEY_CHAT_MODE = "chat_mode";
 
+  public static final String KEY_WORK_STYLE = "work_style";
+
   private final SharedPreferences prefs;
 
   public PrefsChatModeStore(Context context) {
-    this.prefs = context.getApplicationContext()
-        .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+    this(context.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE));
+  }
+
+  PrefsChatModeStore(SharedPreferences prefs) {
+    this.prefs = prefs;
   }
 
   /** 当前模式；未设置或值非法时返回默认模式。 */
@@ -53,6 +60,16 @@ public final class PrefsChatModeStore {
     ChatMode resolved = mode == null ? ChatMode.DEFAULT : mode;
     prefs.edit().putString(KEY_CHAT_MODE, resolved.getId()).apply();
   }
+
+  public WorkStyle getWorkStyle() {
+    return WorkStyle.fromId(prefs.getString(KEY_WORK_STYLE, WorkStyle.DEFAULT.getId()));
+  }
+
+  public void setWorkStyle(WorkStyle style) {
+    prefs.edit().putString(KEY_WORK_STYLE, (style == null ? WorkStyle.DEFAULT : style).getId()).apply();
+  }
+
+  public RunConfiguration snapshot() { return new RunConfiguration(get(), getWorkStyle()); }
 
   /** 直接写 id（供设置界面按字符串处理时使用）。 */
   public void setId(String modeId) {

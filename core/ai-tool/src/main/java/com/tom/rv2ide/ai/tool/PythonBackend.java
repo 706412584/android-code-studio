@@ -46,6 +46,11 @@ public interface PythonBackend {
    */
   Result run(File script, File cwd, long timeoutMs, String stdin) throws java.io.IOException;
 
+  default Result runControlled(File script, File cwd, long timeoutMs, String stdin,
+      ToolContext context, String expectedDigest) throws java.io.IOException {
+    return new Result("Python 后端未接入单次审批，拒绝执行。", -1);
+  }
+
   /** 一次执行的结果。 */
   final class Result {
     /** 合并输出。 */

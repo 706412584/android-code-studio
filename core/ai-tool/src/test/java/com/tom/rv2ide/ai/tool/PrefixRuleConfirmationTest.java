@@ -102,7 +102,7 @@ final class PrefixRuleConfirmationTest {
   }
 
   private static ToolContext contextWith(RuleSettings settings) {
-    return ToolContext.builder().homePath("").settings(settings).conversationId("conv").build();
+    return ToolContext.builder().homePath("/workspace").settings(settings).conversationId("conv").build();
   }
 
   private static ToolResult run(ShellProbe probe, RuleSettings settings, String argsJson) {

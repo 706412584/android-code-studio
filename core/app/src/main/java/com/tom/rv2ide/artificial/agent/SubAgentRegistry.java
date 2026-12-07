@@ -56,6 +56,9 @@ public final class SubAgentRegistry {
     private final AgentSession session;
     private final ModelCancellationToken cancellation;
     private volatile boolean running;
+    private com.tom.rv2ide.ai.tool.ToolSettingsPort toolSettings;
+
+    public com.tom.rv2ide.ai.tool.ToolSettingsPort getToolSettings() { return toolSettings; }
 
     Entry(
         String name,
@@ -135,12 +138,18 @@ public final class SubAgentRegistry {
       String subagentType,
       AgentSession session,
       ModelCancellationToken cancellation) {
+    register(name, conversationId, parentId, subagentType, session, cancellation, null);
+  }
+
+  public void register(String name, String conversationId, String parentId, String subagentType,
+      AgentSession session, ModelCancellationToken cancellation,
+      com.tom.rv2ide.ai.tool.ToolSettingsPort settings) {
     if (name == null || name.isEmpty()) {
       return;
     }
-    byKey.put(
-        key(parentId, name),
-        new Entry(name, conversationId, parentId, subagentType, session, cancellation, true));
+    Entry entry = new Entry(name, conversationId, parentId, subagentType, session, cancellation, true);
+    entry.toolSettings = settings;
+    byKey.put(key(parentId, name), entry);
   }
 
   /** 标记某个子 agent 已结束（保留条目，使 send_message 能走「唤醒」路径）。 */

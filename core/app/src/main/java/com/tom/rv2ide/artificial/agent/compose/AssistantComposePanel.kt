@@ -18,17 +18,25 @@
 package com.tom.rv2ide.artificial.agent.compose
 
 import android.content.Context
+import android.view.WindowManager
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -41,6 +49,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -50,11 +59,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import com.tom.rv2ide.artificial.agent.compose.compat.FileAccessProvider
 import com.tom.rv2ide.artificial.agent.compose.compat.PendingUserQuestion
 import com.tom.rv2ide.artificial.agent.compose.compat.ProvideAcsImageViewer
@@ -481,21 +494,44 @@ private fun PanelContent(
       // ——工具调用在等服务端答案（`askUserQuestion` 是阻塞式端口），答案必须先于后续内容
       // 出现。作为列表项会被滚走，用户就再也看不到问题了。
       if (question != null) {
-        Dialog(onDismissRequest = { onQuestionDone(null) }) {
-          Surface(
-              shape = RoundedCornerShape(Radius.lg),
-              color = MaterialTheme.colorScheme.surface,
-          ) {
-            AskUserQuestionPanel(
-                question = question,
-                // 答案的转换（多选逗号连接、自定义文本优先）由 compat 的 toAnswerList 负责，
-                // 这里只做「谁触发」的分发，不重新发明格式。
-                onConfirm = { onQuestionDone(it) },
-                // 「补充」= 用户不在预设里选，要对每题报「未作答」（空列表）。
-                // **不能用 null**：那是「取消」，工具会据此要求模型不要假定答案，
-                // 而用户点「补充」表达的恰恰是「我要自己说」。
-                onSkip = { onQuestionDone(UserQuestionAnswer(emptyList())) },
-            )
+        Dialog(
+            onDismissRequest = { onQuestionDone(null) },
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false)) {
+          val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
+          SideEffect {
+            // API 30 以下的非浮动 Dialog 主题不带遮罩，显式保留模态层次。
+            dialogWindow?.apply {
+              addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+              setDimAmount(0.32f)
+            }
+          }
+          // Dialog 独立避让系统栏和键盘；不能沿用浮动窗口的 adjustPan 把操作栏推到键盘后面。
+          Box(modifier = Modifier.fillMaxSize()) {
+            Box(modifier = Modifier.matchParentSize().pointerInput(onQuestionDone) {
+              detectTapGestures { onQuestionDone(null) }
+            })
+            BoxWithConstraints(
+                modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(horizontal = Spacing.lg),
+                contentAlignment = Alignment.Center) {
+              Surface(
+                  modifier = Modifier.widthIn(max = 440.dp).fillMaxWidth()
+                      .heightIn(max = minOf(636.dp, maxHeight * 0.85f)),
+                  shape = RoundedCornerShape(Spacing.xl),
+                  color = MaterialTheme.colorScheme.surface,
+                  border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+              ) {
+                AskUserQuestionPanel(
+                    question = question,
+                    // 答案格式由 compat 的 toAnswerList 转换，宿主只分发结果。
+                    onConfirm = { onQuestionDone(it) },
+                    // 「补充」与标题关闭返回空答案；返回键或外部关闭返回 null。
+                    onSkip = { onQuestionDone(UserQuestionAnswer(emptyList())) },
+                )
+              }
+            }
           }
         }
       }
@@ -999,13 +1035,19 @@ internal class AssistantComposePanelHost(
    * @param onDone 答案；null 表示用户取消
    */
   fun askQuestion(question: PendingUserQuestion, onDone: (UserQuestionAnswer?) -> Unit) {
+    // 后台会话的普通询问不能替用户拒绝当前项目选择。
+    if (pendingQuestion.value?.isProjectBinding == true) {
+      onDone(null)
+      return
+    }
+    cancelPendingQuestion()
     questionSink = onDone
     pendingQuestion.value = question
   }
 
-  /** 面板销毁时把未决提问收尾，避免调用方一直等到超时。 */
-  fun cancelPendingQuestion() {
-    finishQuestion(null)
+  /** 指定 id 时只收尾对应提问，避免旧超时关闭后来弹出的选择框。 */
+  fun cancelPendingQuestion(id: String? = null) {
+    if (id == null || pendingQuestion.value?.id == id) finishQuestion(null)
   }
 
   private fun finishQuestion(answer: UserQuestionAnswer?) {

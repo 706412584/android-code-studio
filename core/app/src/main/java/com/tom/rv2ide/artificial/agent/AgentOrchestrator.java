@@ -20,6 +20,8 @@ package com.tom.rv2ide.artificial.agent;
 import android.content.Context;
 import com.tom.rv2ide.ai.agent.AgentEvent;
 import com.tom.rv2ide.ai.agent.AgentPromptBuilder;
+import com.tom.rv2ide.ai.agent.prompt.RunConfiguration;
+import com.tom.rv2ide.ai.tool.ToolSettingsPort;
 import com.tom.rv2ide.ai.agent.AgentRunResult;
 import com.tom.rv2ide.ai.agent.AgentSession;
 import com.tom.rv2ide.ai.agent.RefusalDetector;
@@ -249,6 +251,84 @@ public final class AgentOrchestrator {
 
   /** 当前工作区根目录，由 {@link #setWorkspace} 设置。 */
   private File workspace;
+
+  public interface ProjectBindingHandler {
+    File chooseProject(String conversationId, String reason, ModelCancellationToken cancellation)
+        throws Exception;
+  }
+
+  private volatile ProjectBindingHandler projectBindingHandler;
+
+  public void setProjectBindingHandler(ProjectBindingHandler handler) {
+    projectBindingHandler = handler;
+  }
+
+  /** 只接受最近项目列表中的用户选择；模型输入不能成为目录。 */
+  public ConversationSummary bindConversationProject(String conversationId, File project)
+      throws IOException {
+    String path = selectableProjectPath(project);
+    synchronized (activeCancellations) {
+      if (isRunning(conversationId)) {
+        throw new IOException("会话正在运行，请通过本次项目申请选择，或停止后再绑定。");
+      }
+      String expectedCwd = cwdOf(conversationId);
+      if (expectedCwd == null || (!expectedCwd.isEmpty() && new File(expectedCwd).isDirectory())) {
+        throw new IOException("会话已绑定有效项目，请新建会话后选择其他项目。");
+      }
+      return conversationStore.bindWorkspace(conversationId, expectedCwd, path);
+    }
+  }
+
+  private String selectableProjectPath(File project) throws IOException {
+    if (project == null || !project.isDirectory()) {
+      throw new IOException("项目目录已不存在，请重新选择。");
+    }
+    String path = project.getCanonicalPath();
+    for (File candidate : listSelectableProjects()) {
+      if (path.equals(candidate.getCanonicalPath())) return path;
+    }
+    throw new IOException("项目已不在可选列表中，请重新选择。");
+  }
+
+  private final class RunProjectBinding implements com.tom.rv2ide.ai.tool.ProjectBindingPort {
+    private final String conversationId;
+    private final ModelCancellationToken cancellation;
+    private volatile String path;
+    private java.util.function.Supplier<String> promptFactory;
+    private volatile String systemPrompt;
+
+    RunProjectBinding(String conversationId, String path, ModelCancellationToken cancellation) {
+      this.conversationId = conversationId;
+      this.path = path;
+      this.cancellation = cancellation;
+    }
+
+    @Override public String getWorkspacePath() { return path; }
+
+    @Override public boolean requestBinding(String reason) throws Exception {
+      ProjectBindingHandler handler = projectBindingHandler;
+      if (handler == null || cancellation.isCancelled()) return false;
+      File selected = handler.chooseProject(conversationId, reason, cancellation);
+      if (selected == null) return false;
+      String selectedPath = selectableProjectPath(selected);
+      synchronized (cancellation) {
+        if (cancellation.isCancelled()
+            || activeCancellations.get(conversationId) != cancellation) return false;
+        ConversationSummary summary =
+            conversationStore.bindWorkspace(conversationId, "", selectedPath);
+        path = summary.getCwd();
+        systemPrompt = promptFactory.get();
+      }
+      return true;
+    }
+
+    void setPromptFactory(java.util.function.Supplier<String> factory) {
+      promptFactory = factory;
+      systemPrompt = factory.get();
+    }
+
+    @Override public String getSystemPrompt() { return systemPrompt; }
+  }
 
   /** 当前会话 id；为 null 时 {@link #run} 会新建一个。 */
   private String activeConversationId;
@@ -524,6 +604,15 @@ public final class AgentOrchestrator {
   private com.tom.rv2ide.ai.tool.SessionMessagePort.DeliveryResult resumeSubAgent(
       String name, SubAgentRegistry.Entry entry, String message) {
     String subConversationId = entry.getConversationId();
+    // 后台线程不能重新读取输入框选择，否则受控运行可被下一条的设置放宽。
+    RunConfiguration parentConfiguration = activeConfigurations.get(entry.getParentId());
+    if (parentConfiguration == null || entry.getToolSettings() == null) {
+      return com.tom.rv2ide.ai.tool.SessionMessagePort.DeliveryResult.of(
+          com.tom.rv2ide.ai.tool.SessionMessagePort.Delivery.UNAVAILABLE,
+          SEND_MESSAGE_AGENT_PREFIX + name, "父运行已结束，不能自动续跑子代理。");
+    }
+
+    final RunConfiguration configuration = parentConfiguration.inheritTools(entry.getToolSettings());
 
     // 续跑用的服务商/模型：取**当前设置**里的值。
     //
@@ -560,9 +649,10 @@ public final class AgentOrchestrator {
                         null,
                         message,
                         java.util.Collections.emptyList(),
-                        false);
-                // 前置校验失败（未配服务商/未设工作区）与循环失败都走这里：
-                // runInConversation 对它们返回 failed=true 的结果，而不是抛异常。
+                        false, configuration);
+                // 入队仅表示请求已接收，不能提前发送任务完成通知。
+                if (result != null && result.isQueued()) return;
+                // 前置校验失败与循环失败都返回 failed=true，而不是抛异常。
                 success = result != null && !result.isFailed();
                 if (!success) {
                   recordResumeFailure(subConversationId, result == null ? "返回空结果" : result.getOutput());
@@ -694,6 +784,9 @@ public final class AgentOrchestrator {
   private final java.util.Map<String, ConversationPersistingListener> activeListeners =
       new java.util.concurrent.ConcurrentHashMap<>();
 
+  private final java.util.Map<String, RunConfiguration> activeConfigurations =
+      new java.util.concurrent.ConcurrentHashMap<>();
+
   /** 一条排队的请求：完整记下发起一次运行所需的全部参数。 */
   private static final class QueuedRequest {
     /** 稳定标识：队列面板按它做删除/插入/拖拽的锚点（下标在并发改动下会漂移）。 */
@@ -710,49 +803,7 @@ public final class AgentOrchestrator {
     /** 该条消息的附件元数据（供界面回放缩略图）；无附件时为空列表。 */
     final List<com.tom.rv2ide.ai.protocol.AttachmentMeta> attachments;
 
-    QueuedRequest(
-        String providerId,
-        String modelId,
-        String userRequest,
-        String customBaseUrl,
-        String rawInputJson,
-        String reasoningEffort) {
-      this(providerId, modelId, userRequest, customBaseUrl, rawInputJson, reasoningEffort, null);
-    }
-
-    QueuedRequest(
-        String providerId,
-        String modelId,
-        String userRequest,
-        String customBaseUrl,
-        String rawInputJson,
-        String reasoningEffort,
-        List<com.tom.rv2ide.ai.protocol.AttachmentMeta> attachments) {
-      this(
-          providerId,
-          modelId,
-          userRequest,
-          userRequest,
-          customBaseUrl,
-          rawInputJson,
-          reasoningEffort,
-          attachments,
-          null);
-    }
-
-    QueuedRequest(
-        String providerId,
-        String modelId,
-        String userRequest,
-        String displayContent,
-        String customBaseUrl,
-        String rawInputJson,
-        String reasoningEffort,
-        List<com.tom.rv2ide.ai.protocol.AttachmentMeta> attachments,
-        List<ReferenceMeta> references) {
-      this(providerId, modelId, userRequest, displayContent, customBaseUrl, rawInputJson,
-          reasoningEffort, attachments, references, true);
-    }
+    final RunConfiguration configuration;
 
     QueuedRequest(
         String providerId,
@@ -764,7 +815,8 @@ public final class AgentOrchestrator {
         String reasoningEffort,
         List<com.tom.rv2ide.ai.protocol.AttachmentMeta> attachments,
         List<ReferenceMeta> references,
-        boolean userAuthored) {
+        boolean userAuthored, RunConfiguration configuration) {
+      this.configuration = configuration;
       this.id = java.util.UUID.randomUUID().toString();
       this.providerId = providerId;
       this.modelId = modelId;
@@ -905,17 +957,12 @@ public final class AgentOrchestrator {
 
   /** 该会话队列的只读投影（面板渲染用）；无队列时为空列表。 */
   public List<QueuedEntry> queuedEntries(String conversationId) {
-    if (conversationId == null || conversationId.isEmpty()) {
-      return new ArrayList<>();
-    }
-    java.util.ArrayDeque<QueuedRequest> queue = queuedRequests.get(conversationId);
-    if (queue == null) {
-      return new ArrayList<>();
-    }
     List<QueuedEntry> out = new ArrayList<>();
-    synchronized (queue) {
-      for (QueuedRequest request : queue) {
-        out.add(new QueuedEntry(request));
+    if (conversationId == null || conversationId.isEmpty()) return out;
+    synchronized (activeCancellations) {
+      java.util.ArrayDeque<QueuedRequest> queue = queuedRequests.get(conversationId);
+      if (queue != null) {
+        for (QueuedRequest request : queue) out.add(new QueuedEntry(request));
       }
     }
     return out;
@@ -926,11 +973,9 @@ public final class AgentOrchestrator {
     if (conversationId == null || conversationId.isEmpty() || requestId == null) {
       return false;
     }
-    java.util.ArrayDeque<QueuedRequest> queue = queuedRequests.get(conversationId);
-    if (queue == null) {
-      return false;
-    }
-    synchronized (queue) {
+    synchronized (activeCancellations) {
+      java.util.ArrayDeque<QueuedRequest> queue = queuedRequests.get(conversationId);
+      if (queue == null) return false;
       boolean removed = queue.removeIf(request -> request.id.equals(requestId));
       if (queue.isEmpty()) {
         queuedRequests.remove(conversationId);
@@ -941,14 +986,16 @@ public final class AgentOrchestrator {
 
   /** 按 ID 原子摘取并立即插入；拒绝时把原快照放回队首，附件和引用不丢失。 */
   public boolean interjectQueued(String conversationId, String requestId) {
-    java.util.ArrayDeque<QueuedRequest> queue = queuedRequests.get(conversationId);
-    if (queue == null) return false;
-    synchronized (queue) {
+    if (conversationId == null || conversationId.isEmpty()) return false;
+    synchronized (activeCancellations) {
+      java.util.ArrayDeque<QueuedRequest> queue = queuedRequests.get(conversationId);
+      if (queue == null) return false;
       QueuedRequest selected = null;
       for (QueuedRequest request : queue) {
         if (request.id.equals(requestId)) { selected = request; break; }
       }
       if (selected == null) return false;
+      if (!selected.configuration.equals(activeConfigurations.get(conversationId))) return false;
       queue.remove(selected);
       AgentSession session = activeSessions.get(conversationId);
       UserModelMessage message = new UserModelMessage(
@@ -956,6 +1003,19 @@ public final class AgentOrchestrator {
       message.withAttachments(selected.attachments).withReferences(selected.references);
       if (session != null && session.offerInjectMessage(message)) return true;
       queue.addFirst(selected);
+      drainQueued(conversationId);
+      return false;
+    }
+  }
+
+  public boolean queuedConfigurationDiffers(String conversationId, String requestId) {
+    synchronized (activeCancellations) {
+      java.util.ArrayDeque<QueuedRequest> queue = queuedRequests.get(conversationId);
+      RunConfiguration active = activeConfigurations.get(conversationId);
+      if (queue == null || active == null) return false;
+      for (QueuedRequest request : queue) {
+        if (request.id.equals(requestId)) return !request.configuration.equals(active);
+      }
       return false;
     }
   }
@@ -965,11 +1025,9 @@ public final class AgentOrchestrator {
     if (conversationId == null || conversationId.isEmpty()) {
       return false;
     }
-    java.util.ArrayDeque<QueuedRequest> queue = queuedRequests.get(conversationId);
-    if (queue == null) {
-      return false;
-    }
-    synchronized (queue) {
+    synchronized (activeCancellations) {
+      java.util.ArrayDeque<QueuedRequest> queue = queuedRequests.get(conversationId);
+      if (queue == null) return false;
       List<QueuedRequest> list = new ArrayList<>(queue);
       if (fromIndex < 0 || fromIndex >= list.size() || toIndex < 0 || toIndex >= list.size()) {
         return false;
@@ -985,8 +1043,7 @@ public final class AgentOrchestrator {
   /**
    * 把一条请求排进该会话的队列，返回它在队列中的位置（从 1 开始）。
    *
-   * <p>调用方应先在 {@link #isRunning} 为 true 时才入队；这里不重复判定——判定与入队
-   * 之间的时间差由 {@link #drainQueued} 兜底（队列里的请求总会被发出）。
+   * <p>入队与运行收尾共用锁；若 UI 检查后运行已结束，入队方负责立即启动下一条。
    *
    * @return 前面已有几条（1 表示下一个就是它）
    */
@@ -1038,25 +1095,26 @@ public final class AgentOrchestrator {
       String reasoningEffort,
       List<com.tom.rv2ide.ai.protocol.AttachmentMeta> attachments,
       List<ReferenceMeta> references) {
+    return enqueue(conversationId, providerId, modelId, modelContent, displayContent,
+        customBaseUrl, rawInputJson, reasoningEffort, attachments, references, chatModeStore.snapshot());
+  }
+
+  public int enqueue(String conversationId, String providerId, String modelId, String modelContent,
+      String displayContent, String customBaseUrl, String rawInputJson, String reasoningEffort,
+      List<com.tom.rv2ide.ai.protocol.AttachmentMeta> attachments, List<ReferenceMeta> references,
+      RunConfiguration configuration) {
     if (conversationId == null || conversationId.isEmpty()) {
       return 0;
     }
-    java.util.ArrayDeque<QueuedRequest> queue =
-        queuedRequests.computeIfAbsent(
-            conversationId, k -> new java.util.ArrayDeque<>());
-    synchronized (queue) {
-      queue.addLast(
-          new QueuedRequest(
-              providerId,
-              modelId,
-              modelContent,
-              displayContent,
-              customBaseUrl,
-              rawInputJson,
-              reasoningEffort,
-              attachments,
-              references));
-      return queue.size();
+    synchronized (activeCancellations) {
+      java.util.ArrayDeque<QueuedRequest> queue =
+          queuedRequests.computeIfAbsent(conversationId, k -> new java.util.ArrayDeque<>());
+      queue.addLast(new QueuedRequest(providerId, modelId, modelContent, displayContent,
+          customBaseUrl, rawInputJson, reasoningEffort, attachments, references, true, configuration));
+      int position = queue.size();
+      // UI 的运行态检查可能已过期；收尾之后才入队也必须启动。
+      drainQueued(conversationId);
+      return position;
     }
   }
 
@@ -1065,7 +1123,9 @@ public final class AgentOrchestrator {
     if (conversationId == null || conversationId.isEmpty()) {
       return;
     }
-    queuedRequests.remove(conversationId);
+    synchronized (activeCancellations) {
+      queuedRequests.remove(conversationId);
+    }
   }
 
   /**
@@ -1085,12 +1145,14 @@ public final class AgentOrchestrator {
     if (conversationId == null || conversationId.isEmpty()) {
       return;
     }
-    java.util.ArrayDeque<QueuedRequest> queue =
-        queuedRequests.computeIfAbsent(conversationId, k -> new java.util.ArrayDeque<>());
-    synchronized (queue) {
+    synchronized (activeCancellations) {
+      java.util.ArrayDeque<QueuedRequest> queue =
+          queuedRequests.computeIfAbsent(conversationId, k -> new java.util.ArrayDeque<>());
       queue.addFirst(
           new QueuedRequest(
-              providerId, modelId, userRequest, customBaseUrl, rawInputJson, reasoningEffort));
+              providerId, modelId, userRequest, userRequest, customBaseUrl, rawInputJson,
+              reasoningEffort, null, null, true, chatModeStore.snapshot()));
+      drainQueued(conversationId);
     }
   }
 
@@ -1108,24 +1170,27 @@ public final class AgentOrchestrator {
     if (conversationId == null || conversationId.isEmpty()) {
       return;
     }
-    java.util.ArrayDeque<QueuedRequest> queue = queuedRequests.get(conversationId);
-    if (queue == null) {
-      return;
-    }
-    final QueuedRequest next;
-    synchronized (queue) {
-      next = queue.pollFirst();
-      if (queue.isEmpty()) {
-        queuedRequests.remove(conversationId);
+    synchronized (activeCancellations) {
+      if (isRunning(conversationId)) return;
+      try {
+        if (!ConversationHistory.pendingExecutionRecovery(conversationStore.read(conversationId)).isEmpty()) return;
+      } catch (IOException | RuntimeException e) {
+        // 无法核实旧执行时保留队列，不静默续跑。
+        return;
       }
-    }
-    if (next == null) {
-      return;
-    }
-    Thread worker =
-        new Thread(
+      java.util.ArrayDeque<QueuedRequest> queue = queuedRequests.get(conversationId);
+      if (queue == null) return;
+      final QueuedRequest next = queue.pollFirst();
+      if (queue.isEmpty()) queuedRequests.remove(conversationId);
+      if (next == null) return;
+      // 启动线程前占用运行槽，防止新请求抢在出队消息前运行。
+      ModelCancellationToken cancellation = new ModelCancellationToken();
+      activeCancellations.put(conversationId, cancellation);
+      activeConfigurations.put(conversationId, next.configuration);
+      Thread worker =
+          new Thread(
             () ->
-                runInConversation(
+                runRegisteredConversation(
                     conversationId,
                     next.providerId,
                     next.modelId,
@@ -1143,10 +1208,12 @@ public final class AgentOrchestrator {
                     next.attachments,
                     next.displayContent,
                     next.references,
-                    next.userAuthored),
+                    next.userAuthored,
+                    cancellation, next.configuration),
             "agent-queued");
-    worker.setDaemon(true);
-    worker.start();
+      worker.setDaemon(true);
+      worker.start();
+    }
   }
 
   /**
@@ -1489,7 +1556,7 @@ public final class AgentOrchestrator {
    */
   public ConversationSummary newConversation(String cwd) throws IOException {
     String effectiveCwd = cwd;
-    if (effectiveCwd == null || effectiveCwd.isEmpty()) {
+    if (effectiveCwd == null) {
       effectiveCwd = workspace == null ? "" : workspace.getAbsolutePath();
     }
     ConversationSummary summary =
@@ -1642,6 +1709,7 @@ public final class AgentOrchestrator {
 
   /** 删除会话；若删的是当前会话则清空当前指向。 */
   public void deleteConversation(String conversationId) throws IOException {
+    String cwd = cwdOf(conversationId);
     conversationStore.delete(conversationId);
     // 待办随会话一起删：它的存储是按会话分的（见 todoStoreFor），
     // 留着会在内存 Map 与磁盘上各积一份永远不会被读到的数据。
@@ -1651,10 +1719,10 @@ public final class AgentOrchestrator {
       // 同步清掉持久化记录。不清的话下次启动会恢复到一个已删除的 id，
       // 虽然 restoreLastConversationForWorkspace 有 exists 校验兜底，
       // 但让存储里留着悬空引用没有意义。
-      if (workspace != null) {
+      if (cwd != null && !cwd.isEmpty()) {
         androidx.preference.PreferenceManager.getDefaultSharedPreferences(appContext)
             .edit()
-            .remove(lastConversationKey(workspace))
+            .remove(lastConversationKey(new File(cwd)))
             .apply();
       }
     }
@@ -1694,6 +1762,7 @@ public final class AgentOrchestrator {
    */
   public void setWorkspace(File workspace) {
     this.workspace = workspace;
+    activeConversationId = null;
     restoreLastConversationForWorkspace();
   }
 
@@ -1794,14 +1863,14 @@ public final class AgentOrchestrator {
     persistActiveConversation();
   }
 
-  /** 记住本工作区当前打开的会话。 */
+  /** 按会话自身绑定保存位置，主页未绑定会话不能覆盖编辑器项目的恢复记录。 */
   private void persistActiveConversation() {
-    if (workspace == null || activeConversationId == null || activeConversationId.isEmpty()) {
-      return;
-    }
+    String id = activeConversationId;
+    String cwd = cwdOf(id);
+    if (cwd == null || cwd.isEmpty()) return;
     androidx.preference.PreferenceManager.getDefaultSharedPreferences(appContext)
         .edit()
-        .putString(lastConversationKey(workspace), activeConversationId)
+        .putString(lastConversationKey(new File(cwd)), id)
         .apply();
   }
 
@@ -2029,6 +2098,7 @@ public final class AgentOrchestrator {
     // 向用户提问（多选/单选）。阻塞式：调用方（FloatingAssistantView）切到主线程弹窗，
     // 用户作答后唤醒 agent 循环继续执行。
     registry.register(new com.tom.rv2ide.ai.tool.AskUserQuestionTool());
+    registry.register(new com.tom.rv2ide.ai.tool.RequestProjectBindingTool());
 
     // shell 执行（后端由配置决定：Termux 或 Shizuku）。
     //
@@ -2474,7 +2544,7 @@ public final class AgentOrchestrator {
         new com.tom.rv2ide.ssh.SshShellBackend(
             () -> com.tom.rv2ide.ssh.SshComponents.sessions()));
     registry.setActiveId(settings.getShellBackendId());
-    return registry;
+    return registry.forCall(null);
   }
 
   /**
@@ -2697,6 +2767,15 @@ public final class AgentOrchestrator {
       String reasoningEffort,
       List<com.tom.rv2ide.ai.protocol.AttachmentMeta> attachments,
       List<ReferenceMeta> references) {
+    return run(conversationId, providerId, modelId, modelContent, displayContent, customBaseUrl,
+        listener, rawInputJson, reasoningEffort, attachments, references, chatModeStore.snapshot());
+  }
+
+  public AgentRunResult run(String conversationId, String providerId, String modelId,
+      String modelContent, String displayContent, String customBaseUrl, AgentEvent.Listener listener,
+      String rawInputJson, String reasoningEffort,
+      List<com.tom.rv2ide.ai.protocol.AttachmentMeta> attachments, List<ReferenceMeta> references,
+      RunConfiguration configuration) {
     return runInConversation(
         conversationId,
         providerId,
@@ -2709,7 +2788,7 @@ public final class AgentOrchestrator {
         attachments,
         displayContent,
         references,
-        true);
+        true, configuration);
   }
 
   private AgentRunResult runInConversation(
@@ -2750,7 +2829,16 @@ public final class AgentOrchestrator {
       String displayContent,
       List<ReferenceMeta> references,
       boolean userAuthored) {
+    return runInConversation(requestedConversationId, providerId, modelId, userRequest, customBaseUrl,
+        listener, rawInputJson, reasoningEffort, attachments, displayContent, references,
+        userAuthored, chatModeStore.snapshot());
+  }
 
+  private AgentRunResult runInConversation(String requestedConversationId, String providerId,
+      String modelId, String userRequest, String customBaseUrl, AgentEvent.Listener listener,
+      String rawInputJson, String reasoningEffort,
+      List<com.tom.rv2ide.ai.protocol.AttachmentMeta> attachments, String displayContent,
+      List<ReferenceMeta> references, boolean userAuthored, RunConfiguration configuration) {
     // 先确定本次运行属于哪个会话，再据其 cwd 解析工作区。顺序不能反：工具作用的工作区
     // 必须**跟随会话**，而不是跟随「视图当前打开的项目」——后者会让「历史属于 A 项目、
     // 工具却作用于 B 项目」的错配重新出现（见 restoreMostRecentConversation 的注释）。
@@ -2762,7 +2850,36 @@ public final class AgentOrchestrator {
     // 期间 isRunning 为 false——此时用户再发一条会直接发起第二次运行，两条并发写同一份
     // 会话历史。前置校验的窗口虽短，但「配置有问题时用户连发几条」正是最容易撞上的场景。
     ModelCancellationToken runCancellation = new ModelCancellationToken();
-    activeCancellations.put(conversationId, runCancellation);
+    synchronized (activeCancellations) {
+      if (activeCancellations.putIfAbsent(conversationId, runCancellation) != null) {
+        // 两个入口可能同时通过 UI 的空闲检查；完整请求入队，不能丢掉已消费的草稿。
+        java.util.ArrayDeque<QueuedRequest> queue = queuedRequests.computeIfAbsent(
+            conversationId, k -> new java.util.ArrayDeque<>());
+        queue.addLast(new QueuedRequest(providerId, modelId, userRequest, displayContent,
+            customBaseUrl, rawInputJson, reasoningEffort, attachments, references, userAuthored, configuration));
+        return AgentRunResult.queued();
+      }
+      activeConfigurations.put(conversationId, configuration);
+    }
+    return runRegisteredConversation(conversationId, providerId, modelId, userRequest, customBaseUrl,
+        listener, rawInputJson, reasoningEffort, attachments, displayContent, references,
+        userAuthored, runCancellation, configuration);
+  }
+
+  private AgentRunResult runRegisteredConversation(
+      String conversationId,
+      String providerId,
+      String modelId,
+      String userRequest,
+      String customBaseUrl,
+      AgentEvent.Listener listener,
+      String rawInputJson,
+      String reasoningEffort,
+      List<com.tom.rv2ide.ai.protocol.AttachmentMeta> attachments,
+      String displayContent,
+      List<ReferenceMeta> references,
+      boolean userAuthored,
+      ModelCancellationToken runCancellation, RunConfiguration configuration) {
     // 保活申请：与 activeCancellations 同一区间——覆盖包括前置校验在内的整个运行。
     // 息屏后 CPU 不 suspend、进程有前台服务保护，循环得以继续（见 AgentKeepAlive）。
     AgentKeepAlive.acquire();
@@ -2779,31 +2896,26 @@ public final class AgentOrchestrator {
           attachments,
           displayContent,
           references,
-          userAuthored);
+          userAuthored, configuration);
     } finally {
       // 保活释放必须无条件执行：嵌套 try/finally 保证下面的收尾（广播、取队列）
       // 即使抛异常也不会跳过它——否则计数永远停在 1，前台服务与 wakelock 会
       // 一直挂着（用户看到一条停不掉的通知）。
       try {
-        // 本轮结束：注销实时态持有者。放在广播**之前**——广播会唤醒视图去收尾，
-        // 那些视图不该再查到一份属于已结束运行的快照。
-        activeListeners.remove(conversationId);
-        // 通知所有订阅者「本会话这次运行结束了」。必须广播而不是只靠调用方自己的
-        // 协程收尾：运行可能是另一个入口发起的，那些视图没有对应的 job，只有这个
-        // 事件能让它们把停止键与状态条收掉（见 AgentEvent.Type.RUN_FINISHED）。
-        //
-        // 顺序：先广播终点、再取队列。这样订阅者看到的是「结束 → （若有）新的开始」，
-        // 而不是两条运行的状态交错。
-        broadcastExcept(conversationId, AgentEvent.runFinished(), null);
-        // 无论本次运行因何结束（正常 / 失败 / 取消 / 前置校验不通过），都要消化本会话
-        // 排队的下一条请求。**必须在这里而不是 executeRun 的 finally**：前置校验
-        // （未设工作区、服务商未配置）是直接 return 的，不会进入那边的 try，
-        // 队列就会永久卡住——而「配置有问题」恰恰是用户最容易连着发几条的场景。
-        drainQueued(conversationId);
+        synchronized (activeCancellations) {
+          synchronized (runCancellation) {
+            activeCancellations.remove(conversationId, runCancellation);
+            activeConfigurations.remove(conversationId);
+          }
+          // 与登记/冲突入队互斥，避免收尾漏掉刚入队的请求或清掉下一轮的实时态。
+          activeListeners.remove(conversationId);
+          // 先广播终点、再启动队列，确保各入口看到「结束 → 新的开始」。
+          broadcastExcept(conversationId, AgentEvent.runFinished(), null);
+          // 前置校验失败也须消费队列，不能只放在 executeRun 的 finally 中。
+          drainQueued(conversationId);
+        }
       } finally {
-        // 排队请求会在 drainQueued 里另起线程跑下一次运行，那次 acquire 与本次
-        // release 之间由 AgentKeepAlive 的延迟停止窗口兜住，不会出现
-        // 「停服务→立刻再启」的闪烁。
+        // 排队线程的保活申请由延迟停止窗口衔接，避免服务反复启停。
         AgentKeepAlive.release();
       }
     }
@@ -2822,23 +2934,41 @@ public final class AgentOrchestrator {
       List<com.tom.rv2ide.ai.protocol.AttachmentMeta> attachments,
       String displayContent,
       List<ReferenceMeta> references,
-      boolean userAuthored) {
+      boolean userAuthored, RunConfiguration configuration) {
     String sessionCwd = cwdOf(conversationId);
-    File runWorkspace = resolveRunWorkspace(conversationId);
-    if (runWorkspace == null) {
-      // 区分两种 null：会话绑定的项目目录失效（不回退，见 resolveRunWorkspace），
-      // 与压根没设工作区。前者要说清是哪个目录没了，否则用户不知道该恢复什么。
-      if (sessionCwd != null && !sessionCwd.isEmpty()) {
-        return new AgentRunResult(
-            "该会话绑定的项目目录已不存在：" + sessionCwd + "。请重新打开或迁移该项目后再试。",
-            0,
-            0,
-            true);
-      }
-      return new AgentRunResult("未设置工作区，无法执行。", 0, 0, true);
+    if (sessionCwd == null) {
+      return new AgentRunResult("无法读取会话项目绑定，请重新打开会话。", 0, 0, true);
     }
-    if (!runWorkspace.exists()) {
-      return new AgentRunResult("工作区不存在: " + runWorkspace, 0, 0, true);
+    File runWorkspace = resolveRunWorkspace(conversationId);
+    if (!sessionCwd.isEmpty() && runWorkspace == null) {
+      return new AgentRunResult(
+          "该会话绑定的项目目录已不存在：" + sessionCwd + "。请恢复目录，或点击顶部项目入口重新选择。", 0, 0, true);
+    }
+    List<ConversationLog.EntryLocation> entries;
+    try {
+      entries = conversationStore.read(conversationId);
+      String warning = ConversationHistory.pendingExecutionRecovery(entries);
+      if (!warning.isEmpty()) {
+        ModelCancellationToken recoveryToken = activeCancellations.get(conversationId);
+        if (!userAuthored || recoveryToken == null || !settings.confirmExecutionRecovery(
+            conversationId, warning + "\n\n允许一次仅表示继续本次请求，后续命令仍须单独审批。",
+            recoveryToken::isCancelled)) {
+          return new AgentRunResult(warning, 0, 0, true);
+        }
+        synchronized (deliveryLock) {
+          for (String executionId : ConversationHistory.pendingExecutionIds(entries)) {
+            conversationStore.appendDurable(conversationId,
+                com.tom.rv2ide.ai.agent.conversation.ToolExecutionEntry.create(
+                    new com.tom.rv2ide.ai.tool.ToolExecutionAuditPort.Event(
+                        executionId, "", conversationId, "",
+                        com.tom.rv2ide.ai.tool.ToolExecutionScope.processInstanceId(), "", "execution_recovery",
+                        System.currentTimeMillis(), com.tom.rv2ide.ai.tool.ToolExecutionAuditPort.Stage.RECOVERY_ACKNOWLEDGED,
+                        new org.json.JSONObject())));
+          }
+        }
+      }
+    } catch (IOException | RuntimeException e) {
+      return new AgentRunResult("无法可靠读取或保存执行恢复记录，已停止；未启动后续工具。", 0, 0, true);
     }
     // 只重置**本会话**的危险工具运行内授权：并发会话各有各的桶，
     // 全局清理会让别的会话已批准的规则丢失、重复弹窗。
@@ -2870,11 +3000,16 @@ public final class AgentOrchestrator {
     // 本次运行的浏览器工具实例（同理随运行建立/释放；WebView 持有 native 资源）。
     java.util.List<com.tom.rv2ide.artificial.agent.tool.BrowserTool> browserTools =
         new java.util.ArrayList<>();
-    ToolRegistry registry = buildRegistry(true, mcpClients, browserTools);
+    java.util.Set<String> readOnlyAgents = new java.util.HashSet<>();
+    for (com.tom.rv2ide.ai.agent.builtin.BuiltinAgent builtin : builtinAgentStore.enabled()) {
+      if (builtin.isReadOnly()) readOnlyAgents.add(builtin.toolName());
+    }
+    ToolSettingsPort runSettings = configuration.toolSettings(settings, readOnlyAgents);
+    ToolRegistry registry = buildRegistry(configuration.getChatMode().allowsModification(), mcpClients, browserTools);
     final com.tom.rv2ide.artificial.agent.tool.ConversationReadTool conversationReadTool =
         (com.tom.rv2ide.artificial.agent.tool.ConversationReadTool)
             registry.get(com.tom.rv2ide.ai.tool.api.ToolNames.CONVERSATION_READ);
-    ToolPermissionService permissions = new ToolPermissionService(settings, registry);
+    ToolPermissionService permissions = new ToolPermissionService(runSettings, registry);
     ToolExecutor executor =
         new ToolExecutor(registry, permissions, diffStore == null ? null : newDiffRecorder());
 
@@ -2900,6 +3035,7 @@ public final class AgentOrchestrator {
     }
     // final 引用供下面的 lambda 捕获（cancellation 有二次赋值，不是 effectively final）。
     final ModelCancellationToken runToken = cancellation;
+    RunProjectBinding projectBinding = new RunProjectBinding(conversationId, sessionCwd, runToken);
 
     // 子 agent 槽位：默认主模型；用户可在设置里改用更便宜的副槽省钱（探索类子代理
     // 通常不需要最强模型）。副槽未配置模型时 modelIdFor 回落主模型，不会发出空模型请求。
@@ -2915,8 +3051,8 @@ public final class AgentOrchestrator {
             endpoint,
             subAgentModelId,
             subAgentSlot,
-            runWorkspace.getAbsolutePath(),
-            settings,
+            projectBinding::getWorkspacePath,
+            runSettings,
             cancellation,
             diffStore,
             // 子 agent 继承父会话 id：危险工具授权与父会话同桶，避免重复弹窗。
@@ -2948,71 +3084,49 @@ public final class AgentOrchestrator {
       }
     }
 
-    // 提示词里的工具清单只列**常驻**工具：按需加载的 MCP 工具不在其中——
-    // 它们的完整 schema 由 tool_search 展开时才给出，这里只通过 tool_search 的
-    // promptSupplement（目录）让模型知道它们存在。若列全量，几十个 MCP 工具的
-    // 长描述会把提示词撑爆，正是延迟加载要解决的问题。
-    List<ToolInfo> tools = new ArrayList<>(registry.getRequestableTools());
-    // 协议支持原生工具调用时不注入 XML 兜底格式，否则会诱导模型改用文本调用。
     ModelClient modelClient = new ModelClient();
     boolean nativeTools = modelClient.supportsNativeTools(config);
-    // 对话模式决定提示词里给出多少行动授权。
-    com.tom.rv2ide.ai.agent.prompt.ChatMode chatMode = chatModeStore.get();
+    com.tom.rv2ide.ai.agent.prompt.ChatMode chatMode = configuration.getChatMode();
+    ToolContext visibility = ToolContext.builder().projectBinding(projectBinding).settings(runSettings).build();
+    List<ToolInfo> tools = new ArrayList<>(registry.getRequestableTools());
+    tools.removeIf(tool -> !visibility.allowsTool(tool.getName()));
 
-    // 待办状态注入提示词：只存不读等于没记——模型必须在每轮都看到「我做到哪了」，
-    // 才能在几十轮工具调用之后不丢失进度。
-    // 模式与模型信息同样注入，使模板能按模式/模型差异化措辞。
-    // 待办按会话隔离：注入的必须是**本会话**的清单，否则模型会看到别的项目的任务。
-    String systemPrompt =
-        promptBuilder.build(
-            runWorkspace.getAbsolutePath(),
-            tools,
-            nativeTools,
-            todoStoreFor(conversationId).renderForPrompt(),
-            chatMode,
-            new AgentPromptBuilder.ModelInfo(
-                providerId, modelId, config.getProtocolType().getLabel()));
-
-    // 相关记忆追加在系统提示词之后。
-    // 用本次用户请求作为检索词：记忆条数可能上百，全量注入会占满上下文并稀释重点，
-    // 而「与当前任务相关」正是检索能提供的价值。
-    String relevantMemories =
-        memoryStore.renderForPrompt(userRequest, MAX_MEMORIES_PER_RUN);
-    if (!relevantMemories.isEmpty()) {
-      systemPrompt =
-          systemPrompt + "\n\n[ 已知信息 ]\n" + relevantMemories;
-    }
-
-    // skill 清单：**只有名字与一句话说明**，正文按需用 skill 工具加载。
-    // 这正是渐进披露的关键——几十个 skill 的常驻成本只有几百 token，
-    // 全部展开会把上下文占满，而其中绝大多数与当前任务无关。
-    String skillList = skillRegistry.renderForPrompt();
-    if (!skillList.isEmpty()) {
-      systemPrompt =
-          systemPrompt
-              + "\n\n[ 可用 skill ]\n"
-              + skillList
-              + "\n\n与当前任务相关时，用 skill 工具加载其完整内容。";
-    }
-
-    // 项目规则（项目根的 CLAUDE.md / AGENTS.md）追加在最后。
-    // 放在最后是有意的：模型对提示词末尾的内容注意力更高，而规则是「本项目必须遵守」
-    // 的硬约束，应当压过前面的通用习惯。它按项目根目录读取，因此天然随项目切换而变，
-    // 不会把 A 项目的规矩带进 B 项目——这正是它区别于全局提示词模板的地方。
-    String projectRules =
-        com.tom.rv2ide.ai.agent.ProjectRulesLoader.renderForPrompt(
-            com.tom.rv2ide.ai.agent.ProjectRulesLoader.load(runWorkspace));
-    if (!projectRules.isEmpty()) {
-      systemPrompt = systemPrompt + "\n\n" + projectRules;
-    }
+    // 绑定后重建完整提示词，避免残留「未绑定」说明或旧项目规则；平时复用缓存。
+    projectBinding.setPromptFactory(() -> {
+      String path = projectBinding.getWorkspacePath();
+      List<ToolInfo> visibleTools = new ArrayList<>(registry.getRequestableTools());
+      visibleTools.removeIf(tool -> !visibility.allowsTool(tool.getName()));
+      String prompt = promptBuilder.build(
+          path, visibleTools, nativeTools, todoStoreFor(conversationId).renderForPrompt(),
+          chatMode, new AgentPromptBuilder.ModelInfo(
+              providerId, modelId, config.getProtocolType().getLabel()), configuration.getWorkStyle());
+      if (!chatMode.allowsTools()) return prompt;
+      if (path.isEmpty()) {
+        return prompt + "\n\n当前会话未绑定项目。普通聊天、知识问答无需项目。"
+            + "需要读取、修改或构建工程时，可调用 request_project_binding 请求用户选择项目。"
+            + "用户可以拒绝或关闭；同一任务不要重复申请，不得猜测目录或使用最近项目。";
+      }
+      String memories = memoryStore.renderForPrompt(userRequest, MAX_MEMORIES_PER_RUN);
+      if (!memories.isEmpty()) prompt += "\n\n[ 已知信息 ]\n" + memories;
+      String skills = skillRegistry.renderForPrompt();
+      if (!skills.isEmpty()) {
+        prompt += "\n\n[ 可用 skill ]\n" + skills
+            + "\n\n与当前任务相关时，用 skill 工具加载其完整内容。";
+      }
+      String rules = com.tom.rv2ide.ai.agent.ProjectRulesLoader.renderForPrompt(
+          com.tom.rv2ide.ai.agent.ProjectRulesLoader.load(new File(path)));
+      return rules.isEmpty() ? prompt : prompt + "\n\n" + rules;
+    });
+    String systemPrompt = projectBinding.getSystemPrompt();
 
     // 每次运行一行：方案、模式、工具数、最终字符数与哈希。
     // 切换方案/改模板后对比这一行即可确认「下一条消息是否真的用了新模板」；
     // 只记长度与哈希，不把提示词正文（可能含用户私有约定）写进 logcat。
     log.info(
-        "系统提示词就绪 方案={} 模式={} 工具={} {}字 hash={}",
+        "系统提示词就绪 方案={} 模式={} 工作方式={} 工具={} {}字 hash={}",
         promptTemplateStore.activeProfileId(),
         chatMode.getId(),
+        configuration.getWorkStyle().getId(),
         tools.size(),
         systemPrompt.length(),
         Integer.toHexString(systemPrompt.hashCode()));
@@ -3031,12 +3145,19 @@ public final class AgentOrchestrator {
 
     ToolContext toolContext =
         ToolContext.builder()
-            .homePath(runWorkspace.getAbsolutePath())
+            .projectBinding(projectBinding)
+            .executionScope(com.tom.rv2ide.ai.tool.ToolExecutionScope.forRun(conversationId,
+                event -> {
+                  synchronized (deliveryLock) {
+                    conversationStore.appendDurable(conversationId,
+                        com.tom.rv2ide.ai.agent.conversation.ToolExecutionEntry.create(event));
+                  }
+                }, runToken::isCancelled))
             // 编辑器当前打开的项目：构建类工具（gradle_build/build_variant/test_coverage）
             // 走全局构建服务、只服务于它。会话绑定别的项目时由工具层守卫拦截
             //（见 ToolContext.getProjectMismatchReason），而不是静默构建错误的项目。
             .openProjectPath(currentOpenProjectPath())
-            .settings(settings)
+            .settings(runSettings)
             // 会话 id 随上下文下发：危险工具的运行内授权按会话隔离。
             .conversationId(conversationId)
             // 读图时的缩放实现。工具模块零 Android 依赖，因此由这里注入。
@@ -3103,7 +3224,6 @@ public final class AgentOrchestrator {
             .cancellation(runToken::isCancelled)
             .build();
 
-    List<ConversationLog.EntryLocation> entries = loadEntries(conversationId);
     List<ModelMessage> history =
         entries.isEmpty() ? new ArrayList<>() : ConversationHistory.fold(entries);
 
@@ -3202,6 +3322,7 @@ public final class AgentOrchestrator {
     // 这一步在循环之外，因为压缩结果需要持久化，而循环不接触存储。
     maybeCompact(persistingListener, entries, history, config, overhead);
 
+    toolContext.getExecutionScope().startRun();
     try {
       // 拒绝恢复:首跑正常完成则直接返回;模型拒绝执行时**原地重发**(同参数再请求
       // 一次,翻盘靠系统提示词与采样随机性,工具层不做策略升级)。每次尝试重建会话
@@ -3256,9 +3377,9 @@ public final class AgentOrchestrator {
                   // 收尾时把**未被消费**的注入放回队列头部(保持原序)。
                   List<UserModelMessage> leftover = session.drainLeftoverInjectMessages();
                   if (!leftover.isEmpty()) {
-                    java.util.ArrayDeque<QueuedRequest> queue =
-                        queuedRequests.computeIfAbsent(conversationId, k -> new java.util.ArrayDeque<>());
-                    synchronized (queue) {
+                    synchronized (activeCancellations) {
+                      java.util.ArrayDeque<QueuedRequest> queue =
+                          queuedRequests.computeIfAbsent(conversationId, k -> new java.util.ArrayDeque<>());
                       for (int i = leftover.size() - 1; i >= 0; i--) {
                         queue.addFirst(
                             new QueuedRequest(
@@ -3266,7 +3387,7 @@ public final class AgentOrchestrator {
                                 leftover.get(i).getDisplayContent(), customBaseUrl,
                                 leftover.get(i).getRawInputJson(), reasoningEffort,
                                 leftover.get(i).getAttachments(), leftover.get(i).getReferences(),
-                                leftover.get(i).isUserAuthored()));
+                                leftover.get(i).isUserAuthored(), configuration));
                       }
                     }
                   }
@@ -3285,8 +3406,7 @@ public final class AgentOrchestrator {
       persistingListener.resetDeferAssistantPersistence();
       return runResult;
     } finally {
-      // 只移除本次运行登记的那一个令牌：并发会话各有各的，不能整体清空。
-      activeCancellations.remove(conversationId);
+      toolContext.getExecutionScope().finishRun();
       // 丢弃本会话的运行内危险工具授权记忆（「本次运行内允许」随运行结束失效），
       // 避免条目随会话数累积。
       settings.clearRunApprovedRules(conversationId);
@@ -3347,8 +3467,7 @@ public final class AgentOrchestrator {
    * @return 面向用户的简短结果描述（压掉多少条 / 摘要多少 token）；无可压缩内容或失败时
    *     返回 null，由调用方给出提示。**不抛异常**——压缩是优化，不该让界面崩。
    */
-  public String compactActiveConversation() {
-    String conversationId = activeConversationId;
+  public String compactConversation(String conversationId) {
     if (conversationId == null || conversationId.isEmpty()) {
       return null;
     }
@@ -3648,7 +3767,9 @@ public final class AgentOrchestrator {
     }
     ModelCancellationToken cancellation = activeCancellations.get(conversationId);
     if (cancellation != null) {
-      cancellation.cancel();
+      synchronized (cancellation) {
+        cancellation.cancel();
+      }
     }
   }
 
@@ -3717,7 +3838,7 @@ public final class AgentOrchestrator {
       // 会话绑定的项目目录已被删除/移动。不能回退到视图工作区（见 KDoc）。
       return null;
     }
-    return workspace;
+    return null;
   }
 
   /**
@@ -3752,14 +3873,12 @@ public final class AgentOrchestrator {
       return null;
     }
     try {
-      for (ConversationLog.EntryLocation location : conversationStore.read(conversationId)) {
-        ConversationEntry entry = location.getEntry();
-        if (entry instanceof com.tom.rv2ide.ai.agent.conversation.SessionMetaEntry) {
-          return ((com.tom.rv2ide.ai.agent.conversation.SessionMetaEntry) entry).getCwd();
-        }
-      }
+      List<ConversationLog.EntryLocation> entries = conversationStore.read(conversationId);
+      if (entries.isEmpty()) return null;
+      return com.tom.rv2ide.ai.agent.conversation.ConversationReducer
+          .summarize(conversationId, entries).getCwd();
     } catch (IOException | RuntimeException e) {
-      // 读不出来按「无 cwd」处理，回退到视图工作区。
+      // 读取失败不授权任何工作区。
     }
     return null;
   }

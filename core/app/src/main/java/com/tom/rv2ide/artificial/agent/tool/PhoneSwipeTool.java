@@ -136,6 +136,7 @@ public final class PhoneSwipeTool extends BaseTool {
 
   @Override
   public ToolResult execute(JSONObject input, ToolContext context) {
+    ShellBackendRegistry registry = this.registry.forContext(context);
     for (String key : new String[] {"x1", "y1", "x2", "y2"}) {
       if (!input.has(key)) {
         return error("缺少坐标参数 " + key + "（物理像素）。");

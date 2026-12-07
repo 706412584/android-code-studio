@@ -84,6 +84,7 @@ import com.tom.rv2ide.artificial.agent.compose.theme.Spacing
 import com.tom.rv2ide.resources.R
 import compose.icons.FeatherIcons
 import compose.icons.feathericons.GitBranch
+import compose.icons.feathericons.Folder
 import compose.icons.feathericons.MoreHorizontal
 import compose.icons.feathericons.X
 import compose.icons.feathericons.Maximize2
@@ -172,6 +173,7 @@ internal fun ChatHeader(
      * ——拖动也不会产生任何效果。
      */
     onHeaderDrag: ((dx: Float, dy: Float) -> Unit)? = null,
+    onBindProject: (() -> Unit)? = null,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val permissionPrefs = remember(context) { context.getSharedPreferences("ai_agent_tools", android.content.Context.MODE_PRIVATE) }
@@ -247,6 +249,7 @@ internal fun ChatHeader(
                         workspaceTitle = workspaceTitle,
                         workspacePath = workspacePath,
                         onNewChat = onNewChat,
+                        onBindProject = onBindProject,
                         onGit = onNavigateToGit.takeIf { compact },
                         onTerminal = onNavigateToTerminal.takeIf { compact },
                         onSettings = onOpenSettings,
@@ -285,6 +288,7 @@ private fun HeaderToolsSheet(
     workspaceTitle: String,
     workspacePath: String?,
     onNewChat: () -> Unit,
+    onBindProject: (() -> Unit)?,
     onGit: (() -> Unit)?,
     onTerminal: (() -> Unit)?,
     onSettings: () -> Unit,
@@ -317,6 +321,7 @@ private fun HeaderToolsSheet(
                     }
                 }
             }
+            HeaderToolItem(FeatherIcons.Folder, AppR.string.acs_assistant_bind_project, onBindProject, onDismiss)
             HeaderToolItem(FeatherIcons.Plus, R.string.chat_new_session, onNewChat, onDismiss)
             HeaderToolItem(FeatherIcons.GitBranch, R.string.chat_open_git, onGit, onDismiss)
             HeaderToolItem(FeatherIcons.Terminal, R.string.chat_open_terminal, onTerminal, onDismiss)

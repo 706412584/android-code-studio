@@ -17,6 +17,8 @@
 
 package com.tom.rv2ide.ai.agent.conversation;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -29,6 +31,12 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -181,6 +189,217 @@ final class FileConversationStoreTest {
     List<ConversationSummary> list = store.list();
     assertEquals(1, list.size());
     assertEquals("", list.get(0).getCwd());
+  }
+
+  @Test
+  void bindingPreservesHistoryMetadataAndFork(@TempDir Path dir) throws Exception {
+    FileConversationStore store = storeAt(dir.resolve("conversations"));
+    ConversationSummary original = store.createSubAgent("标题", "", "m", "confirm", "parent", "explore");
+    String id = original.getId();
+    store.append(id, UserMessageEntry.create(null, 1, "你好"));
+    store.append(id, AssistantMessageEntry.create(null, 2, "你好", "", List.of()));
+    List<ConversationLog.EntryLocation> before = store.read(id);
+    Path logFile = store.getDirectory().toPath().resolve(id + ".jsonl");
+    byte[] originalBytes = Files.readAllBytes(logFile);
+    String project = Files.createDirectory(dir.resolve("project")).toFile().getCanonicalPath();
+    ConversationSummary bound = store.bindWorkspace(id, "", project);
+    assertEquals(id, bound.getId());
+    assertEquals(project, bound.getCwd());
+    assertEquals(original.getCreatedAt(), bound.getCreatedAt());
+    assertEquals("标题", bound.getTitle());
+    assertEquals("parent", bound.getParentId());
+    assertEquals("explore", bound.getSubagentType());
+    assertEquals(2, bound.getMessageCount());
+    FileConversationStore reopened = storeAt(dir.resolve("conversations"));
+    List<ConversationLog.EntryLocation> after = reopened.read(id);
+    byte[] boundBytes = Files.readAllBytes(logFile);
+    assertArrayEquals(originalBytes, java.util.Arrays.copyOf(boundBytes, originalBytes.length),
+        "绑定只能追加，不能重序列化或改写任何历史字节");
+    assertEquals(project, reopened.list().get(0).getCwd(), "重开后摘要必须采用绑定日志");
+    assertEquals("", assertInstanceOf(SessionMetaEntry.class, after.get(0).getEntry()).getCwd(),
+        "不能偷偷回写创建时的 cwd");
+    List<ConversationEntry> visible = reopened.readPage(id, "").getEntries();
+    assertEquals(2, visible.size(), "绑定元数据不得出现在可见聊天历史中");
+    assertEquals("你好", assertInstanceOf(UserMessageEntry.class, visible.get(0)).getContent());
+    assertEquals("你好", assertInstanceOf(AssistantMessageEntry.class, visible.get(1)).getContent());
+    assertEquals(before.size() + 1, after.size());
+    for (int i = 0; i < before.size(); i++) {
+      assertEquals(ConversationCodec.toLine(before.get(i).getEntry()),
+          ConversationCodec.toLine(after.get(i).getEntry()));
+    }
+    assertEquals(project, assertInstanceOf(WorkspaceBindingEntry.class,
+        after.get(after.size() - 1).getEntry()).getCwd());
+    assertEquals(project, store.fork(id, after.size() - 1).getCwd());
+    assertEquals("", store.fork(id, before.size() - 1).getCwd());
+    store.bindWorkspace(id, project, project);
+    assertEquals(after.size(), store.read(id).size());
+  }
+
+  @Test
+  void bindingRejectsStaleSelectionMissingConversationAndInvalidDirectory(@TempDir Path dir)
+      throws Exception {
+    FileConversationStore store = storeAt(dir.resolve("conversations"));
+    String id = store.create(null, "", "m", "confirm").getId();
+    String first = Files.createDirectory(dir.resolve("first")).toString();
+    String second = Files.createDirectory(dir.resolve("second")).toString();
+    store.bindWorkspace(id, "", first);
+    assertThrows(IOException.class, () -> store.bindWorkspace(id, "", second));
+    assertThrows(IOException.class, () -> store.bindWorkspace(id, first, "relative"));
+    assertThrows(IOException.class, () -> store.bindWorkspace(id, first, dir.resolve("missing").toString()));
+    assertThrows(IOException.class, () -> store.bindWorkspace(id, first, dir.getRoot().toString()));
+    String canonicalFirst = new File(first).getCanonicalPath();
+    store.bindWorkspace(id, canonicalFirst, second);
+    assertEquals(new File(second).getCanonicalPath(), store.list().get(0).getCwd());
+    store.delete(id);
+    assertThrows(IOException.class, () -> store.bindWorkspace(id, "", first));
+    assertFalse(store.exists(id));
+    assertFalse(Files.exists(store.getDirectory().toPath().resolve(id + ".jsonl")),
+        "过期选择不能复活已删除的会话");
+    assertTrue(storeAt(store.getDirectory().toPath()).list().isEmpty());
+  }
+
+  @Test
+  void invalidWorkspaceSelectionLeavesLogBytesUnchanged(@TempDir Path dir) throws Exception {
+    FileConversationStore store = storeAt(dir.resolve("conversations"));
+    String id = store.create("保留历史", "", "m", "confirm").getId();
+    store.append(id, UserMessageEntry.create(null, 1, "尚未选择项目"));
+    Path log = store.getDirectory().toPath().resolve(id + ".jsonl");
+    byte[] before = Files.readAllBytes(log);
+    Path regularFile = Files.writeString(dir.resolve("not-a-directory"), "文件不是项目");
+
+    assertAll(
+        () -> assertBindingRejectedWithoutWriting(store, id, null, log, before),
+        () -> assertBindingRejectedWithoutWriting(store, id, "", log, before),
+        () -> assertBindingRejectedWithoutWriting(store, id, " \t\n", log, before),
+        () -> assertBindingRejectedWithoutWriting(store, id, "relative/project", log, before),
+        () -> assertBindingRejectedWithoutWriting(store, id, dir.getRoot().toString(), log, before),
+        () -> assertBindingRejectedWithoutWriting(store, id, regularFile.toString(), log, before),
+        () -> assertBindingRejectedWithoutWriting(store, id, dir.resolve("missing").toString(), log, before));
+    assertEquals("", storeAt(store.getDirectory().toPath()).list().get(0).getCwd());
+  }
+
+  private static void assertBindingRejectedWithoutWriting(
+      FileConversationStore store, String id, String selection, Path log, byte[] before)
+      throws IOException {
+    assertThrows(IOException.class, () -> store.bindWorkspace(id, "", selection));
+    assertArrayEquals(before, Files.readAllBytes(log), "拒绝绑定不得向日志追加或回写");
+  }
+
+  @Test
+  void canonicalWorkspaceIsPersistedAndEquivalentSelectionIsANoOp(@TempDir Path dir)
+      throws Exception {
+    FileConversationStore store = storeAt(dir.resolve("conversations"));
+    String id = store.create(null, "", "m", "confirm").getId();
+    Path project = Files.createDirectories(dir.resolve("中文 项目"));
+    Path child = Files.createDirectory(project.resolve("child"));
+    String selected = child.resolve("..").toString();
+    String canonical = project.toFile().getCanonicalPath();
+
+    ConversationSummary bound = store.bindWorkspace(id, "", selected);
+
+    assertEquals(canonical, bound.getCwd());
+    Path log = store.getDirectory().toPath().resolve(id + ".jsonl");
+    byte[] afterFirstBind = Files.readAllBytes(log);
+    FileConversationStore reopened = storeAt(store.getDirectory().toPath());
+    assertEquals(canonical, reopened.bindWorkspace(id, canonical, selected).getCwd());
+    assertArrayEquals(afterFirstBind, Files.readAllBytes(log),
+        "等价路径不能制造重复绑定记录");
+    assertEquals(2, reopened.read(id).size());
+  }
+
+  @Test
+  void staleExpectedWorkspaceCannotSucceedEvenForAlreadyBoundTarget(@TempDir Path dir)
+      throws Exception {
+    FileConversationStore store = storeAt(dir.resolve("conversations"));
+    String id = store.create(null, "", "m", "confirm").getId();
+    String project = Files.createDirectory(dir.resolve("project")).toFile().getCanonicalPath();
+    store.bindWorkspace(id, "", project);
+    Path log = store.getDirectory().toPath().resolve(id + ".jsonl");
+    byte[] beforeRetry = Files.readAllBytes(log);
+    FileConversationStore reopened = storeAt(store.getDirectory().toPath());
+
+    IOException stale = assertThrows(IOException.class,
+        () -> reopened.bindWorkspace(id, "", project));
+    assertThrows(IOException.class, () -> reopened.bindWorkspace(id, null, project));
+
+    assertTrue(stale.getMessage().contains("绑定已变化"), stale.getMessage());
+    assertArrayEquals(beforeRetry, Files.readAllBytes(log));
+    assertEquals(project, reopened.list().get(0).getCwd());
+  }
+
+  @Test
+  void invalidOrMissingSessionCannotCreateConversationDuringBinding(@TempDir Path dir)
+      throws Exception {
+    FileConversationStore store = storeAt(dir.resolve("conversations"));
+    String retained = store.create("保留", "", "m", "confirm").getId();
+    String project = Files.createDirectory(dir.resolve("project")).toString();
+    Path retainedLog = store.getDirectory().toPath().resolve(retained + ".jsonl");
+    byte[] before = Files.readAllBytes(retainedLog);
+
+    assertAll(
+        () -> assertThrows(IOException.class, () -> store.bindWorkspace(null, "", project)),
+        () -> assertThrows(IOException.class, () -> store.bindWorkspace("", "", project)),
+        () -> assertThrows(IOException.class, () -> store.bindWorkspace("../escape", "", project)),
+        () -> assertThrows(IOException.class, () -> store.bindWorkspace("deadbeef", "", project)));
+
+    assertArrayEquals(before, Files.readAllBytes(retainedLog));
+    assertEquals(List.of(retained), store.list().stream().map(ConversationSummary::getId).toList());
+    assertFalse(Files.exists(store.getDirectory().toPath().resolve("deadbeef.jsonl")));
+    assertFalse(Files.exists(dir.resolve("escape.jsonl")));
+  }
+
+  @Test
+  void concurrentSelectionsWithSameExpectedWorkspaceAppendExactlyOneBinding(@TempDir Path dir)
+      throws Exception {
+    FileConversationStore store = storeAt(dir.resolve("conversations"));
+    String id = store.create(null, "", "m", "confirm").getId();
+    String first = Files.createDirectory(dir.resolve("first")).toFile().getCanonicalPath();
+    String second = Files.createDirectory(dir.resolve("second")).toFile().getCanonicalPath();
+    CountDownLatch ready = new CountDownLatch(2);
+    CountDownLatch start = new CountDownLatch(1);
+    ExecutorService workers = Executors.newFixedThreadPool(2);
+    try {
+      Future<ConversationSummary> firstResult = workers.submit(() -> {
+        ready.countDown();
+        assertTrue(start.await(10, TimeUnit.SECONDS));
+        return store.bindWorkspace(id, "", first);
+      });
+      Future<ConversationSummary> secondResult = workers.submit(() -> {
+        ready.countDown();
+        assertTrue(start.await(10, TimeUnit.SECONDS));
+        return store.bindWorkspace(id, "", second);
+      });
+      assertTrue(ready.await(10, TimeUnit.SECONDS));
+      start.countDown();
+
+      List<Object> outcomes = List.of(bindingOutcome(firstResult), bindingOutcome(secondResult));
+
+      assertEquals(1L, outcomes.stream().filter(ConversationSummary.class::isInstance).count(),
+          "同一 expectedCwd 的两个选择只能提交一次");
+      IOException stale = (IOException) outcomes.stream()
+          .filter(IOException.class::isInstance).findFirst().orElseThrow();
+      assertTrue(stale.getMessage().contains("绑定已变化"), stale.getMessage());
+      ConversationSummary winner = (ConversationSummary) outcomes.stream()
+          .filter(ConversationSummary.class::isInstance).findFirst().orElseThrow();
+      FileConversationStore reopened = storeAt(store.getDirectory().toPath());
+      List<ConversationLog.EntryLocation> entries = reopened.read(id);
+      assertEquals(2, entries.size(), "仅创建元数据和获胜的绑定记录");
+      assertEquals(winner.getCwd(), assertInstanceOf(WorkspaceBindingEntry.class,
+          entries.get(1).getEntry()).getCwd());
+      assertEquals(winner.getCwd(), reopened.list().get(0).getCwd());
+    } finally {
+      start.countDown();
+      workers.shutdownNow();
+      assertTrue(workers.awaitTermination(10, TimeUnit.SECONDS));
+    }
+  }
+
+  private static Object bindingOutcome(Future<ConversationSummary> result) throws Exception {
+    try {
+      return result.get(10, TimeUnit.SECONDS);
+    } catch (ExecutionException e) {
+      return assertInstanceOf(IOException.class, e.getCause(), "绑定竞争只能以过期选择失败");
+    }
   }
 
   @Test

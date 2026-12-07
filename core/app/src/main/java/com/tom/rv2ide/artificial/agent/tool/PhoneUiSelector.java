@@ -117,14 +117,11 @@ public final class PhoneUiSelector {
    * netstat 探测（~50ms）换取「可操作的指引」而不是一个 SIGKILL 的乱码。
    */
   public static boolean isU2ServerListening(ShellBackendRegistry registry) {
-    Exec exec = exec(registry, "netstat -ltn | grep -c ':9008'", 5_000L);
-    if (!exec.ok) {
-      return false;
-    }
-    try {
-      // grep -c 输出计数（IPv4+IPv6 双监听时为 2）；>0 即端口被监听。
-      return Integer.parseInt(exec.stdout.trim()) > 0;
-    } catch (NumberFormatException e) {
+    // 本地 TCP 探测不经过 shell，也不接管或终止外部服务。
+    try (java.net.Socket socket = new java.net.Socket()) {
+      socket.connect(new java.net.InetSocketAddress("127.0.0.1", 9008), 500);
+      return true;
+    } catch (java.io.IOException e) {
       return false;
     }
   }
@@ -499,24 +496,21 @@ public final class PhoneUiSelector {
             + "_"
             + SEQ.incrementAndGet()
             + ".xml";
-    // 保留 dump/cat 的退出码：若 dump 失败，&& 短路，rc 即 dump 的失败码；
-    // 最后的 rm 只负责清理，不得覆盖这个码（否则失败会被当成成功，模型误判）。
-    String command =
-        "uiautomator dump "
-            + (compressed ? "--compressed " : "")
-            + quote(path)
-            + " && cat "
-            + quote(path)
-            + "; rc=$?; rm -f "
-            + quote(path)
-            + "; exit $rc";
-
+    String command = "uiautomator dump " + (compressed ? "--compressed " : "") + quote(path);
     Exec exec = exec(registry, command, timeoutMs);
-    if (!exec.ok) {
-      return Dump.failure(exec.error);
+    String contents;
+    try {
+      if (!exec.ok) return Dump.failure(exec.error);
+      java.io.File file = new java.io.File(path);
+      if (file.length() > 4 * 1024 * 1024) return Dump.failure("界面 XML 超过 4 MiB，拒绝读入。");
+      contents = new String(java.nio.file.Files.readAllBytes(file.toPath()), java.nio.charset.StandardCharsets.UTF_8);
+    } catch (java.io.IOException e) {
+      return Dump.failure("无法读取界面临时文件：" + e.getMessage());
+    } finally {
+      new java.io.File(path).delete();
     }
 
-    String xml = extractXml(exec.stdout);
+    String xml = extractXml(contents);
     if (xml == null) {
       StringBuilder sb = new StringBuilder("uiautomator dump 没有返回 XML。");
       String out = trim(exec.stdout, 500);

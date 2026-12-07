@@ -42,7 +42,8 @@ data class PendingUserQuestion(
     /** 本次调用的唯一标识（对应工具调用 id），用于 resolve 时配对。 */
     val id: String,
     /** 本次要问用户的 1-4 个问题。 */
-    val questions: List<QuestionItem>
+    val questions: List<QuestionItem>,
+    val isProjectBinding: Boolean = false,
 )
 
 /**

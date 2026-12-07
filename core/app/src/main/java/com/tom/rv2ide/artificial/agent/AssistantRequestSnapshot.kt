@@ -13,6 +13,7 @@ internal data class AssistantRequestSnapshot(
     val references: List<ReferenceMeta>,
     val rawInputJson: String?,
     val attachments: List<AssistantMessageAdapter.MessageAttachment>,
+    val configuration: com.tom.rv2ide.ai.agent.prompt.RunConfiguration,
 )
 
 /** 图片直接取队列原始载荷；没有落盘路径的附件也必须保留。 */

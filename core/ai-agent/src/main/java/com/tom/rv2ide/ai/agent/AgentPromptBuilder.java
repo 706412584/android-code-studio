@@ -18,6 +18,7 @@
 package com.tom.rv2ide.ai.agent;
 
 import com.tom.rv2ide.ai.agent.prompt.ChatMode;
+import com.tom.rv2ide.ai.agent.prompt.WorkStyle;
 import com.tom.rv2ide.ai.agent.prompt.PromptRenderer;
 import com.tom.rv2ide.ai.agent.prompt.PromptTemplateStore;
 import com.tom.rv2ide.ai.agent.prompt.PromptTemplates;
@@ -130,7 +131,11 @@ public final class AgentPromptBuilder {
       String todoState,
       ChatMode chatMode,
       ModelInfo modelInfo) {
+    return build(homePath, tools, nativeTools, todoState, chatMode, modelInfo, WorkStyle.DEFAULT);
+  }
 
+  public String build(String homePath, List<ToolInfo> tools, boolean nativeTools, String todoState,
+      ChatMode chatMode, ModelInfo modelInfo, WorkStyle workStyle) {
     ChatMode mode = chatMode == null ? ChatMode.DEFAULT : chatMode;
     Map<String, String> values = new HashMap<>();
 
@@ -182,7 +187,8 @@ public final class AgentPromptBuilder {
     values.put(
         "TOOLS_CONTEXT",
         mode.allowsTools()
-            ? PromptRenderer.render(templates.resolve(PromptTemplates.TOOLS_CONTEXT), values)
+            ? PromptRenderer.render(mode.allowsModification() || templates.isCustomized(PromptTemplates.TOOLS_CONTEXT)
+                ? templates.resolve(PromptTemplates.TOOLS_CONTEXT) : "[ 可用工具 ]\n{{TOOL_LIST}}", values)
             : "");
 
     // 文本工具调用格式：仅在不支持原生工具调用且当前模式允许工具时给出。
@@ -211,7 +217,14 @@ public final class AgentPromptBuilder {
 
     // ---- 阶段三：主模板 ----
     String template = templates.resolve(PromptTemplates.SYSTEM_PROMPT);
-    return PromptRenderer.renderAndTidy(template, values);
+    String prompt = PromptRenderer.renderAndTidy(template, values);
+    // 用户模板可以不含占位符，但不能移除本次行动边界与共享准则。
+    String guidance = PromptTemplates.defaultGuidance();
+    if (!prompt.contains(guidance)) prompt += "\n\n" + guidance;
+    String boundary = PromptTemplates.defaultChatModeContext(mode);
+    if (!prompt.contains(boundary)) prompt += "\n\n" + boundary;
+    return prompt + "\n\n" + (workStyle == null ? WorkStyle.DEFAULT : workStyle).render()
+        + "\n行动范围和现有权限优先于工作方式与自定义模板；本次配置在发送时固定。";
   }
 
   /** 工具清单正文：每行 {@code - name: description}，附补充说明。 */

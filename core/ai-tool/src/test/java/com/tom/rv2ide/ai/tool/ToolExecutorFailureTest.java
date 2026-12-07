@@ -118,6 +118,26 @@ final class ToolExecutorFailureTest {
   }
 
   @Test
+  void unboundWorkspaceRejectsAliasesAbsolutePathsAndConfirmedCalls(@TempDir Path dir) throws Exception {
+    Path file = dir.resolve("secret.txt");
+    Files.writeString(file, "不可读取");
+    ToolRegistry registry = new ToolRegistry();
+    registry.register(new FileReadTool());
+    registry.register(new FileWriteTool());
+    registry.register(new ThrowingTool(false));
+    ToolContext context = ToolContext.builder().openProjectPath(dir.toString())
+        .bypassPathProtection(true).extraWriteRoots(java.util.List.of(dir.toString())).build();
+    for (String name : java.util.List.of("read", "file_read", "file_write", "throwing_tool")) {
+      ToolCall call = new ToolCall("c", name,
+          new JSONObject().put("file_path", file.toString()).put("content", "篡改").toString());
+      assertTrue(executor(registry).execute(call, context).getContent().contains("未绑定项目"));
+      assertTrue(executor(registry).executeConfirmed(call, context).getContent().contains("未绑定项目"));
+      assertTrue(executor(registry).executeConfirmed(call, null).getContent().contains("未绑定项目"));
+    }
+    assertEquals("不可读取", Files.readString(file));
+  }
+
+  @Test
   void nullToolCallIsReported() {
     ToolResult result = executor(new ToolRegistry()).execute(null, null);
     assertTrue(result.isError());
@@ -147,7 +167,7 @@ final class ToolExecutorFailureTest {
     ToolRegistry registry = new ToolRegistry();
     registry.register(new FileReadTool());
     ToolResult result =
-        executor(registry).execute(new ToolCall("c1", "file_read", "{not json"), null);
+        executor(registry).execute(new ToolCall("c1", "file_read", "{not json"), ToolContext.builder().homePath("/workspace").build());
     assertTrue(result.isError());
     assertTrue(result.getContent().contains("参数解析失败"), result.getContent());
   }
@@ -157,7 +177,7 @@ final class ToolExecutorFailureTest {
     ToolRegistry registry = new ToolRegistry();
     registry.register(new ThrowingTool(false));
     ToolResult result =
-        executor(registry).execute(new ToolCall("c1", "throwing_tool", "{}"), null);
+        executor(registry).execute(new ToolCall("c1", "throwing_tool", "{}"), ToolContext.builder().homePath("/workspace").build());
     assertTrue(result.isError());
     assertTrue(result.getContent().contains("工具执行失败"), result.getContent());
     assertTrue(result.getContent().contains("boom"), result.getContent());
@@ -171,7 +191,7 @@ final class ToolExecutorFailureTest {
     ToolRegistry registry = new ToolRegistry();
     registry.register(new ThrowingTool(false));
     ToolResult result =
-        executor(registry).executeConfirmed(new ToolCall("c1", "throwing_tool", "{}"), null);
+        executor(registry).executeConfirmed(new ToolCall("c1", "throwing_tool", "{}"), ToolContext.builder().homePath("/workspace").build());
     assertTrue(result.isError());
   }
 

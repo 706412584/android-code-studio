@@ -260,7 +260,7 @@ public final class LogcatReadTool extends BaseTool {
       command.add("*:" + level);
     }
 
-    String pid = packageName.isEmpty() ? null : findPid(packageName);
+    String pid = packageName.isEmpty() ? null : findPid(packageName, context);
     if (!packageName.isEmpty()) {
       if (pid == null) {
         // 两种可能都要说清：应用真没跑，或当前后端查不到别人的进程（Termux 权限较窄）。
@@ -274,7 +274,7 @@ public final class LogcatReadTool extends BaseTool {
       command.add("--pid=" + pid);
     }
 
-    List<String> output = runLogcat(command);
+    List<String> output = runLogcat(command, context);
     if (output == null) {
       // 把后端给出的具体原因带上（如「Shizuku 未授权」「没有可用的 shell 后端」）。
       // 只说「没有可用后端」会让模型与用户都不知道该修哪里。
@@ -391,15 +391,18 @@ public final class LogcatReadTool extends BaseTool {
       context.reportProgress("崩溃判定: " + packageName);
     }
 
-    String pid = findPid(packageName);
+    String pid = findPid(packageName, context);
 
     // 1) crash buffer（按 PID 过滤，若拿到 PID）
     List<String> crashLines =
-        runLogcat(buildCrashCommand(pid, packageName));
+        runLogcat(buildCrashCommand(pid, packageName), context);
 
     // 2) 兜底：main buffer 最近 N 行里找 FATAL / ANR
-    List<String> mainLines = runLogcat(buildMainFatalCommand(pid, packageName));
+    List<String> mainLines = runLogcat(buildMainFatalCommand(pid, packageName), context);
 
+    if (crashLines == null || mainLines == null) {
+      return error("日志读取未完成，不能据此判断未崩溃。\n" + lastFailureNote);
+    }
     List<String> all = new ArrayList<>();
     if (crashLines != null) {
       all.addAll(crashLines);
@@ -627,6 +630,8 @@ public final class LogcatReadTool extends BaseTool {
     command.add("-d");
     command.add("-b");
     command.add("crash");
+    command.add("-t");
+    command.add(String.valueOf(CRASH_SCAN_LINES));
     command.add("-v");
     command.add("threadtime");
     if (pid != null && !pid.isEmpty()) {
@@ -656,7 +661,8 @@ public final class LogcatReadTool extends BaseTool {
    *
    * @return 输出行；无可用后端或超时返回 null（调用方报「未执行」）
    */
-  private List<String> runLogcat(List<String> command) {
+  private List<String> runLogcat(List<String> command, ToolContext context) {
+    ShellBackendRegistry shellBackends = this.shellBackends.forContext(context);
     // 用**任意可用后端**而不是严格要求 Shizuku 的那条路径。
     //
     // 真机实测（Android 16 / PJA110）：没装 Shizuku 时 `shell_execute` 走 Termux 后端
@@ -669,8 +675,8 @@ public final class LogcatReadTool extends BaseTool {
     String cmd = joinCommand(command);
     PhoneShellRunner.Output output =
         PhoneShellRunner.execWithAnyBackend(shellBackends, cmd, TIMEOUT_MS);
-    if ("none".equals(output.channel) || output.timedOut) {
-      lastFailureNote = output.note == null ? "" : output.note;
+    if (!output.ok) {
+      lastFailureNote = output.note + "\n" + output.combined();
       return null;
     }
     // 执行本身失败（后端抛异常等）：记下原因供上层展示。
@@ -694,7 +700,7 @@ public final class LogcatReadTool extends BaseTool {
       if (sb.length() > 0) {
         sb.append(' ');
       }
-      sb.append(part);
+      sb.append("'").append(part.replace("'", "'\\''")).append("'");
     }
     return sb.toString();
   }
@@ -704,7 +710,8 @@ public final class LogcatReadTool extends BaseTool {
    *
    * <p>找不到时返回 null——调用方据此给出明确提示，而不是返回一个空日志列表。
    */
-  private String findPid(String packageName) {
+  private String findPid(String packageName, ToolContext context) {
+    ShellBackendRegistry shellBackends = this.shellBackends.forContext(context);
     if (!PhoneShellRunner.isValidPackage(packageName)) {
       return null;
     }

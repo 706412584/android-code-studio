@@ -20,8 +20,10 @@ package com.tom.rv2ide.ai.agent.context;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.tom.rv2ide.ai.agent.conversation.ConversationCompaction;
 import com.tom.rv2ide.ai.agent.conversation.ConversationHistory;
 import com.tom.rv2ide.ai.protocol.AssistantModelMessage;
 import com.tom.rv2ide.ai.protocol.ModelMessage;
@@ -182,6 +184,43 @@ final class RunContextManagerTest {
         messages(List.of(user("aaaa"), user("bbbb"), user("cccc")), user("dddd"));
     List<ModelMessage> fitted = manager(20_000, 1_000).fit(messages, 4);
     assertEquals(5, fitted.size(), "10808 的预算足以装下 15 tokens 的历史");
+  }
+
+  @Test
+  void increasedOverheadAppliesToNextFitWithoutSplittingToolPair() {
+    UserModelMessage request = user("current request");
+    List<ModelMessage> input = messages(List.of(user("old question"), user("old answer")), request);
+    AssistantModelMessage call = assistantCalling();
+    ToolModelMessage result = toolResult();
+    input.add(call);
+    input.add(result);
+    RunContextManager mgr = manager(ConversationCompaction.RESERVE_OUTPUT_TOKENS + 100, 0);
+    assertEquals(input, mgr.fit(input, 3), "增加开销之前完整历史放得下");
+
+    mgr.setOverheadTokens(100);
+    List<ModelMessage> fitted = mgr.fit(input, 3);
+
+    assertEquals(List.of(input.get(0), request, call, result), fitted,
+        "预算归零时裁历史，但本轮工具调用和结果必须整组保留");
+    assertSame(request, fitted.get(1));
+    assertEquals(100, mgr.overheadTokens());
+  }
+
+  @Test
+  void overheadReplacementIsNotAccumulatedAndNegativeValueClampsToZero() {
+    List<ModelMessage> input = messages(List.of(user("aaaa"), user("bbbb")), user("request"));
+    RunContextManager mgr = manager(ConversationCompaction.RESERVE_OUTPUT_TOKENS + 100, 0);
+    mgr.setOverheadTokens(100);
+    assertEquals(2, mgr.fit(input, 3).size());
+
+    mgr.setOverheadTokens(20);
+    assertEquals(20, mgr.overheadTokens(), "setter 是替换，不是累计");
+    assertEquals(input, mgr.fit(input, 3));
+    mgr.setOverheadTokens(20);
+    assertEquals(20, mgr.overheadTokens(), "同一预算重复刷新应幂等");
+    mgr.setOverheadTokens(-1);
+    assertEquals(0, mgr.overheadTokens());
+    assertEquals(input, mgr.fit(input, 3));
   }
 
   @Test

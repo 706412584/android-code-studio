@@ -108,6 +108,7 @@ public final class PhoneClearDataTool extends BaseTool {
 
   @Override
   public ToolResult execute(JSONObject input, ToolContext context) {
+    ShellBackendRegistry registry = this.registry.forContext(context);
     String packageName = input.optString("packageName", "").trim();
     if (packageName.isEmpty()) {
       return error("packageName 不能为空。");

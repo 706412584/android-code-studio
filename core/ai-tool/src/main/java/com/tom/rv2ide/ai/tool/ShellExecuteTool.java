@@ -232,7 +232,7 @@ public final class ShellExecuteTool extends BaseTool {
 
     // 模型可为单次调用临时指定后端（见 backend 参数说明）；省略时用用户配置的后端。
     String requestedBackend = input.optString("backend", "").trim();
-    ShellBackendRegistry.Resolution resolution = registry.resolve(requestedBackend);
+    ShellBackendRegistry.Resolution resolution = registry.forContext(context).resolve(requestedBackend);
     if (!resolution.isUsable()) {
       return error("没有可用的 shell 后端。" + resolution.getFallbackReason());
     }
@@ -257,7 +257,7 @@ public final class ShellExecuteTool extends BaseTool {
 
     // 后台执行：启动即返回任务句柄，不阻塞循环（见 BackgroundShellPort）。
     if (input.optBoolean("run_in_background", false)) {
-      return startBackground(command, cwd, requestedBackend, timeout, context);
+      return startBackground(command, cwd, backend, timeout, context);
     }
 
     // 接上运行取消信号：用户点停止后，后端的等待循环看到它就会终止进程并返回
@@ -312,7 +312,7 @@ public final class ShellExecuteTool extends BaseTool {
    * 后者会让模型以为命令已在后台跑，实际却阻塞了整个循环。
    */
   private ToolResult startBackground(
-      String command, String cwd, String requestedBackend, long timeout, ToolContext context) {
+      String command, String cwd, ShellBackend backend, long timeout, ToolContext context) {
     BackgroundShellPort port = context == null ? null : context.getBackgroundShell();
     if (port == null) {
       return error("后台执行未接入（当前运行未注入后台命令端口）。请改用同步执行，或去掉 run_in_background。");
@@ -321,8 +321,18 @@ public final class ShellExecuteTool extends BaseTool {
       return error("后台执行不可用：" + port.unavailableReason());
     }
 
-    BackgroundShellPort.TaskStatus status =
-        port.start(command, cwd, requestedBackend, timeout);
+    BackgroundShellPort.TaskStatus status;
+    if (backend instanceof ControlledShellBackend) {
+      try {
+        ControlledShellBackend.Prepared prepared = ((ControlledShellBackend) backend)
+            .prepare(new ShellRequest(command, cwd, timeout, null));
+        status = port.startPrepared(prepared, timeout);
+      } catch (SecurityException | java.util.concurrent.CancellationException e) {
+        return error(e.getMessage());
+      }
+    } else {
+      status = port.start(command, cwd, backend.id(), timeout);
+    }
     if (status == null || status.getState() == BackgroundShellPort.State.FAILED) {
       String reason = status == null ? "未知错误" : status.getError();
       return error("后台任务启动失败：" + reason);

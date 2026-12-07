@@ -12,8 +12,23 @@
   <string name="acs_header_current_project">Current project</string>
   <string name="acs_header_drag_window">Drag to move the floating window</string>
   <string name="acs_header_terminal_unavailable">The terminal could not be opened</string>
-  <string name="acs_ui_assistant_no_project">No project selected</string>
-  <string name="acs_ui_assistant_choose_project">Choose a project from the session drawer</string>
+  <string name="acs_ui_assistant_no_project">Unbound project</string>
+  <string name="acs_ui_assistant_choose_project">Chat without a project, or choose one when needed</string>
+  <string name="acs_assistant_bind_project">Choose project</string>
+  <string name="acs_assistant_keep_unbound">Not now, continue chatting</string>
+  <string name="acs_assistant_bind_confirm">Bind project</string>
+  <string name="acs_assistant_bind_subtitle">Bind a project to this conversation</string>
+  <string name="acs_assistant_bind_why">Why a project is needed</string>
+  <string name="acs_assistant_bind_recent">Recent projects</string>
+  <string name="acs_assistant_bind_count">%1$d available</string>
+  <string name="acs_assistant_bind_scope">Only this conversation; the editor project stays unchanged</string>
+  <string name="acs_assistant_question_subtitle">Your choice guides the next step</string>
+  <string name="acs_assistant_question_single">Choose one</string>
+  <string name="acs_assistant_question_multi">Choose one or more</string>
+  <string name="acs_assistant_question_custom_hint">Or add your own answer</string>
+  <string name="acs_assistant_bind_reason">Bind a project to this conversation. Its messages and draft will be kept.</string>
+  <string name="acs_assistant_bind_empty">No available recent projects. You can keep chatting without a project.</string>
+  <string name="acs_assistant_bind_running">Respond to the current project request, or stop the task before choosing a project.</string>
   <string name="acs_ui_assistant_build">Build</string>
   <string name="acs_ui_assistant_plan">Plan</string>
   <string name="acs_ui_assistant_auto">Auto</string>
@@ -36,4 +51,24 @@
   <string name="acs_prompt_no_model">Configure a model before optimizing.</string>
   <string name="acs_ui_assistant_example_structure">Explain this project’s structure</string>
   <string name="acs_ui_assistant_example_build">Review the build configuration</string>
+  <string name="acs_execution_options">Action scope and work style</string>
+  <string name="acs_action_scope">Action scope</string>
+  <string name="acs_work_style">Work style</string>
+  <string name="acs_execution_next_request">Applies to your next request, not running or queued requests. Work styles never expand permissions.</string>
+  <string name="acs_execution_selector">Action scope: %1$s, work style: %2$s</string>
+  <string name="acs_execution_queue_mismatch">Different action scope or work style. This request stays queued until the current run finishes.</string>
+  <!-- 顺序对应 ChatMode 和 WorkStyle 的稳定枚举顺序。 -->
+  <string-array name="acs_action_labels"><item>Chat</item><item>Plan</item><item>Execute</item><item>Controlled execution</item></string-array>
+  <string-array name="acs_action_short_labels"><item>Chat</item><item>Plan</item><item>Execute</item><item>Control</item></string-array>
+  <string-array name="acs_action_descriptions">
+    <item>Discuss and answer without tools.</item><item>Read and plan without modifying files or running commands.</item>
+    <item>Perform tasks within existing tool permissions.</item><item>Confirm dangerous operations; keep existing read-only restrictions.</item>
+  </string-array>
+  <string-array name="acs_style_labels"><item>General execution</item><item>Evidence-based debugging</item><item>Multi-agent collaboration</item><item>UI and interaction</item><item>Code review</item><item>Learning and explanation</item></string-array>
+  <string-array name="acs_style_short_labels"><item>General</item><item>Debug</item><item>Team</item><item>UI</item><item>Review</item><item>Learn</item></string-array>
+  <string-array name="acs_style_descriptions">
+    <item>Match implementation and verification to the task.</item><item>Reproduce and gather evidence before fixing the cause.</item>
+    <item>Delegate independent tasks; the main agent integrates and validates.</item><item>Check lifecycle, keyboard, themes and actual screenshots.</item>
+    <item>Report evidenced issues without applying fixes automatically.</item><item>Explain principles and trade-offs without automatic changes.</item>
+  </string-array>
 </resources>

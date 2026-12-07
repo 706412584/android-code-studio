@@ -210,6 +210,7 @@ private class ToolsActionOptions(
 ) : IPreferenceGroup() {
   init {
     addPreference(ChatModePreference())
+    addPreference(WorkStylePreference())
     addPreference(PermissionModePreference())
     addPreference(AuthorizedToolsPreference())
   }
@@ -1362,6 +1363,39 @@ private class ChatModePreference(
           val selected = modes[which]
           store.set(selected)
           preference.summary = "${selected.label} — ${selected.description}"
+          dialog.dismiss()
+        }
+        .setNegativeButton(android.R.string.cancel, null)
+        .show()
+    return true
+  }
+}
+
+@Parcelize
+private class WorkStylePreference(
+    override val key: String = "work_style",
+    override val title: Int = com.tom.rv2ide.R.string.acs_work_style,
+    override val summary: Int? = null,
+) : BasePreference() {
+  override fun onCreatePreference(context: Context): Preference = Preference(context).apply {
+    key = "work_style"
+    title = context.getString(com.tom.rv2ide.R.string.acs_work_style)
+    val current = com.tom.rv2ide.artificial.agent.PrefsChatModeStore(context).getWorkStyle()
+    summary = context.resources.getStringArray(com.tom.rv2ide.R.array.acs_style_labels)[current.ordinal]
+  }
+
+  override fun onPreferenceClick(preference: Preference): Boolean {
+    val context = preference.context
+    val store = com.tom.rv2ide.artificial.agent.PrefsChatModeStore(context)
+    val styles = com.tom.rv2ide.ai.agent.prompt.WorkStyle.values()
+    val labels = context.resources.getStringArray(com.tom.rv2ide.R.array.acs_style_labels)
+    val descriptions = context.resources.getStringArray(com.tom.rv2ide.R.array.acs_style_descriptions)
+    com.google.android.material.dialog.MaterialAlertDialogBuilder(context)
+        .setTitle(com.tom.rv2ide.R.string.acs_work_style)
+        .setSingleChoiceItems(labels.indices.map { "${labels[it]} — ${descriptions[it]}" }.toTypedArray(),
+            store.getWorkStyle().ordinal) { dialog, which ->
+          store.setWorkStyle(styles[which])
+          preference.summary = labels[which]
           dialog.dismiss()
         }
         .setNegativeButton(android.R.string.cancel, null)

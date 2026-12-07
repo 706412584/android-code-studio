@@ -76,18 +76,6 @@ public final class PhoneWaitForTool extends BaseTool {
   /** 探测/查询 Activity 的命令超时。 */
   private static final long PROBE_TIMEOUT_MS = 10_000L;
 
-  /**
-   * 取前台 Activity 的命令。
-   *
-   * <p>先看 {@code dumpsys activity}（Android 10 的 {@code mResumedActivity}、
-   * Android 13+ 的 {@code topResumedActivity} 都含 "ResumedActivity"）；取不到时
-   * 退回窗口焦点（{@code mCurrentFocus}），二者都带 {@code pkg/Activity} 形态，
-   * 可由 {@link PhoneUiSelector#extractComponent} 解析。
-   */
-  private static final String ACTIVITY_CMD =
-      "dumpsys activity activities | grep -m1 ResumedActivity"
-          + " || dumpsys window windows | grep -m1 mCurrentFocus";
-
   private final ShellBackendRegistry registry;
 
   /** 仅用于定位 dump 临时文件目录（app 外部私有目录），避免写公共存储根。 */
@@ -182,6 +170,7 @@ public final class PhoneWaitForTool extends BaseTool {
 
   @Override
   public ToolResult execute(JSONObject input, ToolContext context) {
+    ShellBackendRegistry registry = this.registry.forContext(context);
     PhoneUiSelector.Selector selector = PhoneUiSelector.Selector.fromJson(input);
     boolean wantNode = !selector.isEmpty();
     String activity = input.optString("activity", "").trim();
@@ -195,7 +184,7 @@ public final class PhoneWaitForTool extends BaseTool {
     long timeout = clampTimeout(input.optDouble("timeoutMs", DEFAULT_TIMEOUT_MS));
 
     // 先探测后端是否有 adb 权限：没有就立即报错，不要空等满超时。
-    PhoneUiSelector.Exec probe = PhoneUiSelector.exec(registry, "true", PROBE_TIMEOUT_MS);
+    PhoneUiSelector.Exec probe = PhoneUiSelector.exec(registry, "id -u", PROBE_TIMEOUT_MS);
     if (!probe.ok) {
       return error(probe.error);
     }
@@ -217,6 +206,9 @@ public final class PhoneWaitForTool extends BaseTool {
     String lastActivitySeen = "";
 
     while (true) {
+      if (context != null && context.getCancellation() != null && context.getCancellation().isCancelled()) {
+        return error("等待已取消。");
+      }
       boolean nodeOk = true;
       boolean activityOk = true;
 
@@ -236,9 +228,13 @@ public final class PhoneWaitForTool extends BaseTool {
       }
 
       if (wantActivity) {
-        PhoneUiSelector.Exec exec = PhoneUiSelector.exec(registry, ACTIVITY_CMD, PROBE_TIMEOUT_MS);
+        PhoneUiSelector.Exec exec = PhoneUiSelector.exec(registry, "dumpsys activity activities", PROBE_TIMEOUT_MS);
+        String[] component = focusedComponent(exec.stdout);
+        if (exec.ok && component == null) {
+          exec = PhoneUiSelector.exec(registry, "dumpsys window windows", PROBE_TIMEOUT_MS);
+          component = focusedComponent(exec.stdout);
+        }
         if (exec.ok) {
-          String[] component = PhoneUiSelector.extractComponent(exec.stdout);
           lastActivitySeen = component == null ? "" : component[0] + "/" + component[1];
           activityOk = component != null && matchesActivity(component, activity);
         } else {
@@ -273,6 +269,16 @@ public final class PhoneWaitForTool extends BaseTool {
 
       sleep(POLL_INTERVAL_MS);
     }
+  }
+
+  private static String[] focusedComponent(String output) {
+    for (String line : output.split("\n")) {
+      if (line.contains("ResumedActivity") || line.contains("mCurrentFocus")) {
+        String[] component = PhoneUiSelector.extractComponent(line);
+        if (component != null) return component;
+      }
+    }
+    return null;
   }
 
   /** 成功时报告观测到的实际状态。 */

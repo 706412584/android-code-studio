@@ -48,40 +48,55 @@ public final class TermuxPythonBackend implements PythonBackend {
 
   @Override
   public Result run(File script, File cwd, long timeoutMs, String stdin) {
+    return new Result("Python 执行必须通过单次审批入口。", -1);
+  }
+
+  @Override
+  public Result runControlled(File script, File cwd, long timeoutMs, String stdin,
+      com.tom.rv2ide.ai.tool.ToolContext context, String expectedDigest) throws java.io.IOException {
+    if (script.length() > 256 * 1024) return new Result("脚本过大，拒绝读入。", -1);
+    String code = new String(java.nio.file.Files.readAllBytes(script.toPath()),
+        java.nio.charset.StandardCharsets.UTF_8);
+    if (!com.tom.rv2ide.ai.tool.ToolExecutionScope.fingerprint(code).equals(expectedDigest)
+        || !com.tom.rv2ide.ai.tool.ControlledShellBackend.confirmCode(context, "python",
+            android.os.Process.myUid(), code, cwd.getCanonicalPath())) {
+      return new Result("脚本已改变、含已知提权操作或未获单次批准，未执行。", -1);
+    }
+    String current = new String(java.nio.file.Files.readAllBytes(script.toPath()),
+        java.nio.charset.StandardCharsets.UTF_8);
+    if (!com.tom.rv2ide.ai.tool.ToolExecutionScope.fingerprint(current).equals(expectedDigest)) {
+      return new Result("审批后脚本内容发生变化，未执行。", -1);
+    }
     File prefix = new File(TermuxConstants.TERMUX_PREFIX_DIR_PATH);
     Process process = null;
     try {
-      String scriptPath = script.getAbsolutePath();
-      // Termux 库路径必须注入：python 是动态链接 Termux 前缀库的。
-      // 脚本路径不转义——它由我们生成（acs-py-数字.py），无特殊字符。
-      ProcessBuilder pb =
-          new ProcessBuilder(
-              "/system/bin/sh",
-              "-c",
-              "PATH='" + new File(prefix, "bin").getAbsolutePath()
-                  + ":$PATH' LD_LIBRARY_PATH='"
-                  + new File(prefix, "lib").getAbsolutePath()
-                  + "' '"
-                  + pythonBinary().getAbsolutePath()
-                  + "' '"
-                  + scriptPath
-                  + "'");
+      // 执行已审批的内存快照，避免审批后替换临时脚本，也不通过 shell 拼路径。
+      ProcessBuilder pb = new ProcessBuilder(pythonBinary().getAbsolutePath(), "-c", code);
+      pb.environment().put("PATH", new File(prefix, "bin").getAbsolutePath()
+          + ":" + pb.environment().getOrDefault("PATH", "/system/bin"));
+      pb.environment().put("LD_LIBRARY_PATH", new File(prefix, "lib").getAbsolutePath());
       if (cwd != null && cwd.isDirectory()) {
         pb.directory(cwd);
       }
       pb.redirectErrorStream(true);
+      context.getExecutionScope().requireActive();
+      context.getExecutionScope().record(com.tom.rv2ide.ai.tool.ToolExecutionAuditPort.Stage.DISPATCHING,
+          new org.json.JSONObject().put("backend", "python").put("uid", android.os.Process.myUid())
+              .put("cwd", cwd.getCanonicalPath()).put("fingerprint", expectedDigest));
       process = pb.start();
 
       final Process p = process;
-      if (stdin != null && !stdin.isEmpty()) {
+      Thread writer = new Thread(() -> {
         try (OutputStream os = p.getOutputStream()) {
-          os.write(stdin.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+          if (stdin != null && !stdin.isEmpty()) os.write(stdin.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        } catch (java.io.IOException ignored) {
+          // 取消或子进程提前关闭输入。
         }
-      } else {
-        p.getOutputStream().close();
-      }
+      }, "ai-python-stdin");
+      writer.setDaemon(true);
+      writer.start();
 
-      // 读输出与等待并行：waitFor 带超时，输出缓冲由进程退出保证排空。
+      // 输出始终排空，但只保留有界前缀，避免脚本打爆应用内存。
       final java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream();
       Thread reader =
           new Thread(
@@ -90,28 +105,44 @@ public final class TermuxPythonBackend implements PythonBackend {
                   byte[] chunk = new byte[8192];
                   int n;
                   while ((n = is.read(chunk)) > 0) {
-                    buffer.write(chunk, 0, n);
+                    synchronized (buffer) {
+                      int keep = Math.min(n, 4 * 1024 * 1024 - buffer.size());
+                      if (keep > 0) buffer.write(chunk, 0, keep);
+                    }
                   }
                 } catch (Exception ignored) {
                   // 进程被杀时流断开：退出码已表达结果。
                 }
               });
+      reader.setDaemon(true);
       reader.start();
 
-      boolean finished = process.waitFor(timeoutMs, TimeUnit.MILLISECONDS);
+      long deadline = System.currentTimeMillis() + timeoutMs;
+      boolean finished = false;
+      while (!context.getExecutionScope().isCancelled() && System.currentTimeMillis() < deadline) {
+        if (process.waitFor(Math.min(250L, Math.max(1L, deadline - System.currentTimeMillis())),
+            TimeUnit.MILLISECONDS)) { finished = true; break; }
+      }
       if (!finished) {
         process.destroyForcibly();
         reader.join(2000);
-        return new Result("（执行超时，进程已终止）", -1);
+        return new Result(context.getExecutionScope().isCancelled()
+            ? "（执行已取消，已尝试终止进程；不能撤销已发生的修改）" : "（执行超时，已尝试终止进程）", -1);
       }
       reader.join(2000);
       String output = new String(buffer.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);
+      if (buffer.size() >= 4 * 1024 * 1024) output += "\n（输出已截断）";
       return new Result(output, process.exitValue());
+    } catch (com.tom.rv2ide.ai.tool.ToolExecutionScope.AuditFailure e) {
+      throw e;
     } catch (Exception e) {
       if (process != null) {
         process.destroyForcibly();
       }
+      if (e instanceof InterruptedException) Thread.currentThread().interrupt();
       return new Result("（执行失败：" + e.getMessage() + "）", -1);
+    } finally {
+      if (process != null) process.destroyForcibly();
     }
   }
 

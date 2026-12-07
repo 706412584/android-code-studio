@@ -98,6 +98,9 @@ public final class ConversationCodec {
             // 旧文件没有这两个字段，optString 返回空串 → 判为普通根会话。
             json.optString(SessionMetaEntry.FIELD_PARENT_ID, ""),
             json.optString(SessionMetaEntry.FIELD_SUBAGENT_TYPE, ""));
+      case WORKSPACE_BINDING:
+        return new WorkspaceBindingEntry(
+            uuid, parentUuid, timestamp, json.getString(WorkspaceBindingEntry.FIELD_CWD));
       case USER:
         return new UserMessageEntry(
             uuid,
@@ -140,6 +143,10 @@ public final class ConversationCodec {
             json.optString(ToolResultEntry.FIELD_IMAGE_REF, ""),
             imageDir,
             readStringArray(json.optJSONArray(ToolResultEntry.FIELD_STEPS)));
+      case TOOL_EXECUTION:
+        return new ToolExecutionEntry(uuid, parentUuid,
+            com.tom.rv2ide.ai.tool.ToolExecutionAuditPort.Event.fromJson(
+                json.getJSONObject(ToolExecutionEntry.FIELD_EVENT)));
       case CUSTOM_TITLE:
       case AI_TITLE:
         return new TitleEntry(
