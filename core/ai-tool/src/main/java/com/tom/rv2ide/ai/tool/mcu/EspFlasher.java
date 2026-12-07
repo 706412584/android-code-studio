@@ -50,8 +50,18 @@ public final class EspFlasher {
   /** SYNC 波特率：ESP32 ROM 固定 115200 起步。 */
   public static final int SYNC_BAUD = 115200;
 
-  /** 数据块大小：ROM loader 要把整块读进 RAM，16K 是 esptool 同款。 */
+  /**
+   * 数据块大小（UART 桥）：esptool 的 ESP_RAM_BLOCK 同款 16K。
+   *
+   * <p><b>USB-JTAG 上必须用小块</b>（{@link #USB_BLOCK_SIZE}）：实机
+   * 踩坑——16KB 的 FLASH_DATA 帧（SLIP 编码后 16KB+ 单帧）超过
+   * USB-JTAG ROM 的接收缓冲，ROM 收到截断帧直接回 error=5
+   * 「消息格式无效」。esptool 对 OTG 设备用 0x800（USB_OTG_BLOCK_SIZE）。
+   */
   private static final int BLOCK_SIZE = 0x4000;
+
+  /** USB-JTAG-Serial 的块上限（esptool USB_OTG_BLOCK_SIZE 同款）。 */
+  private static final int USB_BLOCK_SIZE = 0x800;
 
   /** SYNC 尝试次数与间隔（esptool 同款节奏）。 */
   private static final int SYNC_ATTEMPTS = 8;
@@ -114,15 +124,17 @@ public final class EspFlasher {
     if (progress != null) progress.onProgress(10, "SPI 已配置");
 
     // FLASH_BEGIN：ROM loader 在此擦除目标区（eraseSize 按块对齐向上取整）。
-    int blocks = (firmware.length + BLOCK_SIZE - 1) / BLOCK_SIZE;
-    long eraseSize = ((long) blocks) * BLOCK_SIZE;
+    // USB-JTAG 用小块（见 USB_BLOCK_SIZE 的注释）。
+    int blockSize = usbStyle == UsbStyle.NATIVE_CDC ? USB_BLOCK_SIZE : BLOCK_SIZE;
+    int blocks = (firmware.length + blockSize - 1) / blockSize;
+    long eraseSize = ((long) blocks) * blockSize;
     command(EspRomProtocol.CMD_FLASH_BEGIN,
-        EspRomProtocol.flashBeginData(eraseSize, blocks, BLOCK_SIZE, offset), 0, ERASE_TIMEOUT_MS);
+        EspRomProtocol.flashBeginData(eraseSize, blocks, blockSize, offset), 0, ERASE_TIMEOUT_MS);
 
     // FLASH_DATA × N：每块 16 字节参数头 + 数据，checksum 只算数据段。
     for (int seq = 0; seq < blocks; seq++) {
-      int from = seq * BLOCK_SIZE;
-      int len = Math.min(BLOCK_SIZE, firmware.length - from);
+      int from = seq * blockSize;
+      int len = Math.min(blockSize, firmware.length - from);
       byte[] block = new byte[len];
       System.arraycopy(firmware, from, block, 0, len);
       byte[] header = EspRomProtocol.flashDataHeader(len, seq);
