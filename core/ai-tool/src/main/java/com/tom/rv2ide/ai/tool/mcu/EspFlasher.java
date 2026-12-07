@@ -130,7 +130,11 @@ public final class EspFlasher {
         ERASE_TIMEOUT_MS);
 
     // FLASH_DATA × N：每块 16 字节参数头 + 数据，checksum 只算数据段。
+    // 块间 50ms 节流：USB-JTAG ROM 持续大流量会端点断链（rc=-1，
+    // 实机 273KB 固件在第 N 块后断——224B 测试不可见）。50ms 给
+    // ROM 的 flash 写周期留足时间。
     for (int seq = 0; seq < blocks; seq++) {
+      if (seq > 0) sleep(50);
       int from = seq * FLASH_WRITE_BLOCK;
       int len = Math.min(FLASH_WRITE_BLOCK, firmware.length - from);
       byte[] block = new byte[len];
@@ -139,8 +143,8 @@ public final class EspFlasher {
       ByteArrayOutputStream frame = new ByteArrayOutputStream(16 + len);
       frame.write(header, 0, header.length);
       frame.write(block, 0, len);
-      command(EspRomProtocol.CMD_FLASH_DATA, frame.toByteArray(),
-          EspRomProtocol.dataChecksum(block), CMD_TIMEOUT_MS * 5);
+      writeDataBlockWithRetry(frame.toByteArray(),
+          EspRomProtocol.dataChecksum(block), seq);
       if (progress != null) {
         progress.onProgress(10 + (int) (80.0 * (seq + 1) / blocks), "写入 " + (seq + 1) + "/" + blocks);
       }
@@ -172,7 +176,24 @@ public final class EspFlasher {
    * app 入口，实机会报 error=6，不要用）。
    */
   public void runUserCode() throws IOException, ProtocolException {
-    command(EspRomProtocol.CMD_FLASH_END, new byte[] {0, 0, 0, 0}, 0, CMD_TIMEOUT_MS);
+    // FLASH_END(0)=reboot：部分 ROM/板型会回 error=6（reboot 被拒——
+    // 实测数据已写入且 MD5 一致，拒绝无害）。失败时降级为 DTR/RTS
+    // 硬复位（等价用户按 RST 键）——芯片从 flash 冷启动跑新固件。
+    try {
+      command(EspRomProtocol.CMD_FLASH_END, new byte[] {0, 0, 0, 0}, 0, CMD_TIMEOUT_MS);
+    } catch (ProtocolException e) {
+      // 数据已在 flash，硬复位让芯片从 flash 启动。
+      hardReset();
+    }
+  }
+
+  /** DTR/RTS 硬复位（等价按板上 RST 键）：脉冲 EN 拉低。 */
+  private void hardReset() throws IOException {
+    port.setControlLines(false, false);
+    sleep(50);
+    port.setControlLines(false, true);   // EN=LOW（复位）
+    sleep(100);
+    port.setControlLines(false, false);  // 释放
   }
 
   /**
@@ -310,7 +331,31 @@ public final class EspFlasher {
     port.setControlLines(false, false);  // 出复位
   }
 
-  /** 只做 SYNC（进入序列由调用方先做：USB-JTAG 要 close→reopen）。 */
+  /**
+   * FLASH_DATA 块写，带断链自愈：USB-JTAG 大流量下端点偶发断链
+   * （rc=-1），purge 接收缓冲后重发本块（最多 3 次）。
+   */
+  private void writeDataBlockWithRetry(byte[] frame, int checksum, int seq)
+      throws IOException, ProtocolException {
+    IOException last = null;
+    for (int attempt = 0; attempt < 3; attempt++) {
+      try {
+        command(EspRomProtocol.CMD_FLASH_DATA, frame, checksum, CMD_TIMEOUT_MS * 5);
+        return;
+      } catch (IOException e) {
+        last = e;
+        // 断链自愈：丢掉错位残留，给端点恢复时间再重发。
+        port.purge();
+        sleep(200);
+      }
+    }
+    throw new IOException("FLASH_DATA 块 " + seq + " 连续 3 次失败: "
+        + (last != null ? last.getMessage() : ""));
+  }
+
+  /**
+
+/** 只做 SYNC（进入序列由调用方先做：USB-JTAG 要 close→reopen）。 */
   void syncOnly() throws IOException, ProtocolException {
     sync();
   }
