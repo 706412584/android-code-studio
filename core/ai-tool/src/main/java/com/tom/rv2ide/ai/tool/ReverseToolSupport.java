@@ -27,10 +27,7 @@ import java.util.List;
  * 「探测可执行文件 → 拼命令 → 执行 → 解析输出」骨架，抽在这里避免四个工具各写一遍。
  * 全部为纯 Java、只依赖 {@link ShellBackend} 接口，因此可在 JVM 上用 fake backend 单测。
  *
- * <p><b>为什么探测用 login shell</b>：shell 后端不设 PATH（见 CodeGraphTool 的实测注释），
- * 裸名会 command not found。`sh -lc` 会 source profile、设好 Termux 的 `$PREFIX/bin`，
- * 因此 `sh -lc 'command -v <name>'` 能拿到可执行文件的**绝对路径**；拿到后再以绝对路径
- * 调用，与 CodeGraphTool 的「绝对路径调用」策略一致。
+ * <p>探测不加载 login profile，避免查询路径时执行启动脚本；PATH 未配置时检查固定候选路径。
  */
 final class ReverseToolSupport {
 
@@ -75,12 +72,12 @@ final class ReverseToolSupport {
   /**
    * 探测一个可执行文件的绝对路径；找不到返回 null（调用方据此给出安装提示）。
    *
-   * <p>先 `sh -lc 'command -v <name>'`（login shell 设 PATH），再逐个试候选绝对路径。
+   * <p>先用 command -v，再逐个检查候选绝对路径；不启动 login shell。
    */
   static String probeExecutable(ShellBackend backend, String name, String cwd) {
-    // 1) login shell 探测：PATH 由 login shell 设好，覆盖 Termux $PREFIX/bin。
+    // 不加载 profile；可执行文件探测不能顺带运行用户启动脚本。
     ShellRequest.ShellResult r =
-        run(backend, "sh -lc 'command -v " + name + "'", cwd, PROBE_TIMEOUT_MS, null);
+        run(backend, "command -v " + quote(name), cwd, PROBE_TIMEOUT_MS, null);
     String path = r.getStdout() == null ? "" : r.getStdout().trim();
     if (r.getExitCode() == 0 && path.startsWith("/")) {
       return path;

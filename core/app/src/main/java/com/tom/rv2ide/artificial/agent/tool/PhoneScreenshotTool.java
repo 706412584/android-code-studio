@@ -171,6 +171,7 @@ public final class PhoneScreenshotTool extends BaseTool {
 
   @Override
   public ToolResult execute(JSONObject input, ToolContext context) {
+    ShellBackendRegistry shellBackends = this.shellBackends.forContext(context);
     int maxDimension = (int) input.optDouble("maxDimension", DEFAULT_MAX_DIMENSION_PX);
     if (maxDimension <= 0) {
       maxDimension = 0; // 显式 0 = 不缩放

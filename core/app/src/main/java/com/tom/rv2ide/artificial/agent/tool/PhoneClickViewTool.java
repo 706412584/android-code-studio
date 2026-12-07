@@ -148,6 +148,7 @@ public final class PhoneClickViewTool extends BaseTool {
 
   @Override
   public ToolResult execute(JSONObject input, ToolContext context) {
+    ShellBackendRegistry registry = this.registry.forContext(context);
     PhoneUiSelector.Selector selector = PhoneUiSelector.Selector.fromJson(input);
     if (selector.isEmpty()) {
       return error("未提供定位条件。resourceId / text / contentDesc / className 至少给一个。");

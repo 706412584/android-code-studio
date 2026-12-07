@@ -261,7 +261,8 @@ public final class AgentPipelineTool extends BaseTool {
       SubAgentRunner.Result result =
           runner.run(
               new SubAgentRunner.Request(
-                  task, mode, depth, null, ToolNameFilter.unrestricted(), forward));
+                  task, mode, depth, null, ToolNameFilter.unrestricted(), forward)
+                  .withExecutionScope(context == null ? null : context.getExecutionScope()));
       if (result == null) {
         return new SubAgentRunner.Result(false, "子任务没有返回结果。", 0, 0);
       }

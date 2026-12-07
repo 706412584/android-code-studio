@@ -21,18 +21,13 @@
 
 package com.tom.rv2ide.artificial.agent.compose.components.tools
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -40,34 +35,39 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.tom.rv2ide.artificial.agent.compose.compat.AppTextField
-import com.tom.rv2ide.artificial.agent.compose.compat.ExpandableChevronIcon
 import com.tom.rv2ide.artificial.agent.compose.compat.PendingUserQuestion
 import com.tom.rv2ide.artificial.agent.compose.compat.QuestionItem
 import com.tom.rv2ide.artificial.agent.compose.compat.SingleAnswer
@@ -75,6 +75,11 @@ import com.tom.rv2ide.artificial.agent.compose.compat.UserQuestionAnswer
 import com.tom.rv2ide.artificial.agent.compose.theme.Radius
 import com.tom.rv2ide.artificial.agent.compose.theme.Spacing
 import com.tom.rv2ide.resources.R
+import compose.icons.FeatherIcons
+import compose.icons.feathericons.Folder
+import compose.icons.feathericons.Lock
+import compose.icons.feathericons.MessageCircle
+import compose.icons.feathericons.X
 
 /** 「其他」选项在选中集合内的内部哨兵：用 AI 不可能传出的控制字符前缀，避免与预设选项 label 撞车。 */
 private const val OTHER_SENTINEL = "\u0000__other__"
@@ -99,8 +104,7 @@ private object AskStrings {
 /**
  * AI 向用户提问的面板：展示 1-4 个结构化问题，每个带 2-4 个预设选项 + 一个「其他」自由输入选项。
  *
- * <p>内联 Surface，不用 AlertDialog —— 提问发生在对话流里，弹窗会把上下文遮住，用户没法边看
- * 提问边回看 AI 说了什么。
+ * <p>由宿主 Dialog 限制可用高度，问题列表占用剩余空间并单独滚动，底部操作栏始终可见。
  *
  * <p><b>与 ACS `ask_user_question` 工具的接线</b>（宿主在做，不在本组件内）：
  * ACS 的提问契约是阻塞式的一进一出——`ToolSettingsPort.askUserQuestion(List<Question>)` →
@@ -112,15 +116,14 @@ private object AskStrings {
  *
  * @param question 待回答的问题请求。
  * @param onConfirm 用户点击确认后回传答案。
- * @param onSkip 用户点击「补充」，返回空答案——表示用户想补充说明而非在预设选项中做选择。
- * @param forceCollapse 宿主在同帧另有面板要展开时置真，避免两块内容叠加把输入框顶出屏幕。
+ * @param onSkip 用户点击「补充」「保持未绑定」或标题关闭，沿用宿主的取消回答路径。
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun AskUserQuestionPanel(
     question: PendingUserQuestion,
     onConfirm: (UserQuestionAnswer) -> Unit,
     onSkip: () -> Unit,
-    forceCollapse: Boolean = false
 ) {
   // 每个问题的已选 label 集合
   val selectedMap =
@@ -136,103 +139,115 @@ internal fun AskUserQuestionPanel(
           question.questions.forEachIndexed { idx, _ -> this[idx] = "" }
         }
       }
-  // 面板折叠状态：默认展开；多问题时长面板可收起，避免挡住 AI 输出
-  var expanded by remember(question.id) { mutableStateOf(true) }
-  // 余额面板展开时同帧收起本面板，避免叠加顶开输入框
-  val effectiveExpanded = expanded && !forceCollapse
+  val colors = MaterialTheme.colorScheme
+  Column(modifier = Modifier.fillMaxWidth()) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(start = Spacing.lg, end = Spacing.sm, top = Spacing.md, bottom = Spacing.md),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.md)) {
+      Surface(color = colors.primaryContainer, shape = RoundedCornerShape(Radius.mdLarge)) {
+        Icon(
+            imageVector = if (question.isProjectBinding) FeatherIcons.Folder else FeatherIcons.MessageCircle,
+            contentDescription = null,
+            tint = colors.onPrimaryContainer,
+            modifier = Modifier.padding(Spacing.sm).size(20.dp))
+      }
+      Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+        Text(
+            text = if (question.isProjectBinding) stringResource(com.tom.rv2ide.R.string.acs_assistant_bind_project) else AskStrings.TITLE,
+            style = MaterialTheme.typography.titleMedium,
+            color = colors.onSurface,
+            fontWeight = FontWeight.SemiBold)
+        Text(
+            text = stringResource(if (question.isProjectBinding) com.tom.rv2ide.R.string.acs_assistant_bind_subtitle else com.tom.rv2ide.R.string.acs_assistant_question_subtitle),
+            style = MaterialTheme.typography.labelSmall,
+            color = colors.onSurfaceVariant)
+      }
+      IconButton(onClick = onSkip, modifier = Modifier.size(48.dp)) {
+        Icon(
+            imageVector = FeatherIcons.X,
+            contentDescription = stringResource(R.string.common_close),
+            tint = colors.onSurfaceVariant,
+            modifier = Modifier.size(20.dp))
+      }
+    }
 
-  Surface(
-      modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.lg, vertical = Spacing.xs),
-      color = MaterialTheme.colorScheme.surface,
-      shape = RoundedCornerShape(Radius.md),
-      border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
-        Column(modifier = Modifier.padding(Spacing.md)) {
-          // 面板标题：点击折叠/展开
-          Row(
-              modifier =
-                  Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.sm)).clickable {
-                    expanded = !expanded
-                  },
-              verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier =
-                        Modifier.size(8.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.tertiary))
-                Spacer(Modifier.width(Spacing.sm))
-                Text(
-                    text = AskStrings.TITLE,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f))
-                Text(
-                    text = "askUserQuestion",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis)
-                Spacer(Modifier.width(Spacing.xs))
-                ExpandableChevronIcon(
-                    expanded = expanded,
-                    contentDescription = if (expanded) ToolCardStrings.COLLAPSE else ToolCardStrings.EXPAND,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    size = 18.dp)
-              }
+    Column(
+        modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
+            .padding(horizontal = Spacing.lg),
+        verticalArrangement = Arrangement.spacedBy(Spacing.lg)) {
+      question.questions.forEachIndexed { idx, q ->
+        QuestionCard(
+            item = q,
+            selected = selectedMap[idx] ?: mutableListOf(),
+            customText = customTexts[idx] ?: "",
+            onSelectionChanged = { newSelection ->
+              selectedMap[idx] = newSelection.toMutableList()
+            },
+            onCustomTextChanged = { customTexts[idx] = it },
+            isProjectBinding = question.isProjectBinding)
+      }
+    }
 
-          AnimatedVisibility(
-              visible = effectiveExpanded,
-              enter = fadeIn(tween(180)) + expandVertically(tween(220)),
-              exit = fadeOut(tween(140)) + shrinkVertically(tween(180))) {
-                Column(
-                    modifier = Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState())) {
-                      Spacer(Modifier.height(Spacing.md))
-
-                      // 逐个渲染问题
-                      question.questions.forEachIndexed { idx, q ->
-                        if (idx > 0) Spacer(Modifier.height(Spacing.md))
-                        QuestionCard(
-                            item = q,
-                            selected = selectedMap[idx] ?: mutableListOf(),
-                            customText = customTexts[idx] ?: "",
-                            onSelectionChanged = { newSelection ->
-                              selectedMap[idx] = newSelection.toMutableList()
-                            },
-                            onCustomTextChanged = { customTexts[idx] = it })
-                      }
-
-                      Spacer(Modifier.height(Spacing.md))
-
-                      Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                        AgentActionButton(
-                            text = AskStrings.SUPPLEMENT,
-                            onClick = onSkip,
-                            modifier = Modifier.weight(1f),
-                            tone = AgentActionTone.Neutral)
-                        AgentActionButton(
-                            text = AskStrings.CONFIRM,
-                            onClick = {
-                              val answers =
-                                  question.questions.mapIndexed { i, q ->
-                                    val sel = selectedMap[i] ?: emptyList<String>()
-                                    val custom =
-                                        customTexts[i]?.takeIf {
-                                          it.isNotBlank() && OTHER_SENTINEL in sel
-                                        }
-                                    SingleAnswer(
-                                        question = q.question,
-                                        selected = sel.filter { it != OTHER_SENTINEL },
-                                        customText = custom)
-                                  }
-                              onConfirm(UserQuestionAnswer(answers))
-                            },
-                            modifier = Modifier.weight(1f),
-                            tone = AgentActionTone.Success)
-                      }
-                    }
-              }
+    // 操作区不参与滚动；窄窗口时按钮换行，拒绝入口始终可见。
+    Spacer(Modifier.height(Spacing.md))
+    HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.6f))
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(Spacing.lg),
+        verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
+      if (question.isProjectBinding) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+          Icon(FeatherIcons.Lock, contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(12.dp))
+          Text(
+              text = stringResource(com.tom.rv2ide.R.string.acs_assistant_bind_scope),
+              style = MaterialTheme.typography.labelSmall,
+              color = colors.onSurfaceVariant)
         }
       }
+      FlowRow(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+          verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+        OutlinedButton(
+            onClick = onSkip,
+            modifier = Modifier.widthIn(min = 128.dp).weight(if (question.isProjectBinding) 1.4f else 1f).heightIn(min = 48.dp),
+            shape = RoundedCornerShape(Radius.mdLarge),
+            border = BorderStroke(1.dp, colors.outlineVariant),
+            contentPadding = PaddingValues(horizontal = Spacing.sm, vertical = Spacing.sm),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.onSurface)) {
+          Text(
+              text = if (question.isProjectBinding) stringResource(com.tom.rv2ide.R.string.acs_assistant_keep_unbound) else AskStrings.SUPPLEMENT,
+              style = MaterialTheme.typography.labelMedium,
+              textAlign = TextAlign.Center)
+        }
+        Button(
+            enabled = !question.isProjectBinding || selectedMap[0]?.isNotEmpty() == true,
+            modifier = Modifier.widthIn(min = 96.dp).weight(1f).heightIn(min = 48.dp),
+            shape = RoundedCornerShape(Radius.mdLarge),
+            contentPadding = PaddingValues(horizontal = Spacing.sm, vertical = Spacing.sm),
+            onClick = {
+              val answers =
+                  question.questions.mapIndexed { i, q ->
+                    val sel = selectedMap[i] ?: emptyList<String>()
+                    val custom =
+                        customTexts[i]?.takeIf {
+                          it.isNotBlank() && OTHER_SENTINEL in sel
+                        }
+                    SingleAnswer(
+                        question = q.question,
+                        selected = sel.filter { it != OTHER_SENTINEL },
+                        customText = custom)
+                  }
+              onConfirm(UserQuestionAnswer(answers))
+            }) {
+          Text(
+              text = if (question.isProjectBinding) stringResource(com.tom.rv2ide.R.string.acs_assistant_bind_confirm) else AskStrings.CONFIRM,
+              style = MaterialTheme.typography.labelMedium,
+              textAlign = TextAlign.Center)
+        }
+      }
+    }
+  }
 }
 
 /** 单个问题的卡片区域。 */
@@ -242,100 +257,121 @@ private fun QuestionCard(
     selected: List<String>,
     customText: String,
     onSelectionChanged: (List<String>) -> Unit,
-    onCustomTextChanged: (String) -> Unit
+    onCustomTextChanged: (String) -> Unit,
+    isProjectBinding: Boolean,
 ) {
+  val colors = MaterialTheme.colorScheme
   Column {
-    // 标题行：header 标签 + 问题文本
-    Row(verticalAlignment = Alignment.CenterVertically) {
-      if (item.header.isNotBlank()) {
-        Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(Radius.xs)) {
-          Text(
-              text = item.header,
-              style = MaterialTheme.typography.labelSmall,
-              color = MaterialTheme.colorScheme.onPrimaryContainer,
-              modifier = Modifier.padding(horizontal = Spacing.sm, vertical = 2.dp))
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = colors.surfaceVariant.copy(alpha = 0.5f),
+        shape = RoundedCornerShape(Radius.mdLarge)) {
+      Column(modifier = Modifier.padding(Spacing.md), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+        if (isProjectBinding || item.header.isNotBlank()) {
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+            Icon(
+                imageVector = if (isProjectBinding) FeatherIcons.Lock else FeatherIcons.MessageCircle,
+                contentDescription = null,
+                tint = colors.primary,
+                modifier = Modifier.size(14.dp))
+            Text(
+                text = if (isProjectBinding) stringResource(com.tom.rv2ide.R.string.acs_assistant_bind_why) else item.header,
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.primary,
+                fontWeight = FontWeight.SemiBold)
+          }
         }
-        Spacer(Modifier.width(Spacing.sm))
+        Text(text = item.question, style = MaterialTheme.typography.bodyMedium, color = colors.onSurface)
       }
-      Text(
-          text = item.question,
-          style = MaterialTheme.typography.bodyMedium,
-          color = MaterialTheme.colorScheme.onSurface,
-          fontWeight = FontWeight.Medium)
     }
 
-    Spacer(Modifier.height(Spacing.sm))
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(top = Spacing.lg, bottom = Spacing.sm),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+        verticalAlignment = Alignment.CenterVertically) {
+      Text(
+          text = stringResource(when {
+            isProjectBinding -> com.tom.rv2ide.R.string.acs_assistant_bind_recent
+            item.multiSelect -> com.tom.rv2ide.R.string.acs_assistant_question_multi
+            else -> com.tom.rv2ide.R.string.acs_assistant_question_single
+          }),
+          modifier = Modifier.weight(1f),
+          style = MaterialTheme.typography.labelSmall,
+          color = colors.onSurfaceVariant)
+      Text(
+          text = if (isProjectBinding) stringResource(com.tom.rv2ide.R.string.acs_assistant_bind_count, item.options.size)
+              else stringResource(com.tom.rv2ide.R.string.acs_assistant_question_custom_hint),
+          style = MaterialTheme.typography.labelSmall,
+          color = colors.onSurfaceVariant,
+          modifier = Modifier.weight(1f),
+          textAlign = TextAlign.End)
+    }
 
-    // 选项列表：预设选项 + 追加的「其他」自由输入项（内部用哨兵标识，避免与 AI 传入的同名选项冲突）
-    val allOptions = item.options.map { it.label } + OTHER_SENTINEL
-
-    allOptions.forEachIndexed { optIdx, label ->
-      val isOther = label == OTHER_SENTINEL
-      val isSelected = label in selected
-      val description =
-          if (!isOther) {
-            item.options.getOrNull(optIdx)?.description ?: ""
-          } else {
-            AskStrings.CUSTOM_ANSWER
-          }
-
-      Row(
-          modifier =
-              Modifier.fillMaxWidth()
-                  .clip(RoundedCornerShape(Radius.xs))
-                  .clickable {
-                    val newSelection =
-                        if (item.multiSelect) {
-                          if (isSelected) selected - label else selected + label
-                        } else {
-                          listOf(label)
-                        }
-                    onSelectionChanged(newSelection)
-                  }
-                  .padding(vertical = Spacing.xs, horizontal = Spacing.xs),
-          verticalAlignment = Alignment.CenterVertically) {
-            if (item.multiSelect) {
-              Checkbox(
-                  checked = isSelected,
-                  onCheckedChange = { checked ->
-                    val newSelection = if (checked) selected + label else selected - label
-                    onSelectionChanged(newSelection)
-                  },
-                  modifier = Modifier.size(20.dp))
-            } else {
-              RadioButton(
-                  selected = isSelected,
-                  onClick = { onSelectionChanged(listOf(label)) },
-                  modifier = Modifier.size(20.dp))
+    // 项目只能从最近列表选择；普通提问保留独立的「其他」哨兵。
+    val allOptions = item.options.map { it.label } + if (isProjectBinding) emptyList() else listOf(OTHER_SENTINEL)
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = colors.surfaceVariant.copy(alpha = 0.15f),
+        shape = RoundedCornerShape(Radius.lg),
+        border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.6f))) {
+      Column(modifier = if (item.multiSelect) Modifier else Modifier.selectableGroup()) {
+        allOptions.forEachIndexed { optIdx, label ->
+          val isOther = label == OTHER_SENTINEL
+          val isSelected = label in selected
+          val description = if (isOther) AskStrings.CUSTOM_ANSWER else item.options[optIdx].description
+          if (optIdx > 0) HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.6f))
+          Row(
+              modifier = Modifier.fillMaxWidth()
+                  .background(if (isSelected) colors.primaryContainer else Color.Transparent)
+                  .then(if (item.multiSelect) {
+                    Modifier.toggleable(value = isSelected, role = Role.Checkbox) { checked ->
+                      onSelectionChanged(if (checked) selected + label else selected - label)
+                    }
+                  } else {
+                    Modifier.selectable(selected = isSelected, role = Role.RadioButton) {
+                      onSelectionChanged(listOf(label))
+                    }
+                  })
+                  .heightIn(min = 64.dp)
+                  .padding(Spacing.md),
+              horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+              verticalAlignment = Alignment.CenterVertically) {
+            if (isProjectBinding) {
+              Icon(FeatherIcons.Folder, contentDescription = null,
+                  tint = if (isSelected) colors.primary else colors.onSurfaceVariant,
+                  modifier = Modifier.size(18.dp))
             }
-            Spacer(Modifier.width(Spacing.sm))
-            Column(modifier = Modifier.weight(1f)) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
               Text(
                   text = if (isOther) AskStrings.OTHER else label,
                   style = MaterialTheme.typography.bodyMedium,
-                  color = MaterialTheme.colorScheme.onSurface,
-                  fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal)
+                  color = if (isSelected) colors.onPrimaryContainer else colors.onSurface,
+                  fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium)
               if (description.isNotBlank()) {
-                Text(
-                    text = description,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(text = description, style = MaterialTheme.typography.bodySmall,
+                    color = if (isSelected) colors.onPrimaryContainer else colors.onSurfaceVariant)
               }
             }
+            if (item.multiSelect) {
+              Checkbox(checked = isSelected, onCheckedChange = null, modifier = Modifier.size(20.dp))
+            } else {
+              RadioButton(selected = isSelected, onClick = null, modifier = Modifier.size(20.dp))
+            }
           }
-
-      // 「其他」被选中时展开文本输入框
-      if (isOther && isSelected) {
-        Spacer(Modifier.height(Spacing.xs))
-        AppTextField(
-            value = customText,
-            onValueChange = onCustomTextChanged,
-            placeholder = AskStrings.INPUT_HINT,
-            modifier = Modifier.fillMaxWidth().padding(start = 28.dp),
-            textStyle = MaterialTheme.typography.bodySmall,
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done))
+        }
       }
+    }
+
+    if (!isProjectBinding && OTHER_SENTINEL in selected) {
+      Spacer(Modifier.height(Spacing.sm))
+      AppTextField(
+          value = customText,
+          onValueChange = onCustomTextChanged,
+          placeholder = AskStrings.INPUT_HINT,
+          modifier = Modifier.fillMaxWidth(),
+          textStyle = MaterialTheme.typography.bodySmall,
+          singleLine = true,
+          keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done))
     }
   }
 }

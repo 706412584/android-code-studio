@@ -106,7 +106,7 @@ public final class ToolSetFactory {
     // ---- shell ----
     ShellBackendRegistry shellBackends = new ShellBackendRegistry();
     shellBackends.register(new ProcessShellBackend());
-    registry.register(new ShellExecuteTool(shellBackends));
+    registry.register(new ShellExecuteTool(shellBackends.forCall(null)));
     // 后台任务：shell_execute 支持 background=true 后，这两个用来读输出与停止。
     registry.register(new TaskOutputTool());
     registry.register(new TaskStopTool());

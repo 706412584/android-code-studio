@@ -254,6 +254,10 @@ class FloatingAssistantView(
         if (key == null) {
           return@OnSharedPreferenceChangeListener
         }
+        if (key == PrefsChatModeStore.KEY_CHAT_MODE || key == PrefsChatModeStore.KEY_WORK_STYLE) {
+          binding.root.post { if (!disposed) inputBar.configuration = orchestrator.chatModeStore.snapshot() }
+          return@OnSharedPreferenceChangeListener
+        }
         // 渲染路径的开关单独处理：它要的是「装/卸 Compose 面板」，不是下面那种重绑。
         // 混进重绑分支只会刷新一遍列表，路径依旧不变——表现为「开关点了没反应」。
         if (key == com.tom.rv2ide.artificial.agent.compose.AssistantComposeRender.KEY_ENABLED) {
@@ -518,11 +522,28 @@ class FloatingAssistantView(
   private var displayedConversationId: String?
     get() = renderState.displayedConversationId
     set(value) {
+      if (renderState.displayedConversationId != value) cancelProjectSelection()
       inputBar.switchSession(value)
       renderState.displayedConversationId = value
     }
 
   private var workspace: java.io.File? = null
+  private var disposed = false
+  private var pendingProjectSelectionCancel: (() -> Unit)? = null
+  private var pendingExecutionCancel: (() -> Unit)? = null
+  private val projectSelectionLifecycle = object : androidx.lifecycle.DefaultLifecycleObserver {
+    override fun onPause(owner: androidx.lifecycle.LifecycleOwner) = cancelProjectSelection()
+  }
+
+  private fun canSelectProject(conversationId: String?): Boolean =
+      !disposed && isOpen && host.canShowProjectSelection() &&
+          displayedConversationId == conversationId
+
+  private fun cancelProjectSelection() {
+    pendingProjectSelectionCancel?.invoke()
+    pendingExecutionCancel?.invoke()
+    pendingExecutionCancel = null
+  }
 
   /**
    * 草稿态：用户点了「新建会话」但还没发第一条消息。
@@ -685,11 +706,20 @@ class FloatingAssistantView(
           askDangerousToolOnMain(toolName, args)
         }
     )
+    orchestrator.settings.setExecutionConfirmer { request ->
+      askSingleUseOnMain(request.conversationId, request.displayText()) { request.isCancelled }
+    }
+    orchestrator.settings.setSingleUseConfirmer { conversationId, message, cancellation ->
+      askSingleUseOnMain(conversationId, message) { cancellation.isCancelled }
+    }
     orchestrator.settings.setQuestionAsker(
         AgentToolSettings.QuestionAsker { questions ->
           askUserQuestionsOnMain(questions)
         }
     )
+    orchestrator.setProjectBindingHandler { conversationId, reason, cancellation ->
+      askProjectBindingOnMain(conversationId, reason, cancellation)
+    }
     // 上下文用量回主线程画圆环。回调来自 agent 循环线程，且每轮都会触发，
     // 因此这里只做一次「写两个字段 + invalidate」。
     orchestrator.setContextUsageListener { used, total ->
@@ -727,6 +757,7 @@ class FloatingAssistantView(
     // 没有任何其它存活视图：确实无人使用，才清空并移除登记。
     liveViews.remove(orchestrator)
     orchestrator.setContextUsageListener(null)
+    orchestrator.setProjectBindingHandler(null)
   }
 
   /** 从存活视图集合中摘除自己（仅 [dispose] 调用，见 [liveViewSet]）。 */
@@ -779,6 +810,7 @@ class FloatingAssistantView(
     if (suppressedVisibility != null) {
       return
     }
+    cancelProjectSelection()
     suppressedVisibility = fabBinding.root.isVisible to binding.assistantOverlay.isVisible
     fabBinding.root.isVisible = false
     binding.assistantOverlay.isVisible = false
@@ -803,6 +835,7 @@ class FloatingAssistantView(
   /** 把两个视图挂到父容器上。父容器应是 `FrameLayout`（FAB 靠 gravity 定位）。 */
   @OptIn(ExperimentalLayoutApi::class)
   fun attach() {
+    (context as? androidx.lifecycle.LifecycleOwner)?.lifecycle?.addObserver(projectSelectionLifecycle)
     // INLINE/EMBEDDED 是页面本身，没有可收起的宿主：不挂 FAB，也不装拖拽。
     // 其余形态照旧挂 FAB 并装拖拽，行为不变。
     if (defaultMode != Mode.INLINE && defaultMode != Mode.EMBEDDED) {
@@ -994,31 +1027,42 @@ class FloatingAssistantView(
    */
   var workspaceProvider: (() -> java.io.File?)? = null
 
-  /** 设置工作区。主屏上用户可能先选项目，因此每次打开面板前都更新。 */
+  private fun refreshDraftWorkspaceFromHost() {
+    if (displayedConversationId != null || workspace != null) return
+    val project = workspaceProvider?.invoke()?.takeIf { it.isDirectory } ?: return
+    if (draftPending) {
+      draftProject = project
+      applyWorkspaceProjection(project)
+    } else {
+      setWorkspace(project)
+    }
+  }
+
+  /** 宿主进入或明确切换项目时调用；已有会话的运行目录仍以持久化绑定为准。 */
   fun setWorkspace(workspace: java.io.File?) {
     val changed = workspace?.absolutePath != this.workspace?.absolutePath
     val hadDraft = draftPending
-    this.workspace = workspace
     orchestrator.workspace = workspace
-    // 换了项目就换了仓库：分支标签要重新读，且上一个项目的分支不能留着。
-    lastGitBranch = null
-    refreshGitBranch()
-    drawerCurrentCwd.value = workspace?.absolutePath ?: ""
-    drawerFileHost.setWorkspace(workspace)
-    drawerSearchEngine =
-        workspace?.let {
-          com.tom.rv2ide.artificial.agent.compose.compat.WorkspaceSearchEngine(
-              com.tom.rv2ide.artificial.agent.compose.compat.HostFileAccessProvider(it))
-        }
+    applyWorkspaceProjection(workspace)
     if (changed) {
-      if (hadDraft && workspace != null && workspace.isDirectory) {
-        // 宿主切了项目：把草稿重新绑定到新项目。不能只清掉草稿——orchestrator
-        // 已恢复新项目的上次会话，而界面仍是空态，下一条消息会静默落进那条旧会话。
+      if (hadDraft) {
         beginNewConversation(workspace)
       } else {
-        draftPending = false
-        draftProject = null
+        restoredOnce = false
+        if (isOpen) restoreConversationIfNeeded()
       }
+    }
+  }
+
+  private fun applyWorkspaceProjection(project: File?) {
+    workspace = project
+    lastGitBranch = null
+    refreshGitBranch()
+    drawerCurrentCwd.value = project?.absolutePath.orEmpty()
+    drawerFileHost.setWorkspace(project)
+    drawerSearchEngine = project?.takeIf { it.isDirectory }?.let {
+      com.tom.rv2ide.artificial.agent.compose.compat.WorkspaceSearchEngine(
+          com.tom.rv2ide.artificial.agent.compose.compat.HostFileAccessProvider(it))
     }
   }
 
@@ -1181,18 +1225,7 @@ class FloatingAssistantView(
   }
 
   fun open() {
-    // 重求工作区：项目打开是异步的（Gradle 分析完成后才写 lastOpenedProject），
-    // 而 setWorkspace 只在视图创建时调用一次。不在这里重求，用户在项目初始化
-    // 期间打开面板会一直持有 null，发消息报「尚未打开项目」——即使项目随后就绪。
-    // 仅当求值结果变化时才应用（setWorkspace 会读会话列表、刷新分支，有实际开销）。
-    // 草稿态保留用户选定的项目：关掉面板再打开不应把草稿切回编辑器当前项目。
-    if (!draftPending) {
-      workspaceProvider?.invoke()?.let { fresh ->
-        if (fresh != workspace) {
-          setWorkspace(fresh)
-        }
-      }
-    }
+    refreshDraftWorkspaceFromHost()
     // INLINE 没有 FAB 可藏（见 attach）。
     if (defaultMode != Mode.INLINE && defaultMode != Mode.EMBEDDED) {
       fabBinding.assistantFab.isVisible = false
@@ -1261,13 +1294,13 @@ class FloatingAssistantView(
    * 必须点一下会话列表（走 doOpenConversation 重订阅）才能同步。
    * 现在拆开：回放可以跳过，**订阅与 displayedConversationId 必须建立**。
    */
-  private fun restoreConversationIfNeeded() {
+  private fun restoreConversationIfNeeded(id: String? = orchestrator.activeConversationId) {
     if (restoredOnce) {
       return
     }
     restoredOnce = true
-    val id = orchestrator.activeConversationId
     if (id.isNullOrEmpty()) {
+      beginNewConversation(workspace)
       return
     }
     // 恢复正式会话：未发送的草稿作废。
@@ -1281,7 +1314,8 @@ class FloatingAssistantView(
     // 订阅不能：loadAndSubscribe 内部会重放历史（此时列表已有内容会被覆盖），
     // 因此有内容时只订阅、不回放。
     displayedConversationId = id
-    if (adapter.itemCount > 0) {
+    if (renderState.conversationId == id && adapter.itemCount > 0) {
+      lastOpenedConversationId = id
       lifecycleScope.launch(Dispatchers.IO) {
         subscribeToConversation(id)
         withContext(Dispatchers.Main) { syncRunningUiForDisplayed() }
@@ -1391,6 +1425,7 @@ class FloatingAssistantView(
   private var restoredOnce = false
 
   fun close() {
+    cancelProjectSelection()
     cancelOwnedRewrite()
     binding.assistantOverlay.isVisible = false
     // 面板收起 = 宿主可以收回让出的空间。必须与 open() 的 onPanelOpened 对称，
@@ -1431,6 +1466,9 @@ class FloatingAssistantView(
    * 既泄漏又往 detach 的控件写数据）、摘除存活集合、让出回调、注销偏好监听。
    */
   fun dispose() {
+    disposed = true
+    (context as? androidx.lifecycle.LifecycleOwner)?.lifecycle?.removeObserver(projectSelectionLifecycle)
+    cancelProjectSelection()
     cancelOwnedRewrite()
     // 退订事件广播。**必须**做：orchestrator 是进程级单例，不退订会让它的订阅表
     // 一直持有本视图（及其 binding/Adapter），销毁后既泄漏内存，又会在下一个
@@ -1709,6 +1747,7 @@ class FloatingAssistantView(
 
   private fun sendFromInput() {
     val typed = inputBar.text.trim()
+    val configuration = orchestrator.chatModeStore.snapshot()
     val attachments = inputFeatures.attachmentContext()
     // 「只附了文件、没打字」也是有效请求：用户附一张图再点发送是很自然的动作，
     // 按空文本丢弃会让附件静默消失。此时用附件名当占位文本，至少列表里看得出
@@ -1734,7 +1773,6 @@ class FloatingAssistantView(
       // 该技能 + 用户参数」发给模型——正文由 skill 工具渐进加载，这里只表达意图。
       val skillInvocation = parseSkillSlash(typed)
       if (skillInvocation != null) {
-        inputBar.text = ""
         // 附件语义与普通消息一致：非图片附件文本仍追加在请求后。
         val request0 = skillInvocation
         val imagePayload0 = inputFeatures.imageRawInputJson(request0)
@@ -1742,10 +1780,9 @@ class FloatingAssistantView(
             if (imagePayload0 != null) inputFeatures.attachmentContextExcludingImage()
             else inputFeatures.attachmentContext()
         val messageAttachments0 = inputFeatures.attachmentSnapshot().map { it.toMessageAttachment() }
-        inputFeatures.clearAttachments()
         val model0 = request0 + textAttachments0
         execute(AssistantRequestSnapshot(typed, model0, emptyList(),
-            imagePayload0?.let { org.json.JSONObject(it).put("prompt", model0).toString() }, messageAttachments0),
+            imagePayload0?.let { org.json.JSONObject(it).put("prompt", model0).toString() }, messageAttachments0, configuration),
             inputFeatures.reasoningEffort())
         return
       }
@@ -1762,9 +1799,7 @@ class FloatingAssistantView(
     val modelText = model + textAttachments
     val payload = imagePayload?.let { org.json.JSONObject(it).put("prompt", modelText).toString() }
     val snapshot = AssistantRequestSnapshot(displayText, modelText, references.toList(), payload,
-        inputFeatures.attachmentSnapshot().map { it.toMessageAttachment() })
-    inputBar.text = ""
-    inputFeatures.clearAttachments()
+        inputFeatures.attachmentSnapshot().map { it.toMessageAttachment() }, configuration)
     execute(snapshot, inputFeatures.reasoningEffort())
   }
 
@@ -1888,19 +1923,24 @@ class FloatingAssistantView(
     // 只检查**当前显示的**会话：压缩作用的对象是它，别的会话在跑不影响。
     // 用 orchestrator 的运行态：运行可能在别的入口发起，本视图的 job 表看不到。
     val displayed = displayedConversationId
-    if (displayed != null && isConversationRunning(displayed)) {
+    if (displayed == null) {
+      appendTrace(context.getString(string.ai_assistant_compact_failed))
+      return
+    }
+    if (isConversationRunning(displayed)) {
       appendTrace(context.getString(string.ai_assistant_compact_busy))
       return
     }
     lifecycleScope.launch(Dispatchers.IO) {
       val result =
           try {
-            orchestrator.compactActiveConversation()
+            orchestrator.compactConversation(displayed)
           } catch (e: Exception) {
             com.tom.rv2ide.ai.tool.api.ErrorLog.record("agent", "手动压缩失败", e, null)
             null
           }
       withContext(Dispatchers.Main) {
+        if (disposed || displayedConversationId != displayed) return@withContext
         if (result == null) {
           appendTrace(context.getString(string.ai_assistant_compact_failed))
           return@withContext
@@ -1914,17 +1954,9 @@ class FloatingAssistantView(
       request: AssistantRequestSnapshot,
       reasoningEffort: String? = null,
   ) {
-    // 发消息前重求一次工作区：项目打开是异步的，面板可能在初始化完成前就打开了。
-    // 只在求值出非空且与当前不同时更新——避免把「确实没有项目」的情况也当成可恢复。
-    // 草稿态不跟随宿主项目：用户可能刚在抽屉里选了别的项目新建，发送必须落在
-    // draftProject，而不是此刻编辑器打开的项目。
-    workspaceProvider?.invoke()?.let { fresh ->
-      if (!draftPending && fresh != workspace) {
-        setWorkspace(fresh)
-      }
-    }
-    val currentWorkspace = workspace
-    if (currentWorkspace == null || !currentWorkspace.exists()) {
+    refreshDraftWorkspaceFromHost()
+    // 空目录表示未绑定；失效的旧绑定不能静默退回其他项目。
+    if (workspace != null && workspace?.isDirectory != true) {
       appendTrace(context.getString(string.ai_assistant_no_workspace))
       return
     }
@@ -1937,6 +1969,10 @@ class FloatingAssistantView(
       appendTrace(context.getString(string.ai_assistant_error, "IOException", "无法创建会话"))
       return
     }
+
+    // 会话创建和工作区校验通过才消费草稿；切换到正式会话前清理原草稿槽。
+    inputBar.text = ""
+    inputFeatures.clearAttachments()
 
     // 该会话已在跑（可能是本视图发起的，也可能是**另一个入口**发起的——三个入口
     // 共享 orchestrator 单例）：入队，等它结束后串行发出。
@@ -2077,10 +2113,16 @@ class FloatingAssistantView(
                     // 缩略图全没了（模型那边不受影响，图片走 imagePayload）。
                     attachments.map { it.toAttachmentMeta() },
                     request.references,
+                    request.configuration,
                 )
             withContext(Dispatchers.Main) {
               // 会话可能已被切走：后台会话的结果不写控件（已落盘，切回时回放）。
               if (displayedConversationId != conversationId) {
+                return@withContext
+              }
+              if (result.isQueued) {
+                refreshQueueProjection()
+                syncRunningUiForDisplayed()
                 return@withContext
               }
               finishStreaming(ui)
@@ -2211,6 +2253,7 @@ class FloatingAssistantView(
             reasoningEffort,
             attachments.map { it.toAttachmentMeta() },
             request.references,
+            request.configuration,
         )
     // 只显示「前面还有几条」，不显示总数：用户关心的是还要等多久（前面几条），
     // 总数对「什么时候轮到我」没有信息量。
@@ -2266,8 +2309,13 @@ class FloatingAssistantView(
     if (conversationId.isEmpty()) {
       return
     }
+    val differs = orchestrator.queuedConfigurationDiffers(conversationId, requestId)
     val injected = orchestrator.interjectQueued(conversationId, requestId)
-    appendTrace(context.getString(if (injected) string.ai_assistant_interjected else string.ai_assistant_interject_fallback))
+    appendTrace(context.getString(when {
+      injected -> string.ai_assistant_interjected
+      differs -> com.tom.rv2ide.R.string.acs_execution_queue_mismatch
+      else -> string.ai_assistant_interject_fallback
+    }))
     refreshQueueProjection()
   }
 
@@ -2282,36 +2330,18 @@ class FloatingAssistantView(
    * 新建走同步路径，保证用户消息立即落盘到正确的会话文件。
    */
   private fun resolveTargetConversation(): String? {
-    // 草稿态：首条消息发出时才真正建会话；没发就离开则什么都不留下。
-    if (draftPending) {
-      draftPending = false
-      val target = draftProject
-      draftProject = null
-      return try {
-        val cwd = target?.takeIf { it.isDirectory }?.absolutePath
-        if (cwd != null && orchestrator.workspace?.absolutePath != cwd) {
-          // 只有真正换项目时才切：setWorkspace 会全量读会话列表，而「在当前位置
-          // 新建」是最常见路径，不应为它付这笔开销。
-          orchestrator.workspace = target
-        }
-        val summary = orchestrator.newConversation(cwd)
-        drawerActiveId.value = summary.id
-        summary.id
-      } catch (e: java.io.IOException) {
-        com.tom.rv2ide.ai.tool.api.ErrorLog.record("agent", "新建会话失败", e, null)
-        null
-      }
-    }
     val displayed = displayedConversationId
-    if (!displayed.isNullOrEmpty() && orchestrator.conversationStore.exists(displayed)) {
-      return displayed
-    }
-    val active = orchestrator.activeConversationId
-    if (!active.isNullOrEmpty() && orchestrator.conversationStore.exists(active)) {
-      return active
+    if (!draftPending && !displayed.isNullOrEmpty()) {
+      return displayed.takeIf { orchestrator.conversationStore.exists(it) }
     }
     return try {
-      orchestrator.newConversation().id
+      // 空串明确表示未绑定，不能传 null 让共享 orchestrator 回退到别的项目。
+      val target = if (draftPending) draftProject else workspace
+      val summary = orchestrator.newConversation(target?.absolutePath.orEmpty())
+      draftPending = false
+      draftProject = null
+      drawerActiveId.value = summary.id
+      summary.id
     } catch (e: java.io.IOException) {
       com.tom.rv2ide.ai.tool.api.ErrorLog.record("agent", "新建会话失败", e, null)
       null
@@ -2633,6 +2663,9 @@ class FloatingAssistantView(
         lifecycleScope.launch(Dispatchers.Main) {
           // 同 REASONING_DELTA：入队后可能已切到草稿，不能再回填旧会话的卡片。
           if (displayedConversationId != conversationId) return@launch
+          if (call?.name == com.tom.rv2ide.ai.tool.api.ToolNames.REQUEST_PROJECT_BINDING && !result.isError) {
+            reloadConversations()
+          }
           // 回填目标卡片。**优先按调用 id 配对**（toolCardIdByCallId）——并行派遣时
           // 多张卡片同时在跑、事件按各自完成顺序到达，「最近一张」会把先完成的子代理
           // 的结果写进另一张仍在跑的卡片。串行场景（映射表里没有该 id，例如旧会话
@@ -3258,7 +3291,7 @@ class FloatingAssistantView(
                 .setTitle("上次运行已中断")
                 .setMessage("检测到本会话在应用退出前仍在运行，最后一条消息尚未得到完整回复。是否让 AI 接着继续？")
                 .setPositiveButton("续跑") { _, _ ->
-                  startRun(conversationId, AssistantRequestSnapshot("继续", "继续", emptyList(), null, emptyList()), null)
+                  startRun(conversationId, AssistantRequestSnapshot("继续", "继续", emptyList(), null, emptyList(), orchestrator.chatModeStore.snapshot()), null)
                 }
                 .setNegativeButton("忽略", null))
       }
@@ -3552,7 +3585,7 @@ class FloatingAssistantView(
           }
       withContext(Dispatchers.Main) {
         // 缓存下来；XML 的 git chip 已随工具条退役，分支名留给设置页与抽屉。
-        lastGitBranch = branch
+        if (workspace == ws) lastGitBranch = branch
       }
     }
   }
@@ -3738,6 +3771,7 @@ class FloatingAssistantView(
    * 附件的增删仍在 [AssistantInputFeatures]（已改为读写桥）。
    */
   private fun installInputBar() {
+    inputBar.configuration = orchestrator.chatModeStore.snapshot()
     val darkTheme =
         run {
           val tv = android.util.TypedValue()
@@ -3783,10 +3817,10 @@ class FloatingAssistantView(
             },
             isBusy = bridge.isBusy,
             canForceStop = bridge.canForceStop,
-            currentMode = bridge.mode,
-            onToggleMode = { next ->
-              bridge.mode = next
-            },
+            currentMode = bridge.configuration.chatMode,
+            onToggleMode = { next -> orchestrator.chatModeStore.set(next) },
+            workStyle = bridge.configuration.workStyle,
+            onWorkStyleChange = { next -> orchestrator.chatModeStore.setWorkStyle(next) },
             reasoningEffort = bridge.reasoningEffort,
             onReasoningEffortChange = { next ->
               bridge.reasoningEffort = next
@@ -4022,6 +4056,7 @@ class FloatingAssistantView(
             },
             onOpenDrawer = { toggleConversationPanel() },
             onNewChat = { startNewConversation() },
+            onBindProject = if (path == null || !File(path).isDirectory) ::bindCurrentConversation else null,
             onNavigateToGit = host.onOpenSidebarPage?.let { openPage ->
               { openPage(com.tom.rv2ide.actions.sidebar.GitClientAction.ID) }
             },
@@ -4267,7 +4302,14 @@ class FloatingAssistantView(
         // 否则会先按上一次的项目渲染一遍再纠正，用户能看到一次闪烁。
         drawerCurrentCwd.value = workspace?.absolutePath ?: ""
         drawerSessions.value = projectSessions(summaries)
-        drawerActiveId.value = orchestrator.activeConversationId
+        drawerActiveId.value = displayedConversationId
+        if (!draftPending) {
+          summaries.firstOrNull { it.id == displayedConversationId }?.let { summary ->
+            if (summary.cwd != workspace?.absolutePath.orEmpty()) {
+              applyWorkspaceProjection(summary.cwd.takeIf { it.isNotBlank() }?.let(::File))
+            }
+          }
+        }
         // 列表换了一茬，运行态投影随新列表重算（打开抽屉/删会话/重命名都走这里）。
         refreshDrawerAgentStates()
       }
@@ -4302,37 +4344,16 @@ class FloatingAssistantView(
     // 只取消**目标会话自身**正在跑的运行（几乎不可能发生：正在跑的会话被点开时
     // 保留它继续跑——用户要看的是它跑到哪了，不是把它停掉）。
     // 绝不取消其它会话——那会杀掉用户并行跑着的任务。
-    lifecycleScope.launch(Dispatchers.IO) {
-      // 会话绑定 cwd 时，面板跟随它切项目。在 IO 线程设置：setWorkspace 会读会话列表。
-      val cwd = summary.getCwd()
-      val projectDir = if (cwd.isNotBlank()) File(cwd) else null
-      val switchProject = projectDir != null && projectDir.isDirectory
-      if (switchProject) {
-        orchestrator.workspace = projectDir
-      }
-      withContext(Dispatchers.Main) {
-        if (switchProject) {
-          workspace = projectDir
-          // 换了项目就换了仓库：分支标签要重读，旧项目的分支不能留着。
-          lastGitBranch = null
-          refreshGitBranch()
-          drawerCurrentCwd.value = projectDir.absolutePath
-          drawerFileHost.setWorkspace(projectDir)
-        }
-        orchestrator.openConversation(convId)
-        drawerActiveId.value = convId
-        // 订阅 + 回放。**不再在切会话时取消该会话的运行**：它可能正在跑，而用户点开
-        // 就是想看实时输出——订阅后就能收到后续增量（历史由 subscribeWithHistory 原子取回）。
-        loadAndSubscribe(convId) {
-          // 打开后自动收起抽屉：用户的意图是「看这个会话」，不是继续浏览列表。
-          if (binding.assistantDrawerOverlay.isVisible) {
-            toggleConversationPanel()
-          }
-        }
-        // 打开既有会话同样检查中断（主路径）：末条是用户消息/工具结果则提示续跑。
-        maybePromptInterrupted(convId)
-      }
+    // 空绑定和失效目录也必须投影，不能残留上一个项目的文件树与搜索入口。
+    applyWorkspaceProjection(summary.cwd.takeIf { it.isNotBlank() }?.let(::File))
+    orchestrator.openConversation(convId)
+    drawerActiveId.value = convId
+    restoredOnce = true
+    reloadConversations()
+    loadAndSubscribe(convId) {
+      if (binding.assistantDrawerOverlay.isVisible) toggleConversationPanel()
     }
+    maybePromptInterrupted(convId)
   }
 
   /**
@@ -4378,6 +4399,7 @@ class FloatingAssistantView(
     runningToolOutput.clear()
     publishLiveToolOutput()
     throttle.reset()
+    pendingReplayToolCards.clear()
     replayMessagesRange(messages)
     // 回放完成 = 用户刚打开/切换了这个会话：请求面板滚到底（用户要看的是最新内容）。
     // 走面板代次而不是直接 scrollToItem：此刻列表尚未按新条目布局，直接读
@@ -4385,8 +4407,8 @@ class FloatingAssistantView(
     composePanel?.requestScrollToBottom("replay(${messages.size})")
   }
 
-  /** 回放期的工具卡片配对队列；跨分帧 chunk 共享（见 [replayMessagesRange]）。 */
-  private val pendingReplayToolCards = java.util.ArrayDeque<Long>()
+  /** 按调用 id 配对，避免并行工具的完成顺序与调用顺序不同而串卡。 */
+  private val pendingReplayToolCards = linkedMapOf<String, Long>()
 
   /**
    * 把一段历史消息渲染进列表（不清表、不重置指针）。
@@ -4396,12 +4418,6 @@ class FloatingAssistantView(
    * 是实例字段——尾部 chunk 与头部 chunk 之间连续使用，配对语义不受分帧影响。
    */
   private fun replayMessagesRange(messages: List<com.tom.rv2ide.ai.protocol.ModelMessage>) {
-    // 待回填的工具卡片，按建立顺序排队。工具结果到达时取队首回填——
-    // 与实时路径用 lastToolCardId 的语义一致（成对、按序）。
-    // 实例字段：分帧补帧时尾部 chunk 与头部 chunk 分开渲染，但配对队列
-    // 必须跨 chunk 连续（头部 chunk 的调用要等尾部 chunk 已排队的结果配对）。
-    // 首次回放（replayMessages）前清空。
-    pendingReplayToolCards.clear()
     val pendingToolCards = pendingReplayToolCards
     for (message in messages) {
       when (message) {
@@ -4439,7 +4455,7 @@ class FloatingAssistantView(
                       summary = summarizeArgs(call.arguments),
                       input = call.arguments.orEmpty(),
                   )
-              pendingToolCards.addLast(id)
+              pendingToolCards[call.id] = id
             }
           }
           val text = message.getContent()
@@ -4448,9 +4464,7 @@ class FloatingAssistantView(
           }
         }
         is com.tom.rv2ide.ai.protocol.ToolModelMessage -> {
-          // 回填到最早一张仍在等待的卡片。卡片用运行中状态建出来，不回填就会永久停在
-          // 「运行中」——历史里一条早已结束的工具显示成还在跑，是明确的错误信息。
-          val cardId = pendingToolCards.pollFirst()
+          val cardId = pendingToolCards.remove(message.toolCallId)
           if (cardId != null) {
             // 历史里的工具图片：必须用 fromImageResult 而不是 fromRawInputJson。
             // 两者只差一个 kind 字符串，用错**不会报错**——fromRawInputJson 只认用户附件的
@@ -4563,8 +4577,8 @@ class FloatingAssistantView(
     // 并行派遣时可能同时有多张在途卡片：逐张恢复，否则未恢复的那几个子 agent
     // 的 PROGRESS 会全部挤到同一张卡上（「第二个代理显示在第一个工具下面」）。
     for (pending in snapshot.pendingToolCalls) {
-      val id =
-          adapter.appendToolCall(
+      val id = pendingReplayToolCards.remove(pending.id)
+          ?: adapter.appendToolCall(
               toolName = pending.name,
               summary = summarizeArgs(pending.arguments),
               input = pending.arguments.orEmpty(),
@@ -4894,72 +4908,180 @@ class FloatingAssistantView(
         }
   }
 
-  /**
-   * 新建会话：默认落在当前打开的项目。
-   *
-   * <p>与 cc-haha 一致：有当前工作区时直接用它，不再弹项目选择框；想指定别的项目，
-   * 用抽屉里项目文件夹头的「+」（见 [onNewChatInFolder] 那条链路）。只有拿不到
-   * 当前工作区时，才退回“从已有项目中选一个”。
-   */
+  /** 新建沿用当前项目；编辑器可恢复宿主项目，主页不自动选择最近项目。 */
   private fun startNewConversation() {
-    val current = workspace
-    if (current != null && current.isDirectory) {
-      beginNewConversation(current)
+    beginNewConversation(workspace ?: workspaceProvider?.invoke()?.takeIf { it.isDirectory })
+  }
+
+  /** 主页只恢复自己的会话；首次进入不接续其他入口的项目会话。 */
+  fun restoreHomeConversation(state: android.os.Bundle?) {
+    val id = state?.getString("conversationId")
+    if (!id.isNullOrEmpty() && orchestrator.conversationStore.exists(id)) {
+      restoreConversationIfNeeded(id)
+    } else {
+      beginNewConversation(state?.getString("draftProject")?.let(::File))
+    }
+  }
+
+  fun saveHomeConversation(): android.os.Bundle = android.os.Bundle().apply {
+    putString("conversationId", displayedConversationId)
+    if (draftPending) putString("draftProject", draftProject?.absolutePath)
+  }
+
+  private fun bindCurrentConversation() {
+    if (workspace?.isDirectory == true) return
+    val conversationId = displayedConversationId
+    if (conversationId != null && isConversationRunning(conversationId)) {
+      appendTrace(context.getString(com.tom.rv2ide.R.string.acs_assistant_bind_running))
       return
     }
-    lifecycleScope.launch(Dispatchers.IO) {
-      val projects =
+    showProjectSelection(conversationId, context.getString(com.tom.rv2ide.R.string.acs_assistant_bind_reason)) { project ->
+      if (project == null) return@showProjectSelection
+      if (conversationId == null) {
+        draftPending = true
+        draftProject = project
+        applyWorkspaceProjection(project)
+      } else {
+        lifecycleScope.launch {
           try {
-            orchestrator.listSelectableProjects()
-          } catch (e: Exception) {
-            emptyList()
+            val summary = withContext(Dispatchers.IO) {
+              orchestrator.bindConversationProject(conversationId, project)
+            }
+            if (!disposed && displayedConversationId == conversationId) {
+              applyWorkspaceProjection(File(summary.cwd))
+            }
+            reloadConversations()
+          } catch (e: java.io.IOException) {
+            if (displayedConversationId == conversationId) appendTrace(e.message.orEmpty())
           }
-      withContext(Dispatchers.Main) {
-        if (projects.size <= 1) {
-          beginNewConversation(projects.firstOrNull())
-          return@withContext
         }
-        // 构建类工具（gradle_build / test_coverage）的边界提示。
-        //
-        // 判据是「该项目是否**已打开**（任意标签）」，不是「是否是当前活跃标签」：
-        // 多标签页下两个项目都开着，切过去只是一个点击；给非活跃标签加
-        // 「构建需先打开」是在误导用户（他明明已经打开了）。
-        //
-        // 只有在既没打开、也没开启后台构建时，才真的需要提示——那时构建会被
-        // 明确拒绝（见 ToolContext 的跨项目守卫）。
-        val backgroundBuildEnabled =
-            try {
-              com.tom.rv2ide.artificial.agent.AgentToolSettings(context)
-                  .isBackgroundBuildEnabled
-            } catch (e: Exception) {
-              false
-            }
-        val openProjectPaths =
-            try {
-              com.tom.rv2ide.projects.internal.ProjectManagerImpl.getInstance()
-                  .allSessions()
-                  .map { it.projectDir.absolutePath }
-                  .toSet()
-            } catch (e: Exception) {
-              emptySet()
-            }
-        val needsOpenSuffix =
-            if (backgroundBuildEnabled) ""
-            else context.getString(string.ai_conversation_new_project_needs_open)
-        val labels =
-            projects
-                .map { p ->
-                  if (p.absolutePath in openProjectPaths) p.name else p.name + needsOpenSuffix
-                }
-                .toTypedArray()
-        val currentIdx =
-            projects.indexOfFirst { it.absolutePath == workspace?.absolutePath }.coerceAtLeast(0)
-        host.dialogs.showSingleChoice(
-            string.ai_conversation_new_project_title,
-            labels,
-            currentIdx,
-        ) { which -> beginNewConversation(projects.getOrNull(which)) }
       }
+    }
+  }
+
+  /** 主线程持有一次选择；取消闭包只会结束本次请求，不会误关后续提问。 */
+  private fun showProjectSelection(
+      conversationId: String?,
+      reason: String,
+      onResult: (File?) -> Unit,
+  ): () -> Unit {
+    cancelProjectSelection()
+    val id = "project-" + System.nanoTime()
+    val panel = composePanel
+    val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    var finished = false
+    var dialog: androidx.appcompat.app.AlertDialog? = null
+    lateinit var cancelSelection: () -> Unit
+    val timeout = Runnable { cancelSelection() }
+    fun finish(project: File?) {
+      if (finished) return
+      finished = true
+      handler.removeCallbacks(timeout)
+      if (pendingProjectSelectionCancel === cancelSelection) pendingProjectSelectionCancel = null
+      panel?.cancelPendingQuestion(id)
+      dialog?.dismiss()
+      onResult(project.takeIf { canSelectProject(conversationId) })
+    }
+    cancelSelection = { finish(null) }
+    pendingProjectSelectionCancel = cancelSelection
+    handler.postDelayed(timeout, com.tom.rv2ide.artificial.agent.host.DialogTimeouts.TIMEOUT_MS)
+    lifecycleScope.launch {
+      try {
+        val projects = withContext(Dispatchers.IO) { orchestrator.listSelectableProjects() }
+        if (finished) return@launch
+        if (!canSelectProject(conversationId)) {
+          finish(null)
+          return@launch
+        }
+        if (projects.isEmpty()) {
+          appendTrace(context.getString(com.tom.rv2ide.R.string.acs_assistant_bind_empty))
+          finish(null)
+          return@launch
+        }
+        val labels = projects.mapIndexed { index, project -> "${index + 1}. ${project.name}" }
+        if (panel != null) {
+          panel.askQuestion(
+              com.tom.rv2ide.artificial.agent.compose.compat.PendingUserQuestion(
+                  id = id,
+                  questions = listOf(com.tom.rv2ide.artificial.agent.compose.compat.QuestionItem(
+                      question = reason,
+                      header = context.getString(com.tom.rv2ide.R.string.acs_assistant_bind_project),
+                      options = projects.mapIndexed { index, project ->
+                        com.tom.rv2ide.artificial.agent.compose.compat.QuestionOption(labels[index], project.absolutePath)
+                      })),
+                  isProjectBinding = true,
+              )) { answer ->
+            val selected = answer?.answers?.firstOrNull()?.selected?.singleOrNull()
+            finish(projects.getOrNull(labels.indexOf(selected)))
+          }
+        } else {
+          var selected = -1
+          dialog = com.google.android.material.dialog.MaterialAlertDialogBuilder(context)
+              .setTitle(com.tom.rv2ide.R.string.acs_assistant_bind_project)
+              .setSingleChoiceItems(projects.mapIndexed { index, project ->
+                "${labels[index]}\n${project.absolutePath}"
+              }.toTypedArray(), -1) { _, which ->
+                selected = which
+                dialog?.getButton(android.content.DialogInterface.BUTTON_POSITIVE)?.isEnabled = true
+              }
+              .setPositiveButton(com.tom.rv2ide.R.string.acs_assistant_bind_confirm) { _, _ -> finish(projects.getOrNull(selected)) }
+              .setNegativeButton(com.tom.rv2ide.R.string.acs_assistant_keep_unbound) { _, _ -> finish(null) }
+              .create()
+          dialog?.setOnDismissListener { finish(null) }
+          dialog?.let { host.prepareDialog(it); it.show() }
+          dialog?.getButton(android.content.DialogInterface.BUTTON_POSITIVE)?.isEnabled = false
+        }
+      } catch (e: kotlinx.coroutines.CancellationException) {
+        finish(null)
+        throw e
+      } catch (e: Exception) {
+        com.tom.rv2ide.ai.tool.api.ErrorLog.record("agent", "选择会话项目失败", e, null)
+        finish(null)
+      }
+    }
+    return cancelSelection
+  }
+
+  /** 工具线程等待选择；仅路由到当前可见且显示目标会话的面板。 */
+  private fun askProjectBindingOnMain(
+      conversationId: String,
+      reason: String,
+      cancellation: com.tom.rv2ide.ai.protocol.ModelCancellationToken,
+  ): File? {
+    if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) return null
+    val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    val latch = java.util.concurrent.CountDownLatch(1)
+    val finished = java.util.concurrent.atomic.AtomicBoolean(false)
+    val result = java.util.concurrent.atomic.AtomicReference<File?>(null)
+    val cancelUi = java.util.concurrent.atomic.AtomicReference<(() -> Unit)?>(null)
+    val complete: (File?) -> Unit = { selected ->
+      if (finished.compareAndSet(false, true)) {
+        result.set(selected)
+        latch.countDown()
+      }
+    }
+    cancellation.onCancel {
+      complete(null)
+      handler.post { cancelUi.get()?.invoke() }
+    }
+    handler.post {
+      if (!finished.get()) {
+        val target = this.takeIf {
+          it.canSelectProject(conversationId)
+        } ?: liveViews[orchestrator]?.firstOrNull {
+          it.canSelectProject(conversationId)
+        }
+        if (target == null) complete(null)
+        else cancelUi.set(target.showProjectSelection(conversationId, reason, complete))
+      }
+    }
+    try {
+      latch.await(com.tom.rv2ide.artificial.agent.host.DialogTimeouts.AWAIT_MS,
+          java.util.concurrent.TimeUnit.MILLISECONDS)
+      return result.get().takeUnless { cancellation.isCancelled }
+    } finally {
+      complete(null)
+      handler.post { cancelUi.get()?.invoke() }
     }
   }
 
@@ -4971,10 +5093,13 @@ class FloatingAssistantView(
    * 创建，cwd 就是这里选定的项目。
    */
   private fun beginNewConversation(projectDir: File?) {
+    cancelProjectSelection()
+    restoredOnce = true
     // 退订旧会话：新会话的历史为空，继续收旧会话的增量会让两个会话的内容混在
     // 同一个列表里（旧会话若还在后台跑，它的增量会继续渲染进来）。
     unsubscribeFromConversation()
     adapter.clear()
+    renderState.conversationId = null
     // Compose 渲染路径读的是适配器快照（见 AssistantMessageState），清空后立刻发布空快照，
     // 否则会有一帧（乃至更久）残留上一个会话的思考块/正文。
     composePanel?.state?.refreshNow()
@@ -4982,13 +5107,7 @@ class FloatingAssistantView(
     lastOpenedConversationId = null
     draftPending = true
     draftProject = projectDir
-    if (projectDir != null && projectDir.isDirectory) {
-      workspace = projectDir
-      lastGitBranch = null
-      refreshGitBranch()
-      drawerCurrentCwd.value = projectDir.absolutePath
-      drawerFileHost.setWorkspace(projectDir)
-    }
+    applyWorkspaceProjection(projectDir)
     drawerActiveId.value = null
     // 草稿没有运行中的会话：必须清掉上一个会话留下的运行态、停止键和排队提示，
     // 否则新建会话会看起来「卡在处理中」——实际上旧会话在后台继续跑，但草稿本身空闲。
@@ -5040,6 +5159,54 @@ class FloatingAssistantView(
    * 从 agent 循环线程调用，切主线程弹窗等待用户决定。
    * 面板不可见或超时则拒绝，宁可让工具失败也不无确认执行。
    */
+  private fun askSingleUseOnMain(
+      conversationId: String, message: String, isCancelled: () -> Boolean,
+  ): Boolean {
+    if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) return false
+    val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    val latch = java.util.concurrent.CountDownLatch(1)
+    val finished = java.util.concurrent.atomic.AtomicBoolean(false)
+    val accepted = java.util.concurrent.atomic.AtomicBoolean(false)
+    val cancelUi = java.util.concurrent.atomic.AtomicReference<(() -> Unit)?>(null)
+    val complete: (Boolean) -> Unit = { allow ->
+      if (finished.compareAndSet(false, true)) {
+        accepted.set(allow && !isCancelled())
+        latch.countDown()
+      }
+    }
+    handler.post {
+      if (!finished.get()) {
+        val target = this.takeIf { it.canSelectProject(conversationId) }
+            ?: liveViews[orchestrator]?.firstOrNull { it.canSelectProject(conversationId) }
+        if (target == null || isCancelled()) complete(false)
+        else try {
+          val cancel = com.tom.rv2ide.artificial.agent.host.showExecutionConfirmation(
+              target.host, message,
+              { !finished.get() && !isCancelled() && target.canSelectProject(conversationId) },
+              complete)
+          target.pendingExecutionCancel = cancel
+          cancelUi.set {
+            cancel()
+            if (target.pendingExecutionCancel === cancel) target.pendingExecutionCancel = null
+          }
+        } catch (_: Exception) { complete(false) }
+      }
+    }
+    val deadline = android.os.SystemClock.elapsedRealtime() + com.tom.rv2ide.artificial.agent.host.DialogTimeouts.AWAIT_MS
+    try {
+      while (!latch.await(100, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+        if (isCancelled() || android.os.SystemClock.elapsedRealtime() >= deadline) {
+          complete(false)
+          break
+        }
+      }
+      return accepted.get() && !isCancelled()
+    } finally {
+      complete(false)
+      handler.post { cancelUi.get()?.invoke() }
+    }
+  }
+
   private fun askDangerousToolOnMain(toolName: String, args: String?): Boolean {
     if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
       return false

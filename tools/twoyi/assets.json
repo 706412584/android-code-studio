@@ -1,0 +1,31 @@
+{
+  "repository": "cyanmint/twoyi",
+  "release": "3.5.5",
+  "source_commit": "0bfeffd0df00f39c3430d57191e6589996033cd2",
+  "main_commit": "25ef89cbef5b531f5d411ca7ea52043141c4eba1",
+  "assets": {
+    "apk": {
+      "name": "twoyi_3.5.5-12231115-release-signed.apk",
+      "size": 6045411,
+      "sha256": "c497ce47682a45f36a7c117582d02d8984b34fd4101583bd3dac769a44b7427d"
+    },
+    "rom": {
+      "name": "rootfs.tar.gz",
+      "size": 275269626,
+      "sha256": "f5f5f2c7cd2d48821fe211c625353bf85b36e30a7609e3f14ed4c460479baef0"
+    }
+  },
+  "provenance": {
+    "application_license": "MPL-2.0",
+    "prebuilt_in_source_tree": [
+      "app/src/main/jniLibs/arm64-v8a/libloader.so",
+      "app/src/main/jniLibs/arm64-v8a/libOpenglRender.so",
+      "app/src/main/jniLibs/arm64-v8a/libadb.so"
+    ],
+    "apk_signing_certificate": "v1 signer is the public AOSP test key (CN=Android, O=Android, SHA-256 28:BB:FE:4A:7B:97:E7:46:81:DC:55:C2:FB:B6:CC:B8:D6:C7:49:63:73:3F:6A:F6:AE:74:D8:C3:A6:E8:79:FD). The signature does not establish publisher identity; integrity rests solely on the pinned GitHub asset digest.",
+    "native_source_and_license_review": "libtwoyi.so has MPL-2.0 Rust source in-tree and was rebuilt locally; libloader.so/libOpenglRender.so are prebuilt blobs without source in this repo; libadb.so appears built from termux-android-tools (AOSP adb) but its exact source/license is unverified. None may be redistributed until provenance is resolved.",
+    "rom_source_and_license_review": "release notes state the ROM cannot yet be built from source; no ROM license or source is provided. Runtime use is local-only; redistribution is not permitted.",
+    "relocation_verified": false,
+    "runtime_verified": false
+  }
+}

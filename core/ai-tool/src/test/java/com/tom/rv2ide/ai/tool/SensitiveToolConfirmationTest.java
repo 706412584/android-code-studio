@@ -122,7 +122,7 @@ final class SensitiveToolConfirmationTest {
    * {@link ToolSettingsPort#defaults()}（AUTO + 无 UI），那会让确认逻辑不被触达。
    */
   private static ToolContext contextWith(RecordingSettings settings) {
-    return ToolContext.builder().homePath("").settings(settings).conversationId("conv-test").build();
+    return ToolContext.builder().homePath("/workspace").settings(settings).conversationId("conv-test").build();
   }
 
   @Test

@@ -154,6 +154,7 @@ public final class PhoneMemInfoTool extends BaseTool {
 
   @Override
   public ToolResult execute(JSONObject input, ToolContext context) {
+    ShellBackendRegistry shellBackends = this.shellBackends.forContext(context);
     String packageName = input.optString("packageName", "").trim();
     if (packageName.isEmpty()) {
       return error("packageName 不能为空");

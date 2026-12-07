@@ -21,6 +21,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.tom.rv2ide.ai.protocol.ModelMessage;
+import com.tom.rv2ide.ai.protocol.ToolModelMessage;
+import com.tom.rv2ide.ai.tool.ToolExecutionAuditPort;
+import com.tom.rv2ide.ai.tool.ToolExecutionScope;
+import org.json.JSONObject;
 import com.tom.rv2ide.ai.tool.api.ToolCall;
 import com.tom.rv2ide.ai.tool.api.ToolResult;
 import java.io.IOException;
@@ -117,5 +121,116 @@ final class ConversationDisplayMessagesTest {
     assertEquals(1, display.size());
     assertEquals("真实消息", display.get(0).getContent());
     assertTrue(display.get(0).getRole().equals("user"));
+  }
+
+  private static void audit(ConversationLog log, String id, String parent, String call,
+      ToolExecutionAuditPort.Stage stage, JSONObject details) throws IOException {
+    log.appendDurable(ToolExecutionEntry.create(new ToolExecutionAuditPort.Event(
+        id, parent, "conversation", "run", "old-process", call,
+        parent.isEmpty() ? "shell_execute" : "shell_action", T0, stage, details)));
+  }
+
+  @Test
+  void interruptedExecutionRestoresOneCardWithCommandAndModelWarning(@TempDir Path dir) throws IOException {
+    ConversationLog log = logAt(dir);
+    log.append(AssistantMessageEntry.create(null, T0, "", "", List.of(new ToolCall("c", "shell_execute", "{}"))));
+    audit(log, "outer", "", "c", ToolExecutionAuditPort.Stage.REQUESTED, new JSONObject().put("args", "{}"));
+    audit(log, "outer", "", "c", ToolExecutionAuditPort.Stage.DISPATCHING, new JSONObject());
+    audit(log, "inner", "outer", "c", ToolExecutionAuditPort.Stage.REQUESTED,
+        new JSONObject().put("command", "/system/bin/id").put("uid", 0));
+    audit(log, "inner", "outer", "c", ToolExecutionAuditPort.Stage.DISPATCHING, new JSONObject());
+    List<ModelMessage> display = ConversationHistory.toDisplayMessages(log.readAll());
+    assertEquals(2, display.size());
+    ToolModelMessage card = (ToolModelMessage) display.get(1);
+    assertTrue(card.isToolError());
+    assertTrue(card.getContent().contains("结果未知"));
+    assertTrue(card.getSteps().get(0).contains("/system/bin/id"));
+    List<ModelMessage> model = ConversationHistory.fold(log.readAll());
+    assertEquals(1, model.size(), "不伪造工具成功或未配对结果");
+    assertTrue(model.get(0).getContent().contains("不要自动重跑"));
+  }
+
+  @Test
+  void terminalAuditWithoutResultPreservesRequestDetails(@TempDir Path dir) throws IOException {
+    ConversationLog log = logAt(dir);
+    audit(log, "e", "", "c", ToolExecutionAuditPort.Stage.REQUESTED,
+        new JSONObject().put("command", "id").put("cwd", "/"));
+    audit(log, "e", "", "c", ToolExecutionAuditPort.Stage.FINISHED,
+        new JSONObject().put("exitCode", 0).put("content", "uid=10000"));
+    ToolModelMessage card = (ToolModelMessage) ConversationHistory.toDisplayMessages(log.readAll()).get(0);
+    assertTrue(card.getContent().contains("command：id"));
+    assertTrue(card.getContent().contains("uid=10000"));
+    assertTrue(ConversationHistory.pendingExecutionRecovery(log.readAll()).isEmpty());
+  }
+
+  @Test
+  void normalResultWinsAndReusedCallIdDoesNotHideLaterCrash(@TempDir Path dir) throws IOException {
+    ConversationLog log = logAt(dir);
+    audit(log, "first", "", "same", ToolExecutionAuditPort.Stage.REQUESTED, new JSONObject());
+    audit(log, "first", "", "same", ToolExecutionAuditPort.Stage.FINISHED, new JSONObject());
+    log.append(ToolResultEntry.create(null, T0, ToolResult.of("same", "shell_execute", "normal", false)));
+    audit(log, "second", "", "same", ToolExecutionAuditPort.Stage.DISPATCHING, new JSONObject());
+    List<ModelMessage> display = ConversationHistory.toDisplayMessages(log.readAll());
+    assertEquals(2, display.size());
+    assertEquals("normal", display.get(0).getContent());
+    assertTrue(display.get(1).getContent().contains("结果未知"));
+  }
+
+  @Test
+  void backgroundStartAndFinishRemainSeparateFromParentResult(@TempDir Path dir) throws IOException {
+    ConversationLog log = logAt(dir);
+    audit(log, "outer", "", "c", ToolExecutionAuditPort.Stage.REQUESTED, new JSONObject());
+    audit(log, "bg", "outer", "c", ToolExecutionAuditPort.Stage.REQUESTED, new JSONObject().put("command", "id"));
+    audit(log, "bg", "outer", "c", ToolExecutionAuditPort.Stage.BACKGROUND_STARTED, new JSONObject().put("taskId", "bg_1"));
+    audit(log, "outer", "", "c", ToolExecutionAuditPort.Stage.FINISHED, new JSONObject());
+    log.append(ToolResultEntry.create(null, T0, ToolResult.of("c", "shell_execute", "已启动", false)));
+    audit(log, "bg", "outer", "c", ToolExecutionAuditPort.Stage.FINISHED, new JSONObject().put("exitCode", 7));
+    List<ModelMessage> display = ConversationHistory.toDisplayMessages(log.readAll());
+    assertEquals(2, display.size());
+    assertEquals("已启动", display.get(0).getContent());
+    assertTrue(display.get(1).getContent().contains("bg_1"));
+    assertTrue(((ToolModelMessage) display.get(1)).isToolError());
+  }
+
+  @Test
+  void activeRunAndManagedBackgroundAreNotReportedAsInterrupted(@TempDir Path dir) throws IOException {
+    ConversationLog log = logAt(dir);
+    ToolExecutionScope root = ToolExecutionScope.forRun("conversation",
+        event -> log.appendDurable(ToolExecutionEntry.create(event)), () -> false);
+    root.startRun();
+    ToolExecutionScope task = root.child("c", "shell_action");
+    try {
+      task.record(ToolExecutionAuditPort.Stage.DISPATCHING, new JSONObject());
+      assertTrue(ConversationHistory.pendingExecutionRecovery(log.readAll()).isEmpty());
+      task.startBackground();
+      root.finishRun();
+      assertTrue(ConversationHistory.pendingExecutionRecovery(log.readAll()).isEmpty());
+    } finally {
+      root.finishRun();
+      task.finishBackground();
+    }
+    assertTrue(ConversationHistory.pendingExecutionRecovery(log.readAll()).contains("结果未知"));
+  }
+
+  @Test
+  void acknowledgementUnblocksRecoveryWithoutPretendingSuccessOrLosingCompactedWarning(@TempDir Path dir) throws IOException {
+    ConversationLog log = logAt(dir);
+    audit(log, "old", "", "c", ToolExecutionAuditPort.Stage.DISPATCHING, new JSONObject());
+    assertEquals(List.of("old"), ConversationHistory.pendingExecutionIds(log.readAll()));
+    audit(log, "old", "", "c", ToolExecutionAuditPort.Stage.RECOVERY_ACKNOWLEDGED, new JSONObject());
+    log.append(CompactionEntry.create(null, T0, "摘要", 1));
+    assertTrue(ConversationHistory.pendingExecutionRecovery(log.readAll()).isEmpty());
+    assertTrue(ConversationHistory.executionRecoveryWarning(log.readAll()).contains("结果未知"));
+    assertTrue(ConversationHistory.fold(log.readAll()).stream().anyMatch(m -> m.getContent().contains("不要自动重跑")));
+    assertTrue(ConversationHistory.toDisplayMessages(log.readAll()).get(0).getContent().contains("结果未知"));
+    audit(log, "new", "", "c2", ToolExecutionAuditPort.Stage.DISPATCHING, new JSONObject());
+    assertEquals(List.of("new"), ConversationHistory.pendingExecutionIds(log.readAll()));
+  }
+
+  @Test
+  void unDispatchedRequestDoesNotClaimItExecuted(@TempDir Path dir) throws IOException {
+    ConversationLog log = logAt(dir);
+    audit(log, "e", "", "c", ToolExecutionAuditPort.Stage.REQUESTED, new JSONObject());
+    assertTrue(ConversationHistory.toDisplayMessages(log.readAll()).get(0).getContent().contains("不能推断已执行"));
   }
 }

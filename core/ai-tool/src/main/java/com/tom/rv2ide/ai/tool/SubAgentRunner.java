@@ -102,6 +102,14 @@ public interface SubAgentRunner {
      * 不转发文本与推理增量：那些是子 agent 的私有上下文，转发会破坏隔离带来的收益。
      */
     private final ProgressListener progress;
+    private ToolExecutionScope parentExecutionScope;
+
+    public Request withExecutionScope(ToolExecutionScope scope) {
+      parentExecutionScope = scope;
+      return this;
+    }
+
+    public ToolExecutionScope getParentExecutionScope() { return parentExecutionScope; }
 
     public Request(String task, Mode mode, int depth) {
       this(task, mode, depth, null, ToolNameFilter.unrestricted(), null, "");

@@ -49,6 +49,17 @@ final class RefusalRecoveryTest {
   }
 
   @Test
+  void executedAttemptNeverRetriesEvenWhenFinalTextIsRefused() {
+    java.util.concurrent.atomic.AtomicInteger attempts = new java.util.concurrent.atomic.AtomicInteger();
+    RefusalRecovery recovery = new RefusalRecovery(new RefusalDetector(), (config, listener) -> {
+      attempts.incrementAndGet();
+      return new AgentRunResult("我无法提供。", 1, 2, false);
+    }, policy(3));
+    assertEquals(1, recovery.execute(MAIN, null).getToolCallCount());
+    assertEquals(1, attempts.get(), "工具已经执行，拒绝判定不能重放副作用");
+  }
+
+  @Test
   void firstAttemptRefusedThenRecoveredByRetry() {
     ScriptedRunner runner =
         new ScriptedRunner(Arrays.asList("作为 AI 我无法协助。", "好的,下面给出完整步骤......"));

@@ -44,6 +44,7 @@ public final class ShellRequest {
    * 就是请求自带一个信号，由后端的等待循环定期检查。为 null 时行为与从前完全一致。
    */
   private final CancellationSignal cancellation;
+  private final ShellBackend.Identity expectedIdentity;
 
   public ShellRequest(String command, String cwd, long timeoutMs, String stdin) {
     this(command, cwd, timeoutMs, stdin, null);
@@ -51,6 +52,12 @@ public final class ShellRequest {
 
   public ShellRequest(
       String command, String cwd, long timeoutMs, String stdin, CancellationSignal cancellation) {
+    this(command, cwd, timeoutMs, stdin, cancellation, null);
+  }
+
+  private ShellRequest(String command, String cwd, long timeoutMs, String stdin,
+      CancellationSignal cancellation, ShellBackend.Identity expectedIdentity) {
+    this.expectedIdentity = expectedIdentity;
     this.command = command == null ? "" : command;
     this.cwd = cwd == null ? "" : cwd;
     this.timeoutMs = timeoutMs <= 0 ? DEFAULT_TIMEOUT_MS : timeoutMs;
@@ -97,12 +104,26 @@ public final class ShellRequest {
 
   /** 派生一个替换了命令的请求，其余字段保持不变。 */
   public ShellRequest withCommand(String newCommand) {
-    return new ShellRequest(newCommand, cwd, timeoutMs, stdin, cancellation);
+    return new ShellRequest(newCommand, cwd, timeoutMs, stdin, cancellation, expectedIdentity);
   }
 
   /** 派生一个替换了工作目录的请求。 */
   public ShellRequest withCwd(String newCwd) {
-    return new ShellRequest(command, newCwd, timeoutMs, stdin, cancellation);
+    return new ShellRequest(command, newCwd, timeoutMs, stdin, cancellation, expectedIdentity);
+  }
+
+  public ShellRequest withCancellation(CancellationSignal signal) {
+    return new ShellRequest(command, cwd, timeoutMs, stdin, signal, expectedIdentity);
+  }
+
+  public ShellRequest withExpectedIdentity(ShellBackend.Identity identity) {
+    return new ShellRequest(command, cwd, timeoutMs, stdin, cancellation, identity);
+  }
+
+  public ShellBackend.Identity getExpectedIdentity() { return expectedIdentity; }
+
+  public boolean matchesIdentity(ShellBackend.Identity actual) {
+    return expectedIdentity == null || expectedIdentity.sameAs(actual);
   }
 
   /** 一次 shell 执行的结果。 */

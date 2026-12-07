@@ -157,7 +157,7 @@ public final class BuiltinAgentTool extends BaseTool {
                   forward,
                   // 用角色名当子代理的名字：父 agent 在它运行期间可以用
                   // send_message 的 agent:<名字> 追加约束，或问一句进展。
-                  agent.getName()));
+                  agent.getName()).withExecutionScope(context == null ? null : context.getExecutionScope()));
       if (result == null) {
         return error("内置 agent 没有返回结果。");
       }

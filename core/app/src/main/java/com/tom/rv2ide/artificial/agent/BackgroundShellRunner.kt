@@ -33,10 +33,7 @@ import org.slf4j.LoggerFactory
 /**
  * [BackgroundShellPort] 的 app 层实现：把一条命令丢到后台线程执行，输出写入文件。
  *
- * <p><b>为什么每个任务用一个新后端实例</b>：[TermuxShellBackend] 把 `boundService` /
- * `connection` 作为实例字段，每次 `execute` 都重新绑定——同一个实例并发执行会互相踩。
- * 后台任务与前台 `shell_execute` 可能同时跑，因此这里为每个任务新建一个后端实例，
- * 从根上避开这个竞态（代价是每任务一次 bindService，可接受）。
+ * <p>后台持有前台审批产生的单次票据，固定后端和真实身份，不再重新解析用户偏好。
  *
  * <p><b>输出落盘</b>：命令输出写进 `filesDir/ai_bg_tasks/&lt;id&gt;.log`，而不是留在内存里。
  * 后台命令可能输出几十 MB（构建日志），留在内存会 OOM；落盘后 `task_output` 只读尾部片段，
@@ -91,19 +88,14 @@ class BackgroundShellRunner(
     backendId: String?,
     timeoutMs: Long
   ): BackgroundShellPort.TaskStatus {
-    val cmd = command?.trim().orEmpty()
-    if (cmd.isEmpty()) {
-      return BackgroundShellPort.TaskStatus.startFailed(cmd, "命令为空")
-    }
+    return BackgroundShellPort.TaskStatus.startFailed(command.orEmpty(), "必须先完成单次执行审批")
+  }
 
-    // 每个任务一个独立注册表 + 后端实例（见类注释）。
-    val registry = newRegistry()
-    val resolution = registry.resolve(backendId)
-    if (!resolution.isUsable) {
-      return BackgroundShellPort.TaskStatus.startFailed(
-        cmd, "没有可用的 shell 后端。" + resolution.fallbackReason)
-    }
-    val backend = resolution.backend
+  override fun startPrepared(
+    prepared: com.tom.rv2ide.ai.tool.ControlledShellBackend.Prepared,
+    timeoutMs: Long
+  ): BackgroundShellPort.TaskStatus {
+    val cmd = prepared.command
 
     val dir = File(appContext.filesDir, "ai_bg_tasks")
     if (!dir.exists() && !dir.mkdirs()) {
@@ -114,11 +106,11 @@ class BackgroundShellRunner(
 
     val cancel = AtomicBoolean(false)
     val task = Task(id, cmd, outputFile, cancel)
-    tasks[id] = task
-
     val effectiveTimeout = if (timeoutMs <= 0) ShellRequest.DEFAULT_TIMEOUT_MS else timeoutMs
-    val request =
-      ShellRequest(cmd, cwd.orEmpty(), effectiveTimeout, null) { cancel.get() }
+    prepared.scope.record(com.tom.rv2ide.ai.tool.ToolExecutionAuditPort.Stage.BACKGROUND_STARTED,
+      org.json.JSONObject().put("taskId", id).put("outputFile", outputFile.absolutePath))
+    prepared.scope.startBackground()
+    tasks[id] = task
 
     val thread =
       Thread(
@@ -136,7 +128,7 @@ class BackgroundShellRunner(
                   }
                 }
               }
-            val result = backend.execute(request, sink)
+            val result = prepared.execute(sink) { cancel.get() }
             task.exitCode = result.exitCode
             task.hasExitCode = result.exitCode >= 0
             when {
@@ -162,7 +154,16 @@ class BackgroundShellRunner(
           } catch (t: Throwable) {
             task.state = BackgroundShellPort.State.FAILED
             task.error = t.message ?: t.javaClass.simpleName
+            if (t !is com.tom.rv2ide.ai.tool.ToolExecutionScope.AuditFailure) {
+              try {
+                prepared.scope.record(com.tom.rv2ide.ai.tool.ToolExecutionAuditPort.Stage.FINISHED,
+                  org.json.JSONObject().put("taskId", id).put("error", true).put("content", task.error))
+              } catch (_: com.tom.rv2ide.ai.tool.ToolExecutionScope.AuditFailure) {
+                task.error = "后台结果保存失败，结果未知，勿自动重跑。"
+              }
+            }
           } finally {
+            prepared.scope.finishBackground()
             try {
               out?.close()
             } catch (_: Throwable) {
@@ -195,7 +196,10 @@ class BackgroundShellRunner(
       // start() 几乎不会失败（OOM 级别），但失败时线程不会跑、finally 不会执行，
       // 上面那次 acquire 就永远没人释放——回滚掉，别让 wakelock 泄漏到重启。
       AgentKeepAlive.release()
+      prepared.scope.finishBackground()
       tasks.remove(id)
+      prepared.scope.record(com.tom.rv2ide.ai.tool.ToolExecutionAuditPort.Stage.DENIED,
+        org.json.JSONObject().put("taskId", id).put("reason", "后台线程未能启动"))
       return BackgroundShellPort.TaskStatus.startFailed(
         cmd, t.message ?: t.javaClass.simpleName)
     }
@@ -284,7 +288,7 @@ class BackgroundShellRunner(
     } catch (t: Throwable) {
       log.debug("读取 shell 后端设置失败，使用注册顺序默认值", t)
     }
-    return registry
+    return registry.forCall(null)
   }
 
   private fun statusOf(task: Task): BackgroundShellPort.TaskStatus =

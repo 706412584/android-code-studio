@@ -79,6 +79,9 @@ public interface U2ProxyPort {
   Result call(String method, String paramsJson, long timeoutMs,
       java.util.function.BooleanSupplier cancelled);
 
+  /** 调用级受控端口；未实现服务真实身份绑定时不可用于 AI 执行。 */
+  default U2ProxyPort forCall(ToolContext context) { return null; }
+
   /** 端口是否可用（Shizuku 可用 + jar 可提取 + 启动命令可执行）。 */
   boolean isAvailable();
 

@@ -155,6 +155,20 @@ public final class LaunchAppTool extends BaseTool {
       return error("应用未安装: " + packageName + "。请先构建并安装。");
     }
 
+    if (context != null && context.getExecutionScope() != null) {
+      if (!context.getSettings().isUserApplication(packageName)) {
+        return error("仅允许操作已确认的用户应用，拒绝系统应用与助手自身。");
+      }
+      android.content.Intent launch = appContext.getPackageManager().getLaunchIntentForPackage(packageName);
+      if (launch == null || launch.getComponent() == null) return error("找不到应用的启动 Activity。");
+      PhoneShellRunner.Output output = PhoneShellRunner.exec(shellBackends.forContext(context),
+          "am start -W -n " + launch.getComponent().flattenToString(), AM_START_TIMEOUT_MS);
+      if (!output.ok) return error("启动未成功；不改投其他执行路径。\n" + output.note + "\n" + output.combined());
+      LaunchOutcome parsed = parseAmStart(output.combined());
+      return parsed == null ? error("启动结果未知，不能自动重试。\n" + output.combined())
+          : parsed.toResult(getName(), packageName);
+    }
+
     // 优先：am start -W（可拿到 Status / 目标 Activity / 耗时）
     String component = resolveLauncherComponent(packageName);
     if (component != null) {

@@ -173,7 +173,7 @@ final class PhoneShellRunner {
       return new Output(
           ok, exitCode, false, result.getStdout(), result.getStderr(), channel, "");
     } catch (RuntimeException e) {
-      log.warn("{} 执行失败: {}", channel, command, e);
+      log.warn("{} 设备执行失败 ({})", channel, e.getClass().getSimpleName());
       return Output.failed(channel, backend.displayName() + " 执行异常: " + e.getMessage());
     }
   }
@@ -237,7 +237,7 @@ final class PhoneShellRunner {
       return new Output(
           exitCode == 0, exitCode, false, result.getStdout(), result.getStderr(), channel, "");
     } catch (RuntimeException e) {
-      log.warn("执行失败: {}", command, e);
+      log.warn("设备执行失败 ({})", e.getClass().getSimpleName());
       return Output.failed(channel, "执行异常: " + e.getMessage());
     }
   }
@@ -286,6 +286,9 @@ final class PhoneShellRunner {
     ShellBackendRegistry.Resolution resolution = registry.resolveActive();
     if (resolution.isUsable() && resolution.getBackend().hasAdbPrivileges()) {
       return resolution.getBackend();
+    }
+    if (registry.isControlled()) {
+      return null;
     }
     // 先用廉价判断筛掉「本机根本不存在」的后端，再对候选做真实探测：
     // 否则每台设备都会先对 root 后端 fork 一次 su（首次弹 Magisk 授权框），

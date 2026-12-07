@@ -215,6 +215,13 @@ public final class PhoneUiautomatorTool extends BaseTool {
     if (port == null) {
       return error("uiautomator2 代理端口未接入（ShizukuU2Proxy 未注入）。");
     }
+    if (context.getExecutionScope() != null) {
+      port = port.forCall(context);
+      if (port == null) {
+        return error("无法核实 U2 服务的执行身份与进程归属，拒绝连接、启动或按名称停服。"
+            + "请使用受控的 phone_view_hierarchy / phone_click_view / phone_input_text；不得绕过此限制。" );
+      }
+    }
     String action = input.optString("action", "").trim();
     if (action.isEmpty()) {
       return error("action 不能为空。可用动作：" + actionList());

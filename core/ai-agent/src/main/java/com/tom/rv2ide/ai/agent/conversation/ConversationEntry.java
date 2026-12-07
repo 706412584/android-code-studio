@@ -39,9 +39,11 @@ public abstract class ConversationEntry {
   /** 条目类型。线名（wire name）写入 JSON，改动会破坏历史兼容性。 */
   public enum Type {
     SESSION_META("session-meta"),
+    WORKSPACE_BINDING("workspace-binding"),
     USER("user"),
     ASSISTANT("assistant"),
     TOOL_RESULT("tool-result"),
+    TOOL_EXECUTION("tool-execution"),
     /** 用户显式重命名。 */
     CUSTOM_TITLE("custom-title"),
     /** 模型生成的标题。 */

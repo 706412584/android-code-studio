@@ -200,6 +200,10 @@ public final class VdTool extends BaseTool {
 
   @Override
   public ToolResult execute(JSONObject input, ToolContext context) {
+    if (context != null && context.getExecutionScope() != null) {
+      return error("影子屏使用脱管后台 runner，目前无法绑定进程归属与单次批准；AI 暂不执行。"
+          + "可使用受控的 phone_* 工具操作主屏，不会重启或接管原有 runner。");
+    }
     String action = input.optString("action", "").trim().toLowerCase(java.util.Locale.ROOT);
     if (action.isEmpty()) {
       return error("缺少 action（start / status / stop / launch / shot / tap / swipe / key / type）");

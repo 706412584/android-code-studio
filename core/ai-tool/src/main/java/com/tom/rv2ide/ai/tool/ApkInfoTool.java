@@ -125,7 +125,7 @@ public final class ApkInfoTool extends BaseTool {
       // provider 解析失败则回退到 aapt（见下）。
     }
     String cwd = context == null ? "" : context.getHomePath();
-    ShellBackendRegistry.Resolution resolution = registry.resolveActive();
+    ShellBackendRegistry.Resolution resolution = registry.forContext(context).resolveActive();
     if (!resolution.isUsable()) {
       return error("没有可用的 shell 后端，无法运行 aapt。请在设置里启用 Termux 或 Shizuku 后端。");
     }
