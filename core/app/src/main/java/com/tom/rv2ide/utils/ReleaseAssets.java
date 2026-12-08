@@ -312,41 +312,235 @@ public final class ReleaseAssets {
 
   private static void copy(
       URL url, File part, Progress progress, BooleanSupplier cancelled) throws IOException {
+    copy(url, part, progress, cancelled, null);
+  }
+
+  private static void copy(
+      URL url, File part, Progress progress, BooleanSupplier cancelled, Request request)
+      throws IOException {
+    if (request != null) {
+      try (okhttp3.Response response = request.open(url, 8000, 15000)) {
+        if (response.code() != 200) throw new IOException("HTTP " + response.code());
+        copyBody(response.body().byteStream(), response.body().contentLength(), part, progress, null, request);
+      }
+      return;
+    }
     HttpURLConnection connection = (HttpURLConnection) url.openConnection();
     connection.setConnectTimeout((int) CONNECT_TIMEOUT_MS);
     connection.setReadTimeout((int) READ_TIMEOUT_MS);
-    // 有些镜像站对 Dalvik 默认 UA 返回 403。
     connection.setRequestProperty("User-Agent", USER_AGENT);
     try {
       int code = connection.getResponseCode();
-      if (code < 200 || code >= 300) {
-        throw new IOException("HTTP " + code);
-      }
-      long total = connection.getContentLengthLong();
-      long read = 0;
-      long reportedAt = System.currentTimeMillis();
-      try (InputStream in = connection.getInputStream();
-          OutputStream out = new FileOutputStream(part)) {
-        byte[] buffer = new byte[64 * 1024];
-        int count;
-        while ((count = in.read(buffer)) != -1) {
-          out.write(buffer, 0, count);
-          read += count;
-          long now = System.currentTimeMillis();
-          if (progress != null && now - reportedAt >= PROGRESS_INTERVAL_MS) {
-            reportedAt = now;
-            progress.onProgress(read, total);
-          }
-          if (cancelled != null && cancelled.getAsBoolean()) {
-            throw new InterruptedIOException("下载已取消");
-          }
-        }
-      }
-      if (part.length() == 0) {
-        throw new IOException("下载到的文件是空的");
-      }
+      if (code < 200 || code >= 300) throw new IOException("HTTP " + code);
+      copyBody(connection.getInputStream(), connection.getContentLengthLong(), part, progress, cancelled, null);
     } finally {
       connection.disconnect();
     }
+  }
+
+  private static void copyBody(InputStream input, long total, File part, Progress progress,
+      BooleanSupplier cancelled, Request request) throws IOException {
+    long read = 0;
+    long reportedAt = System.currentTimeMillis();
+    try (InputStream in = input; OutputStream out = new FileOutputStream(part)) {
+      byte[] buffer = new byte[64 * 1024];
+      int count;
+      while ((count = in.read(buffer)) != -1) {
+        if (request != null) request.check();
+        out.write(buffer, 0, count);
+        read += count;
+        if (request != null && read > 1024L * 1024 * 1024) throw new IOException("更新包超过大小上限");
+        long now = System.currentTimeMillis();
+        if (progress != null && now - reportedAt >= PROGRESS_INTERVAL_MS) {
+          reportedAt = now;
+          progress.onProgress(read, total);
+        }
+        if (cancelled != null && cancelled.getAsBoolean()) throw new InterruptedIOException("下载已取消");
+      }
+    }
+    if (read == 0 || (total >= 0 && read != total)) throw new IOException("下载文件为空或长度不完整");
+    if (request != null) request.check();
+    if (progress != null) progress.onProgress(read, total);
+  }
+
+  /** 更新请求有整体预算与主动断开，取消不会被当成可换源的网络错误。 */
+  public static final class Request implements AutoCloseable {
+    private final BooleanSupplier cancelled;
+    private final long deadline;
+    private final boolean localTest;
+    private static final okhttp3.OkHttpClient CLIENT = new okhttp3.OkHttpClient.Builder()
+        .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build();
+    private volatile okhttp3.Call active;
+    private final java.util.concurrent.ScheduledExecutorService watcher;
+
+    public Request(BooleanSupplier cancelled, long budgetMs) {
+      this(cancelled, budgetMs, false);
+    }
+
+    Request(BooleanSupplier cancelled, long budgetMs, boolean localTest) {
+      this.cancelled = cancelled;
+      this.deadline = System.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(budgetMs);
+      this.localTest = localTest;
+      watcher = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread thread = new Thread(r, "acs-update-cancel");
+        thread.setDaemon(true);
+        return thread;
+      });
+      watcher.scheduleWithFixedDelay(() -> {
+        if (isCancelled() || System.nanoTime() >= deadline) {
+          okhttp3.Call call = active;
+          if (call != null) call.cancel();
+        }
+      }, 100, 100, java.util.concurrent.TimeUnit.MILLISECONDS);
+    }
+
+    private boolean isCancelled() {
+      return Thread.currentThread().isInterrupted() || (cancelled != null && cancelled.getAsBoolean());
+    }
+
+    public void check() throws IOException {
+      if (isCancelled()) throw new java.util.concurrent.CancellationException("更新已取消");
+      if (System.nanoTime() >= deadline) throw new java.net.SocketTimeoutException("更新请求超过总时间预算");
+    }
+
+    private void validate(URL url) throws IOException {
+      String host = url.getHost().toLowerCase(java.util.Locale.ROOT);
+      boolean loopback = localTest && "http".equals(url.getProtocol()) && "127.0.0.1".equals(host);
+      boolean hostAllowed = Arrays.asList("github.com", "raw.githubusercontent.com",
+          "release-assets.githubusercontent.com", "objects.githubusercontent.com", "gitee.com",
+          "cdn.jsdelivr.net", "gh-proxy.com", "ghproxy.net").contains(host)
+          || host.endsWith(".gitee.com") || host.endsWith(".giteeusercontent.com")
+          || host.endsWith(".gh-proxy.com") || host.endsWith(".ghproxy.net");
+      if ((!loopback && (!"https".equals(url.getProtocol()) || !hostAllowed
+              || (url.getPort() != -1 && url.getPort() != 443)))
+          || url.getUserInfo() != null || url.getRef() != null) {
+        throw new IOException("更新重定向地址不在允许的 HTTPS 下载源内");
+      }
+    }
+
+    private okhttp3.Response open(URL url, int connectMs, int readMs) throws IOException {
+      for (int redirect = 0; redirect <= 5; redirect++) {
+        check();
+        validate(url);
+        long remainingMs = Math.max(1, java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime()));
+        okhttp3.OkHttpClient client = CLIENT.newBuilder()
+            .connectTimeout(Math.min(connectMs, remainingMs), java.util.concurrent.TimeUnit.MILLISECONDS)
+            .readTimeout(Math.min(readMs, remainingMs), java.util.concurrent.TimeUnit.MILLISECONDS)
+            .callTimeout(remainingMs, java.util.concurrent.TimeUnit.MILLISECONDS).build();
+        okhttp3.Call call = client.newCall(new okhttp3.Request.Builder().url(url)
+            .header("User-Agent", USER_AGENT).header("Accept-Encoding", "identity").build());
+        active = call;
+        okhttp3.Response response = null;
+        try {
+          response = call.execute();
+          check();
+          int code = response.code();
+          if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+            String location = response.header("Location");
+            if (location == null) throw new IOException("重定向缺少目标地址");
+            url = new URL(url, location);
+            response.close();
+          } else {
+            return response;
+          }
+        } catch (IOException | RuntimeException e) {
+          if (response != null) response.close();
+          call.cancel();
+          check();
+          throw e;
+        }
+      }
+      throw new IOException("更新下载重定向过多");
+    }
+
+    public String readText(String url, int maxBytes) throws IOException {
+      // 清单较小，单源尽快让出预算，避免静默检查全耗在第一个不可达源。
+      try (okhttp3.Response response = open(new URL(url), 1500, 1500)) {
+        if (response.code() != 200) throw new IOException("HTTP " + response.code());
+        long length = response.body().contentLength();
+        if (length > maxBytes) throw new IOException("更新清单或说明超过大小上限");
+        java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream();
+        try (InputStream input = response.body().byteStream()) {
+          byte[] buffer = new byte[8192];
+          int count;
+          while ((count = input.read(buffer)) != -1) {
+            check();
+            if (output.size() + count > maxBytes) throw new IOException("更新正文超过大小上限");
+            output.write(buffer, 0, count);
+          }
+        }
+        check();
+        if (output.size() == 0 || (length >= 0 && output.size() != length)) {
+          throw new IOException("更新正文为空或不完整");
+        }
+        return new String(output.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);
+      } catch (IOException e) {
+        check();
+        throw e;
+      }
+    }
+
+    @Override public void close() {
+      watcher.shutdownNow();
+      okhttp3.Call call = active;
+      if (call != null) call.cancel();
+    }
+  }
+
+  public interface FileVerifier {
+    void verify(File file) throws IOException;
+  }
+
+  /** 每个候选独立下载、完整校验；返回唯一临时 APK，调用方负责安装或清理。 */
+  public static File downloadUpdate(List<UpdateSources.Source> sources, File workDir,
+      Progress progress, Request request, FileVerifier verifier) throws IOException {
+    if (!workDir.isDirectory() && !workDir.mkdirs()) throw new IOException("无法创建更新目录");
+    List<String> failures = new java.util.ArrayList<>();
+    for (UpdateSources.Source source : sources) {
+      request.check();
+      File whole = File.createTempFile("acs-update-", ".apk", workDir);
+      boolean accepted = false;
+      try {
+        if (source.parts.size() == 1) {
+          copy(new URL(source.parts.get(0)), whole, progress, null, request);
+        } else {
+          long completed = 0;
+          try (OutputStream output = new java.io.BufferedOutputStream(new FileOutputStream(whole))) {
+            for (String url : source.parts) {
+              File piece = File.createTempFile("acs-update-part-", ".tmp", workDir);
+              long offset = completed;
+              try {
+                copy(new URL(url), piece, progress == null ? null
+                    : (read, total) -> progress.onProgress(offset + read, -1), null, request);
+                completed += piece.length();
+                if (completed > 1024L * 1024 * 1024) throw new IOException("更新包超过大小上限");
+                try (InputStream input = new FileInputStream(piece)) {
+                  byte[] buffer = new byte[64 * 1024];
+                  int count;
+                  while ((count = input.read(buffer)) != -1) {
+                    request.check();
+                    output.write(buffer, 0, count);
+                  }
+                }
+              } finally { piece.delete(); }
+            }
+          }
+        }
+        request.check();
+        if (source.sha256 != null && !source.sha256.equalsIgnoreCase(sha256(whole))) {
+          throw new IOException("更新包 SHA-256 不匹配");
+        }
+        verifier.verify(whole);
+        request.check();
+        accepted = true;
+        return whole;
+      } catch (IOException e) {
+        request.check();
+        failures.add(new URL(source.parts.get(0)).getHost() + "：" + e.getMessage());
+      } finally {
+        if (!accepted) whole.delete();
+      }
+    }
+    throw new IOException("已尝试的更新源均失败：\n" + String.join("\n", failures));
   }
 }

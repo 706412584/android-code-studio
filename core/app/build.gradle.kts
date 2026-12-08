@@ -337,6 +337,7 @@ dependencies {
   // 版本钉死为 sshj 0.38.0 + bcprov 1.78.1，照抄 Aharou 的踩坑结论，不要随手升
   // （两处版本与理由都写在 gradle/libs.versions.toml）。
   implementation(libs.sshj)
+  implementation(libs.apksig)
   // BouncyCastle：sshj 0.38.0 用 X25519 密钥交换，Android 自带裁剪版 BC 不含该算法，
   // 需显式引入完整版并注册替换（见 com.tom.rv2ide.ssh.SshSecurity.ensureInstalled，
   // 它在建连前把系统裁剪版 BC 换成这里的完整版并令 sshj 使用它）。
