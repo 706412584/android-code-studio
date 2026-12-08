@@ -216,6 +216,7 @@ internal class SessionUiState {
   var streamedThisRun: Boolean = false
   var retryCountThisRun: Int = 0
   var retryCardPinned: Boolean = false
+  var compaction: com.tom.rv2ide.ai.agent.context.CompactionStatus? = null
 
   /**
    * 本次运行的起始时刻（`SystemClock.elapsedRealtime()`）；0 表示未在运行。

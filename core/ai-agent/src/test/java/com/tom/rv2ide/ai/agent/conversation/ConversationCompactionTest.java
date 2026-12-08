@@ -22,6 +22,10 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.tom.rv2ide.ai.agent.AgentEvent;
+import com.tom.rv2ide.ai.agent.context.CompactionStatus;
+import com.tom.rv2ide.ai.agent.context.TokenEstimator;
+import com.tom.rv2ide.ai.protocol.ModelCancellationToken;
 import com.tom.rv2ide.ai.protocol.ModelConfig;
 import com.tom.rv2ide.ai.protocol.ModelContextParser;
 import com.tom.rv2ide.ai.protocol.ModelMessage;
@@ -32,7 +36,9 @@ import com.tom.rv2ide.ai.tool.api.ToolCall;
 import com.tom.rv2ide.ai.tool.api.ToolResult;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -278,6 +284,133 @@ final class ConversationCompactionTest {
     for (ModelMessage message : selection.getMessages()) {
       assertInstanceOf(UserModelMessage.class, message);
     }
+  }
+
+  @Test
+  void committedCompactionReportsFoldedTokensOnlyOnce(@TempDir Path dir) throws IOException {
+    ConversationStore store = new FileConversationStore(dir.toFile());
+    String id = seedConversation(store);
+    for (CompactionStatus.Trigger trigger : List.of(
+        CompactionStatus.Trigger.MANUAL, CompactionStatus.Trigger.AUTO)) {
+      List<ConversationLog.EntryLocation> before = store.read(id);
+      List<AgentEvent> events = new ArrayList<>();
+      List<ModelMessage> effective = ConversationCompaction.compact(store, id, before, 1,
+          trigger, prompt -> "本次摘要", new ModelCancellationToken(), events::add, new Object());
+
+      assertLifecycle(events, trigger, CompactionStatus.Phase.SUCCEEDED);
+      CompactionStatus terminal = events.get(1).getCompaction();
+      assertEquals(TokenEstimator.estimate(ConversationHistory.fold(before)),
+          terminal.getBeforeTokens());
+      assertEquals(TokenEstimator.estimate(ConversationHistory.fold(store.read(id))),
+          terminal.getAfterTokens(), "fold 已含摘要，不得另算一次");
+      assertEquals(terminal.getAfterTokens(), TokenEstimator.estimate(effective));
+      store.append(id, UserMessageEntry.create(null, T0 + 10, "新增消息"));
+    }
+  }
+
+  @Test
+  void cancellationDuringSummaryDoesNotCommit(@TempDir Path dir) throws IOException {
+    ConversationStore store = new FileConversationStore(dir.toFile());
+    String id = seedConversation(store);
+    List<ConversationLog.EntryLocation> before = store.read(id);
+    ModelCancellationToken cancellation = new ModelCancellationToken();
+    List<AgentEvent> events = new ArrayList<>();
+    List<ModelMessage> effective = ConversationCompaction.compact(store, id, before, 1,
+        CompactionStatus.Trigger.MANUAL, prompt -> {
+          cancellation.cancel();
+          return "不应保存的摘要";
+        }, cancellation, events::add, new Object());
+
+    assertLifecycle(events, CompactionStatus.Trigger.MANUAL, CompactionStatus.Phase.CANCELLED);
+    assertEquals(before.size(), store.read(id).size());
+    assertEquals(TokenEstimator.estimate(ConversationHistory.fold(before)),
+        TokenEstimator.estimate(effective));
+  }
+
+  @Test
+  void summaryFailurePreservesOriginalHistory(@TempDir Path dir) throws IOException {
+    ConversationStore store = new FileConversationStore(dir.toFile());
+    String id = seedConversation(store);
+    List<ConversationLog.EntryLocation> before = store.read(id);
+    List<AgentEvent> events = new ArrayList<>();
+    List<ModelMessage> effective = ConversationCompaction.compact(store, id, before, 1,
+        CompactionStatus.Trigger.AUTO, prompt -> { throw new IOException("模拟网络失败"); },
+        new ModelCancellationToken(), events::add, new Object());
+
+    assertLifecycle(events, CompactionStatus.Trigger.AUTO, CompactionStatus.Phase.FAILED);
+    assertEquals(before.size(), store.read(id).size());
+    assertEquals(TokenEstimator.estimate(ConversationHistory.fold(before)),
+        TokenEstimator.estimate(effective));
+  }
+
+  @Test
+  void failedSaveAndFailedStatisticsHaveDifferentOutcomes(@TempDir Path dir) throws IOException {
+    ConversationStore delegate = new FileConversationStore(dir.toFile());
+    String id = seedConversation(delegate);
+    List<ConversationLog.EntryLocation> before = delegate.read(id);
+    // 只替换存储边界行为，其余操作仍由真实文件存储执行。
+    AtomicBoolean failSave = new AtomicBoolean(true);
+    ConversationStore store = (ConversationStore) java.lang.reflect.Proxy.newProxyInstance(
+        ConversationStore.class.getClassLoader(), new Class<?>[] {ConversationStore.class},
+        (proxy, method, args) -> {
+          if ((failSave.get() && method.getName().equals("append"))
+              || (!failSave.get() && method.getName().equals("read"))) {
+            throw new IOException("模拟存储失败");
+          }
+          return method.invoke(delegate, args);
+        });
+    List<AgentEvent> events = new ArrayList<>();
+    List<ModelMessage> effective = ConversationCompaction.compact(store, id, before, 1,
+        CompactionStatus.Trigger.MANUAL, prompt -> "摘要", new ModelCancellationToken(),
+        events::add, new Object());
+    assertLifecycle(events, CompactionStatus.Trigger.MANUAL, CompactionStatus.Phase.FAILED);
+    assertEquals(before.size(), delegate.read(id).size());
+    assertEquals(TokenEstimator.estimate(ConversationHistory.fold(before)),
+        TokenEstimator.estimate(effective));
+
+    failSave.set(false);
+    events.clear();
+    effective = ConversationCompaction.compact(store, id, before, 1,
+        CompactionStatus.Trigger.MANUAL, prompt -> "摘要", new ModelCancellationToken(),
+        events::add, new Object());
+    assertLifecycle(events, CompactionStatus.Trigger.MANUAL, CompactionStatus.Phase.SUCCEEDED);
+    assertEquals(-1, events.get(1).getCompaction().getAfterTokens());
+    assertEquals(TokenEstimator.estimate(ConversationHistory.fold(delegate.read(id))),
+        TokenEstimator.estimate(effective), "统计读取失败时，本轮仍须使用已提交的摘要");
+  }
+
+  @Test
+  void noContentReportsFailureWithoutCallingModel(@TempDir Path dir) throws IOException {
+    ConversationStore store = new FileConversationStore(dir.toFile());
+    String id = store.create("空会话", "", "m", "confirm").getId();
+    List<AgentEvent> events = new ArrayList<>();
+    AtomicBoolean called = new AtomicBoolean();
+    ConversationCompaction.compact(store, id, store.read(id), 1,
+        CompactionStatus.Trigger.MANUAL, prompt -> {
+          called.set(true);
+          return "摘要";
+        }, new ModelCancellationToken(), events::add, new Object());
+    assertFalse(called.get());
+    assertLifecycle(events, CompactionStatus.Trigger.MANUAL, CompactionStatus.Phase.FAILED);
+  }
+
+  private static String seedConversation(ConversationStore store) throws IOException {
+    String id = store.create("测试", "", "m", "confirm").getId();
+    for (int i = 0; i < 6; i++) {
+      store.append(id, UserMessageEntry.create(null, T0 + i, "历史" + i + "汉".repeat(100)));
+    }
+    return id;
+  }
+
+  private static void assertLifecycle(List<AgentEvent> events, CompactionStatus.Trigger trigger,
+      CompactionStatus.Phase terminal) {
+    assertEquals(2, events.size(), "一次开始必须恰有一个终态");
+    assertEquals(AgentEvent.Type.CONTEXT_COMPACTION, events.get(0).getType());
+    assertEquals(AgentEvent.Type.CONTEXT_COMPACTION, events.get(1).getType());
+    assertEquals(CompactionStatus.Phase.RUNNING, events.get(0).getCompaction().getPhase());
+    assertEquals(trigger, events.get(0).getCompaction().getTrigger());
+    assertEquals(events.get(0).getCompaction().getId(), events.get(1).getCompaction().getId());
+    assertEquals(terminal, events.get(1).getCompaction().getPhase());
   }
 
   @Test

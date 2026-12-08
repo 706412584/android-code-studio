@@ -41,6 +41,7 @@ import androidx.core.view.isVisible
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.color.MaterialColors
 import com.tom.rv2ide.R
+import com.tom.rv2ide.ai.agent.context.CompactionStatus
 import com.tom.rv2ide.ai.tool.api.ToolDisplayCategory
 import com.tom.rv2ide.artificial.agent.AssistantCodeHighlighter
 import com.tom.rv2ide.artificial.agent.AssistantDiffRenderer
@@ -207,6 +208,7 @@ class AssistantMessageAdapter(
        */
       val attachments: List<MessageAttachment> = emptyList(),
       val references: List<com.tom.rv2ide.ai.protocol.ReferenceMeta> = emptyList(),
+      val compaction: CompactionStatus? = null,
   ) : Item()
 
   /**
@@ -600,6 +602,24 @@ class AssistantMessageAdapter(
     }
     items[index] = old.copy(text = text)
     notifyCompat { notifyItemChanged(index) }
+  }
+
+  /** 同一次压缩始终更新同一条 TRACE；迟到的开始快照不能覆盖终态。 */
+  fun upsertCompaction(status: CompactionStatus): Long {
+    val index = items.indexOfFirst { it is Message && it.compaction?.id == status.id }
+    val old = items.getOrNull(index) as? Message
+    if (old != null) {
+      if (old.compaction === status || (old.compaction?.isRunning == false && status.isRunning)) {
+        return old.id
+      }
+      items[index] = old.copy(text = status.toDisplayText(), compaction = status)
+      notifyCompat { notifyItemChanged(index) }
+      return old.id
+    }
+    val id = nextId++
+    items.add(Message(id, Role.TRACE, status.toDisplayText(), compaction = status))
+    notifyCompat { notifyItemInserted(items.size - 1) }
+    return id
   }
 
   /**

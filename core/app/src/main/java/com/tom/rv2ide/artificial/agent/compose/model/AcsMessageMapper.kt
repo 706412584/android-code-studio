@@ -148,6 +148,7 @@ object AcsMessageMapper {
           reverted = m.reverted,
           durationMs = m.durationMs,
           isTrace = m.role == AssistantMessageAdapter.Role.TRACE,
+          compaction = m.compaction,
           attachments = m.attachments.map { it.toUiAttachment() },
           references = m.references,
       )

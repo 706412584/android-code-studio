@@ -110,6 +110,8 @@ final class ConversationPersistingListener implements AgentEvent.Listener {
   /** 本轮累积的**动作文案**（最近一条 PROGRESS）；状态条只表达「此刻在做什么」。 */
   private volatile String lastAction = "";
 
+  private volatile com.tom.rv2ide.ai.agent.context.CompactionStatus compaction;
+
   /** 只有不带工具调用的终态文本可以等候 attempt 判定，执行事实不得延迟。 */
   private static final class PendingAssistantTurn {
     final String content;
@@ -238,6 +240,9 @@ final class ConversationPersistingListener implements AgentEvent.Listener {
       return;
     }
     switch (event.getType()) {
+      case CONTEXT_COMPACTION:
+        compaction = event.getCompaction();
+        break;
       case TOOL_STARTED:
         // 记下在途调用，供视图重建时接回卡片（见 pendingToolCalls 注释）。
         if (event.getToolCall() != null) {
@@ -397,7 +402,7 @@ final class ConversationPersistingListener implements AgentEvent.Listener {
     synchronized (pendingToolCalls) {
       pending = new ArrayList<>(pendingToolCalls.values());
     }
-    return new AgentOrchestrator.RunSnapshot(text, reasoning, action, pending);
+    return new AgentOrchestrator.RunSnapshot(text, reasoning, action, pending, compaction);
   }
 
   /** 追加一条会话条目。包内可见：编排器的压缩路径也要写（{@code CompactionEntry}）。 */

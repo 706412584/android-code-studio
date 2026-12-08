@@ -21,7 +21,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.tom.rv2ide.ai.agent.context.CompactionStatus;
 import com.tom.rv2ide.ai.agent.context.RunContextManager;
+import com.tom.rv2ide.ai.agent.context.TokenEstimator;
 import com.tom.rv2ide.ai.agent.context.TokenUsageTracker;
 import com.tom.rv2ide.ai.agent.conversation.ConversationCompaction;
 import com.tom.rv2ide.ai.protocol.ModelCancellationToken;
@@ -153,6 +155,17 @@ final class MidRunCompactionTest {
       int contextSize,
       RecordingCompactor compactor,
       Path workspace) {
+    return run(protocol, history, contextSize, compactor, workspace, null, null);
+  }
+
+  private static AgentRunResult run(
+      ScriptedProtocol protocol,
+      List<ModelMessage> history,
+      int contextSize,
+      MidRunCompactor compactor,
+      Path workspace,
+      ModelCancellationToken cancellation,
+      AgentEvent.Listener listener) {
     AgentSession session =
         new AgentSession(
             clientWith(protocol), fileRegistry(), new ToolExecutor(fileRegistry(), null, null));
@@ -162,8 +175,8 @@ final class MidRunCompactionTest {
         "本次请求",
         history,
         ToolContext.builder().homePath(workspace.toString()).build(),
-        null,
-        null,
+        cancellation,
+        listener,
         new RunContextManager(new TokenUsageTracker(contextSize), 0),
         null,
         null,
@@ -204,6 +217,52 @@ final class MidRunCompactionTest {
     assertTrue(
         sent.stream().anyMatch(m -> m.getContent().startsWith("历史" + (history.size() - 1) + "：")),
         "最近的历史条目必须保留");
+  }
+
+  @Test
+  void lifecycleReportsMatchingActualMessageEstimates(@TempDir Path workspace) {
+    List<ModelMessage> history = bigHistory(20_000);
+    ScriptedProtocol protocol = new ScriptedProtocol().enqueue("完成", List.of());
+    List<AgentEvent> events = new ArrayList<>();
+    run(protocol, history, 20_000, new RecordingCompactor(), workspace, null, events::add);
+    List<CompactionStatus> statuses = compactions(events);
+    assertEquals(2, statuses.size());
+    assertTrue(statuses.get(0).isRunning());
+    assertEquals(CompactionStatus.Trigger.MID_RUN, statuses.get(0).getTrigger());
+    assertEquals(statuses.get(0).getId(), statuses.get(1).getId());
+    assertEquals(CompactionStatus.Phase.SUCCEEDED, statuses.get(1).getPhase());
+    assertEquals(TokenEstimator.estimate(history) + TokenEstimator.estimate(new UserModelMessage("本次请求")),
+        statuses.get(0).getBeforeTokens());
+    List<ModelMessage> sent = protocol.receivedMessages.get(0);
+    assertEquals(TokenEstimator.estimate(sent.subList(1, sent.size())), statuses.get(1).getAfterTokens());
+  }
+
+  @Test
+  void failureAndCancellationAlwaysCloseRunningStatus(@TempDir Path workspace) {
+    for (boolean cancel : List.of(false, true)) {
+      ModelCancellationToken cancellation = new ModelCancellationToken();
+      List<AgentEvent> events = new ArrayList<>();
+      ScriptedProtocol protocol = new ScriptedProtocol().enqueue("完成", List.of());
+      AgentRunResult result = run(protocol, bigHistory(20_000), 20_000, segment -> {
+        if (cancel) cancellation.cancel();
+        return cancel ? "取消后不能使用的摘要" : " ";
+      }, workspace, cancellation, events::add);
+      List<CompactionStatus> statuses = compactions(events);
+      assertEquals(2, statuses.size());
+      assertEquals(statuses.get(0).getId(), statuses.get(1).getId());
+      assertEquals(cancel ? CompactionStatus.Phase.CANCELLED : CompactionStatus.Phase.FAILED,
+          statuses.get(1).getPhase());
+      assertEquals(cancel, result.isFailed());
+      assertEquals(cancel ? 0 : 1, protocol.receivedMessages.size(), "取消后不得再发主模型请求");
+    }
+  }
+
+  private static List<CompactionStatus> compactions(List<AgentEvent> events) {
+    List<CompactionStatus> statuses = new ArrayList<>();
+    for (AgentEvent event : events) {
+      if (event.getType() == AgentEvent.Type.CONTEXT_COMPACTION) statuses.add(event.getCompaction());
+    }
+    return statuses;
   }
 
   @Test

@@ -96,6 +96,8 @@ class EventReducer(private val timeline: MessageTimeline) {
   /** 本轮最后一条助手消息的 id（用于回填耗时）。 */
   private var runEndMessageId: Long? = null
 
+  private var compactionCard: Pair<String, Long>? = null
+
   /**
    * 归约一个事件。
    *
@@ -116,7 +118,7 @@ class EventReducer(private val timeline: MessageTimeline) {
       AgentEvent.Type.STREAM_RETRYING -> {
         retryAttempt = event.retryAttempt
       }
-      AgentEvent.Type.CONTEXT_COMPACTED -> onContextCompacted(event.message)
+      AgentEvent.Type.CONTEXT_COMPACTION -> onContextCompaction(event)
       AgentEvent.Type.COMPLETED, AgentEvent.Type.FAILED -> onTerminal(event)
       // TURN_STARTED 没有渲染意义：它只是「开始请求模型」，用户看不到任何东西。
       AgentEvent.Type.TURN_STARTED -> Unit
@@ -379,20 +381,20 @@ class EventReducer(private val timeline: MessageTimeline) {
       // 裸 PROGRESS 不都来自工具循环：拒绝恢复的「检测到模型拒绝…换策略重试」、
       // 会话层的「上下文超限已压缩重试」都在**没有工具卡**时发出——丢掉的话，
       // 重试发生了用户却看不到任何解释（实测症状：一次发送冒出多段回复，
-      // 像模型自己复读）。TRACE 弱化显示，语义与 onContextCompacted 一致。
+      // 像模型自己复读）。TRACE 弱化显示，语义与压缩提示一致。
       timeline.append(MessageTimeline.Role.TRACE, step)
     }
   }
 
-  /** 上下文被压缩：插入一条可见提示。压缩是**有损**的，用户有权知道。 */
-  private fun onContextCompacted(summary: String) {
-    val text =
-        if (summary.isBlank()) {
-          "早期对话已压缩为摘要（模型已看不到更早的原始内容）。"
-        } else {
-          "早期对话已压缩为摘要：\n$summary"
-        }
-    timeline.append(MessageTimeline.Role.TRACE, text)
+  /** 同一次压缩只保留一条提示，开始与结果原地更新。 */
+  private fun onContextCompaction(event: AgentEvent) {
+    val status = event.compaction ?: return
+    val id = compactionCard?.takeIf { it.first == status.id }?.second
+    if (id != null && timeline.find(id) != null) {
+      timeline.update(id, status.toDisplayText())
+    } else {
+      compactionCard = status.id to timeline.append(MessageTimeline.Role.TRACE, status.toDisplayText())
+    }
   }
 
   // ---- 参数解析辅助 ----

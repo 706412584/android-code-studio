@@ -17,13 +17,18 @@
 
 package com.tom.rv2ide.ai.agent.conversation;
 
+import com.tom.rv2ide.ai.agent.AgentEvent;
+import com.tom.rv2ide.ai.agent.context.CompactionStatus;
+import com.tom.rv2ide.ai.agent.context.ContextCompactor;
 import com.tom.rv2ide.ai.agent.context.ContextTrimmer;
 import com.tom.rv2ide.ai.agent.context.TokenEstimator;
 import com.tom.rv2ide.ai.agent.context.TokenUsageTracker;
+import com.tom.rv2ide.ai.protocol.ModelCancellationToken;
 import com.tom.rv2ide.ai.protocol.ModelConfig;
 import com.tom.rv2ide.ai.protocol.ModelContextParser;
 import com.tom.rv2ide.ai.protocol.ModelMessage;
 import com.tom.rv2ide.ai.protocol.UserModelMessage;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -151,6 +156,61 @@ public final class ConversationCompaction {
     }
 
     return build(entries, alreadyCompactedUpTo, boundaryIndex);
+  }
+
+  /**
+   * 手动与入口自动压缩共用的提交路径。返回本轮应使用的有效历史；失败不替换历史。
+   * 取消与提交由运行令牌串行化，历史写入与订阅快照由 deliveryLock 串行化。
+   */
+  public static List<ModelMessage> compact(
+      ConversationStore store, String conversationId, List<ConversationLog.EntryLocation> entries,
+      int keepBudget, CompactionStatus.Trigger trigger, ContextCompactor.Summarizer summarizer,
+      ModelCancellationToken cancellation, AgentEvent.Listener listener, Object deliveryLock) {
+    List<ModelMessage> history = ConversationHistory.fold(entries);
+    Selection selection = select(entries, keepBudget);
+    CompactionStatus status = CompactionStatus.started(trigger, TokenEstimator.estimate(history),
+        selection.getMessages().size());
+    if (listener != null) listener.onEvent(AgentEvent.compaction(status));
+    String summary = cancellation.isCancelled() ? null
+        : ContextCompactor.compact(selection.getMessages(), summarizer);
+    CompactionStatus terminal;
+    synchronized (cancellation) {
+      if (cancellation.isCancelled()) {
+        terminal = status.cancelled();
+      } else if (selection.isEmpty()) {
+        terminal = status.failed("没有可压缩的内容，原上下文保持不变。");
+      } else if (summary == null) {
+        terminal = status.failed("未能生成摘要，原上下文保持不变。");
+      } else {
+        CompactionEntry entry = CompactionEntry.create(
+            null, System.currentTimeMillis(), summary, selection.getUpToOrdinal());
+        synchronized (deliveryLock) {
+          try {
+            store.append(conversationId, entry);
+          } catch (IOException | RuntimeException e) {
+            if (listener != null) listener.onEvent(AgentEvent.compaction(
+                status.failed("摘要保存失败，原上下文保持不变。")));
+            return history;
+          }
+          int afterTokens = -1;
+          try {
+            history = ConversationHistory.fold(store.read(conversationId));
+            afterTokens = TokenEstimator.estimate(history);
+          } catch (IOException | RuntimeException e) {
+            // 写入已成功；读取统计失败不能冒充压缩失败，本轮仍使用已提交的摘要。
+            List<ConversationLog.EntryLocation> projected = new ArrayList<>(entries);
+            int ordinal = entries.isEmpty() ? 0 : entries.get(entries.size() - 1).getOrdinal() + 1;
+            projected.add(new ConversationLog.EntryLocation(entry, ordinal, 0, 0));
+            history = ConversationHistory.fold(projected);
+          }
+          terminal = status.succeeded(afterTokens);
+          if (listener != null) listener.onEvent(AgentEvent.compaction(terminal));
+          return history;
+        }
+      }
+    }
+    if (listener != null) listener.onEvent(AgentEvent.compaction(terminal));
+    return history;
   }
 
   /** 既有压缩覆盖的最大序号；无压缩条目时返回 -1。 */
