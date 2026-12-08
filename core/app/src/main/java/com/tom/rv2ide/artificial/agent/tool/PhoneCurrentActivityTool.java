@@ -120,6 +120,7 @@ public final class PhoneCurrentActivityTool extends BaseTool {
 
   @Override
   public ToolResult execute(JSONObject input, ToolContext context) {
+    ShellBackendRegistry shellBackends = this.shellBackends.forContext(context);
     String expectedPackage = input.optString("expectedPackage", "").trim();
     boolean raw = input.optBoolean("raw", false);
 

@@ -117,6 +117,7 @@ public final class PhoneInputTextTool extends BaseTool {
 
   @Override
   public ToolResult execute(JSONObject input, ToolContext context) {
+    ShellBackendRegistry registry = this.registry.forContext(context);
     if (!input.has("text")) {
       return error("必须提供 text。");
     }

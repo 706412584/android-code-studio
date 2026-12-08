@@ -265,6 +265,16 @@ public final class RootShellBackend implements ShellBackend {
   }
 
   @Override
+  public synchronized Identity identity() {
+    // AI 只使用用户已完成探测的授权；不能因查询身份而静默弹出新的 su 授权。
+    if (!probeResult || resolvedSu == null
+        || System.currentTimeMillis() - probeAtMs >= successTtlMs) return new Identity(-1, "");
+    File executable = new File(resolvedSu);
+    return new Identity(0, resolvedSu + ":" + probeAtMs + ":"
+        + executable.lastModified() + ":" + executable.length());
+  }
+
+  @Override
   public String unavailableReason() {
     if (isAvailable()) {
       return "";
@@ -297,7 +307,24 @@ public final class RootShellBackend implements ShellBackend {
    * <p>必须真的执行而不是只判断文件存在：SELinux 域、su 的授权状态都会让
    * 「文件存在」与「能用」不一致（实测 app 域访问 /sbin/su 会被拒绝）。
    */
+  /** 仅在 AI 专用单次确认之后刷新；普通 identity() 不启动进程。 */
+  public synchronized Identity refreshIdentity(ToolExecutionScope scope) {
+    scope.requireActive();
+    probe(scope);
+    return identity();
+  }
+
+  public String identityProbeDescription() {
+    return "仅通过以下 su 候选执行固定只读探针 /system/bin/id -u：\n"
+        + String.join("\n", suCandidates)
+        + "\n可能触发系统 root 授权；本次批准不授权任何后续命令。";
+  }
+
   private void probe() {
+    probe(null);
+  }
+
+  private void probe(ToolExecutionScope scope) {
     // 刻意**不**在开头置 probeResult=false：探测期间（可能长达 15s，含授权弹窗）
     // 并发调用走快路径时应沿用上一次的结论，而不是把可用的 root 短暂报成不可用。
     // 结论只在探测真正结束时写入（成功/失败两个分支各写一次）。
@@ -310,8 +337,14 @@ public final class RootShellBackend implements ShellBackend {
         break;
       }
       Process process = null;
+      ToolExecutionScope attempt = scope == null ? null : scope.child("", "root_identity_probe");
       try {
-        process = starter.start(argv(candidate, "id -u"), "", null);
+        if (attempt != null) {
+          attempt.requireActive();
+          attempt.record(ToolExecutionAuditPort.Stage.DISPATCHING, new org.json.JSONObject()
+              .put("backend", ID).put("command", candidate + " -c /system/bin/id -u"));
+        }
+        process = starter.start(argv(candidate, scope == null ? "id -u" : "/system/bin/id -u"), "", null);
         // 并发读走两个流：串行「先读 stdout 再读 stderr」在子进程写满管道缓冲时
         // 会互相等待（探测输出很小，但 su 可能派生仍持有写端的子进程）。
         StreamDrain outDrain = new StreamDrain(process.getInputStream());
@@ -319,9 +352,20 @@ public final class RootShellBackend implements ShellBackend {
         outDrain.start();
         errDrain.start();
 
-        long waitMs = Math.min(probeTimeoutMs, remaining);
-        if (!process.waitFor(waitMs, TimeUnit.MILLISECONDS)) {
+        long waitDeadline = System.currentTimeMillis() + Math.min(probeTimeoutMs, remaining);
+        boolean exited = false;
+        while (System.currentTimeMillis() < waitDeadline) {
+          if (attempt != null) attempt.requireActive();
+          if (process.waitFor(Math.min(CANCEL_POLL_MS,
+              Math.max(1L, waitDeadline - System.currentTimeMillis())), TimeUnit.MILLISECONDS)) {
+            exited = true;
+            break;
+          }
+        }
+        if (!exited) {
           destroyQuietly(process);
+          if (attempt != null) attempt.record(ToolExecutionAuditPort.Stage.FINISHED,
+              new org.json.JSONObject().put("timedOut", true).put("error", true));
           appendFailure(failures, candidate + " 探测超时（可能在等待授权）");
           continue;
         }
@@ -330,6 +374,9 @@ public final class RootShellBackend implements ShellBackend {
         errDrain.await(1_000L);
         String output = outDrain.text();
         String err = errDrain.text();
+        if (attempt != null) attempt.record(ToolExecutionAuditPort.Stage.FINISHED,
+            new org.json.JSONObject().put("exitCode", process.exitValue()).put("uid", parseUid(output))
+                .put("content", output + "\n" + err));
         if (process.exitValue() == 0 && parseUid(output) == 0) {
           resolvedSu = candidate;
           probeResult = true;
@@ -347,6 +394,8 @@ public final class RootShellBackend implements ShellBackend {
         }
         appendFailure(failures, candidate + "：" + detail);
       } catch (IOException e) {
+        if (attempt != null) attempt.record(ToolExecutionAuditPort.Stage.FINISHED,
+            new org.json.JSONObject().put("error", true).put("content", e.getMessage()));
         // 该路径不存在或不可执行，试下一个。**不要**只保留最后一个错误：
         // 候选里最后一个是 /data/adb/magisk/su，在 app 域下必然是 Permission denied，
         // 而真正的原因往往是第一个候选（PATH 里的 su）被 Magisk 拒绝或 Shamiko 隐藏。
@@ -386,7 +435,11 @@ public final class RootShellBackend implements ShellBackend {
     // 探测可能耗时（首次会弹 Magisk 授权框）。它不属于「命令执行」，但会实实在在地
     // 拖长一次工具调用，因此从总预算里扣：命令本身的等待时间 = timeout - 探测耗时。
     long startedAt = System.currentTimeMillis();
-    if (!isAvailable()) {
+    if (request.getExpectedIdentity() != null) {
+      if (!request.matchesIdentity(identity())) {
+        return ShellRequest.ShellResult.error("root 授权状态已变化，请重新审批；未启动探测或命令。");
+      }
+    } else if (!isAvailable()) {
       return ShellRequest.ShellResult.error(unavailableReason());
     }
     long probeCost = System.currentTimeMillis() - startedAt;
@@ -405,9 +458,20 @@ public final class RootShellBackend implements ShellBackend {
 
     Process process = null;
     try {
+      if (!request.matchesIdentity(identity())) {
+        return ShellRequest.ShellResult.error("身份改变，未创建进程。");
+      }
+      if (request.isCancellationRequested()) {
+        return new ShellRequest.ShellResult(-1, "", "已取消，未创建进程。", true, false);
+      }
+      String command = request.getCommand();
+      if (request.getExpectedIdentity() != null) {
+        // 固定身份探针与命令处于同一个 su 子进程；不接受非 root 输出继续执行。
+        command = "[ \"$(/system/bin/id -u)\" = 0 ] || exit 126; " + command;
+      }
       process =
           starter.start(
-              argv(su, request.getCommand()),
+              argv(su, command),
               request.getCwd(),
               request.getStdin());
 

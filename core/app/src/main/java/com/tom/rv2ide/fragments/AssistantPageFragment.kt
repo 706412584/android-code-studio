@@ -27,10 +27,8 @@ import androidx.lifecycle.lifecycleScope
 import com.tom.rv2ide.R
 import com.tom.rv2ide.artificial.agent.FloatingAssistantView
 import com.tom.rv2ide.artificial.agent.host.ActivityHost
-import com.tom.rv2ide.preferences.internal.GeneralPreferences
 import com.tom.rv2ide.services.AssistantOverlayService
 import com.tom.rv2ide.viewmodel.MainViewModel
-import java.io.File
 
 /** 主页内联助手：复用共享会话，仅在当前页面可见时接管回调。 */
 class AssistantPageFragment : Fragment() {
@@ -38,6 +36,7 @@ class AssistantPageFragment : Fragment() {
   private val viewModel by viewModels<MainViewModel>(ownerProducer = { requireActivity() })
   private var assistant: FloatingAssistantView? = null
   private var overlaySuppression: String? = null
+  private var savedConversation: Bundle? = null
 
   override fun onCreateView(
       inflater: LayoutInflater,
@@ -47,6 +46,7 @@ class AssistantPageFragment : Fragment() {
 
   override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
     super.onViewCreated(view, savedInstanceState)
+    savedConversation = savedInstanceState?.getBundle("assistantConversation") ?: savedConversation
     viewModel.currentScreen.observe(viewLifecycleOwner) {
       if (isResumed) syncVisibility()
     }
@@ -76,8 +76,7 @@ class AssistantPageFragment : Fragment() {
         viewModel.setScreen(MainViewModel.SCREEN_MAIN, back = true)
       }
       it.attach()
-      it.setWorkspace(currentWorkspace())
-      it.workspaceProvider = { currentWorkspace() }
+      it.restoreHomeConversation(savedConversation)
       assistant = it
     }
     panel.open()
@@ -96,16 +95,17 @@ class AssistantPageFragment : Fragment() {
     super.onPause()
   }
 
+  override fun onSaveInstanceState(outState: Bundle) {
+    super.onSaveInstanceState(outState)
+    outState.putBundle("assistantConversation", assistant?.saveHomeConversation() ?: savedConversation)
+  }
+
   override fun onDestroyView() {
+    savedConversation = assistant?.saveHomeConversation() ?: savedConversation
     closePage()
     assistant?.dispose()
     assistant = null
     super.onDestroyView()
   }
 
-  private fun currentWorkspace(): File? {
-    val path = GeneralPreferences.lastOpenedProject
-    if (path.isEmpty() || path == GeneralPreferences.NO_OPENED_PROJECT) return null
-    return File(path).takeIf { it.isDirectory }
-  }
 }

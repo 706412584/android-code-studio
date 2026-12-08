@@ -63,7 +63,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.tom.rv2ide.resources.R
 import com.tom.rv2ide.artificial.agent.compose.components.tools.AdaptiveModalBottomSheet
-import com.tom.rv2ide.artificial.agent.compose.compat.AgentMode
+import com.tom.rv2ide.ai.agent.prompt.ChatMode
+import com.tom.rv2ide.ai.agent.prompt.WorkStyle
 import com.tom.rv2ide.artificial.agent.compose.compat.ModelMetadata
 import com.tom.rv2ide.artificial.agent.compose.compat.ReasoningEffort
 import com.tom.rv2ide.artificial.agent.compose.theme.Radius
@@ -137,19 +138,22 @@ internal fun ModelSelector(
 internal val ComposerSelectorHorizontalPadding = 8.dp
 
 @Composable
-internal fun ModeSelector(mode: AgentMode, label: String, onChange: (AgentMode) -> Unit) {
+internal fun ModeSelector(mode: ChatMode, workStyle: WorkStyle, label: String,
+    onChange: (ChatMode) -> Unit, onWorkStyleChange: (WorkStyle) -> Unit) {
     var showSheet by remember { mutableStateOf(false) }
     val colors = MaterialTheme.semanticColors
     val (containerColor, tint) = when (mode) {
-        AgentMode.BUILD -> colors.infoContainer to colors.onInfoContainer
-        AgentMode.PLAN -> colors.warningContainer to colors.onWarningContainer
-        AgentMode.AUTO -> colors.successContainer to colors.onSuccessContainer
+        ChatMode.AGENT -> colors.infoContainer to colors.onInfoContainer
+        ChatMode.PLAN -> colors.warningContainer to colors.onWarningContainer
+        ChatMode.CONTROL -> colors.successContainer to colors.onSuccessContainer
+        ChatMode.CHAT -> MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurfaceVariant
     }
-    val description = stringResource(when (mode) {
-        AgentMode.BUILD -> com.tom.rv2ide.R.string.acs_ui_assistant_build
-        AgentMode.PLAN -> com.tom.rv2ide.R.string.acs_ui_assistant_plan
-        AgentMode.AUTO -> com.tom.rv2ide.R.string.acs_ui_assistant_auto
-    })
+    val modeLabels = androidx.compose.ui.res.stringArrayResource(com.tom.rv2ide.R.array.acs_action_labels)
+    val modeDescriptions = androidx.compose.ui.res.stringArrayResource(com.tom.rv2ide.R.array.acs_action_descriptions)
+    val styleLabels = androidx.compose.ui.res.stringArrayResource(com.tom.rv2ide.R.array.acs_style_labels)
+    val styleDescriptions = androidx.compose.ui.res.stringArrayResource(com.tom.rv2ide.R.array.acs_style_descriptions)
+    val description = stringResource(com.tom.rv2ide.R.string.acs_execution_selector,
+        modeLabels[mode.ordinal], styleLabels[workStyle.ordinal])
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
@@ -163,21 +167,23 @@ internal fun ModeSelector(mode: AgentMode, label: String, onChange: (AgentMode) 
                 .padding(horizontal = ComposerSelectorHorizontalPadding, vertical = Spacing.sm))
     }
     if (showSheet) {
-        ComposerChoiceSheet(stringResource(R.string.ai_agent_chat_mode_title), { showSheet = false }) {
-            AgentMode.entries.forEach { candidate ->
-                ComposerChoiceRow(stringResource(candidate.labelRes()), candidate == mode, onClick = {
-                    showSheet = false
-                    onChange(candidate)
-                })
+        ComposerChoiceSheet(stringResource(com.tom.rv2ide.R.string.acs_execution_options), { showSheet = false }) {
+            Text(stringResource(com.tom.rv2ide.R.string.acs_execution_next_request),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(stringResource(com.tom.rv2ide.R.string.acs_action_scope),
+                modifier = Modifier.padding(top = Spacing.md), style = MaterialTheme.typography.titleSmall)
+            listOf(ChatMode.AGENT, ChatMode.PLAN, ChatMode.CHAT, ChatMode.CONTROL).forEach { candidate ->
+                ComposerChoiceRow(modeLabels[candidate.ordinal], candidate == mode,
+                    description = modeDescriptions[candidate.ordinal], onClick = { onChange(candidate) })
+            }
+            Text(stringResource(com.tom.rv2ide.R.string.acs_work_style),
+                modifier = Modifier.padding(top = Spacing.md), style = MaterialTheme.typography.titleSmall)
+            WorkStyle.values().forEach { candidate ->
+                ComposerChoiceRow(styleLabels[candidate.ordinal], candidate == workStyle,
+                    description = styleDescriptions[candidate.ordinal], onClick = { onWorkStyleChange(candidate) })
             }
         }
     }
-}
-
-internal fun AgentMode.labelRes(): Int = when (this) {
-    AgentMode.BUILD -> com.tom.rv2ide.R.string.acs_composer_build
-    AgentMode.PLAN -> com.tom.rv2ide.R.string.acs_composer_plan
-    AgentMode.AUTO -> com.tom.rv2ide.R.string.acs_composer_auto
 }
 
 /**
@@ -242,7 +248,8 @@ internal fun ComposerChoiceSheet(title: String, onDismiss: () -> Unit, content: 
 }
 
 @Composable
-private fun ComposerChoiceRow(label: String, selected: Boolean, icon: ImageVector? = null, onClick: () -> Unit) {
+private fun ComposerChoiceRow(label: String, selected: Boolean, icon: ImageVector? = null,
+    description: String? = null, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(Radius.sm))
         .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
         .padding(horizontal = Spacing.md, vertical = Spacing.md), verticalAlignment = Alignment.CenterVertically) {
@@ -251,9 +258,15 @@ private fun ComposerChoiceRow(label: String, selected: Boolean, icon: ImageVecto
                 tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.width(Spacing.md))
         }
-        Text(label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge,
-            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column(Modifier.weight(1f)) {
+            Text(label, style = MaterialTheme.typography.bodyLarge,
+                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            description?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
         if (selected) {
             Icon(FeatherIcons.Check, contentDescription = null, modifier = Modifier.size(20.dp),
                 tint = MaterialTheme.colorScheme.primary)

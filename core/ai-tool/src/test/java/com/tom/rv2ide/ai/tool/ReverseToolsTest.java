@@ -79,7 +79,9 @@ final class ReverseToolsTest {
       requests.add(request);
       String cmd = request.getCommand();
       for (Map.Entry<String, ShellRequest.ShellResult> e : byKeyword.entrySet()) {
-        if (cmd.contains(e.getKey())) {
+        String keyword = e.getKey();
+        if (keyword.startsWith("command -v ")) keyword = "command -v '" + keyword.substring(11) + "'";
+        if (cmd.contains(keyword)) {
           return e.getValue();
         }
       }
@@ -650,11 +652,11 @@ final class ReverseToolsTest {
   // ---- frida 动态插桩 ----
 
   @Test
-  void fridaPsBuildsCommand() throws Exception {
-    FakeBackend b = backend(map("command -v frida-ps", ok("/usr/bin/frida-ps\n"), "-U", ok("PID Name\n123 com.example")));
-    ToolResult r = new FridaHookTool(registry(b)).execute(new JSONObject(), ctx());
-    assertFalse(r.isError(), r.getContent());
-    assertTrue(b.requests.get(0).getCommand().contains("frida-ps"), b.requests.get(0).getCommand());
+  void fridaPsNeverProbesOrCreatesProcess() throws Exception {
+    FakeBackend b = backend(map());
+    ToolResult r = new FridaHookTool(registry(b)).execute(new JSONObject().put("action", "ps"), ctx());
+    assertTrue(r.isError(), r.getContent());
+    assertEquals(0, b.requests.size());
   }
 
   @Test

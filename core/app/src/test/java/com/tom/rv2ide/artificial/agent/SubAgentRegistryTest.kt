@@ -98,6 +98,20 @@ class SubAgentRegistryTest {
   }
 
   @Test
+  fun stoppedAgentRetainsToolCeiling() {
+    val registry = SubAgentRegistry()
+    val settings = com.tom.rv2ide.ai.tool.RunToolSettings(
+        com.tom.rv2ide.ai.tool.ToolSettingsPort.defaults(), setOf("file_read"), true)
+    registry.register("reviewer", "sub-1", "conv-a", "reviewer", null, null, settings)
+    registry.markStopped("conv-a", "reviewer")
+    val retained = registry.find("conv-a", "reviewer")!!.toolSettings
+    assertTrue(retained.allowsTool("file_read"))
+    assertFalse(retained.allowsTool("file_write"))
+    assertFalse(retained.allowsTool("shell_execute"))
+    assertEquals("confirm", retained.permissionMode)
+  }
+
+  @Test
   fun markStoppedKeepsEntryForResume() {
     val registry = registryWith(Triple("reviewer", "conv-a", "sub-1"))
     registry.markStopped("conv-a", "reviewer")

@@ -99,7 +99,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
-import com.tom.rv2ide.artificial.agent.compose.compat.AgentMode
+import com.tom.rv2ide.ai.agent.prompt.ChatMode
+import com.tom.rv2ide.ai.agent.prompt.WorkStyle
 import com.tom.rv2ide.artificial.agent.compose.compat.PendingUploadAttachment
 import com.tom.rv2ide.artificial.agent.compose.compat.ReasoningEffort
 import com.tom.rv2ide.artificial.agent.compose.compat.OverlayAwareDialog
@@ -204,8 +205,10 @@ internal fun ChatInputBar(
     isBusy: Boolean,
     /** 该会话是否还有 agent 协程在跑：软打断后 [isBusy] 已回到 false，但任务仍在后台跑当前这一步。 */
     canForceStop: Boolean = false,
-    currentMode: AgentMode,
-    onToggleMode: (AgentMode) -> Unit,
+    currentMode: ChatMode,
+    onToggleMode: (ChatMode) -> Unit,
+    workStyle: WorkStyle,
+    onWorkStyleChange: (WorkStyle) -> Unit,
     reasoningEffort: ReasoningEffort,
     onReasoningEffortChange: (ReasoningEffort) -> Unit,
     pendingAttachments: List<PendingUploadAttachment>,
@@ -516,10 +519,12 @@ internal fun ChatInputBar(
                 }
 
                 // 两组作为整体排版：空间不足时明确分成两行，不把单个控件挤到下一行。
-                val modeLabel = currentMode.chipLabel
+                val scopeLabel = androidx.compose.ui.res.stringArrayResource(com.tom.rv2ide.R.array.acs_action_short_labels)[currentMode.ordinal]
+                val styleLabel = androidx.compose.ui.res.stringArrayResource(com.tom.rv2ide.R.array.acs_style_short_labels)[workStyle.ordinal]
+                val modeLabel = if (workStyle == WorkStyle.GENERAL) scopeLabel else "$scopeLabel·$styleLabel"
                 val reasoningLabel = reasoningEffort.chipLabel.uppercase(java.util.Locale.ROOT)
                 val controls: @Composable () -> Unit = {
-                    ModeSelector(currentMode, modeLabel, onToggleMode)
+                    ModeSelector(currentMode, workStyle, modeLabel, onToggleMode, onWorkStyleChange)
                     Spacer(Modifier.width(Spacing.xs))
                     ReasoningEffortSelector(
                         effort = reasoningEffort,

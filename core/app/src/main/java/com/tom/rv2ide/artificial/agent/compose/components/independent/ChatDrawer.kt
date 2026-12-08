@@ -685,19 +685,21 @@ private fun SessionListContent(
     ) { mutableStateOf(emptySet<String>()) }
     // 文件夹 = 工作区。会话按 workspacePath 归档，文件夹按「当前所在优先、其次最近活跃」排序，
     // 组内仍是 DAO 的置顶优先 + 更新时间倒序。
-    val folders = remember(sessions, workspaces, currentWorkspacePath) {
+    val unboundTitle = stringResource(com.tom.rv2ide.R.string.acs_ui_assistant_no_project)
+    val folders = remember(sessions, workspaces, currentWorkspacePath, unboundTitle) {
         val names = workspaces.associate { it.path to it.name }
         sessions.groupBy { it.workspacePath }
             .map { (path, list) ->
                 FolderGroup(
                     path = path,
-                    name = names[path] ?: path.substringAfterLast('/'),
+                    name = if (path.isBlank()) unboundTitle else names[path] ?: path.substringAfterLast('/'),
                     sessions = list,
                     latestAt = list.maxOfOrNull { it.updatedAt } ?: 0L
                 )
             }
             .sortedWith(
-                compareByDescending<FolderGroup> { it.path == currentWorkspacePath }
+                compareByDescending<FolderGroup> { it.path.isBlank() }
+                    .thenByDescending { it.path == currentWorkspacePath }
                     .thenByDescending { it.latestAt }
             )
     }

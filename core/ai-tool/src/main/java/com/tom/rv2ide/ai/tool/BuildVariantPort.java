@@ -64,6 +64,11 @@ public interface BuildVariantPort {
   Result switchTo(
       String modulePath, String variantName, long timeoutMs, ToolContext.CancellationSignal cancel);
 
+  default Result switchToControlled(String modulePath, String variantName, long timeoutMs,
+      ToolContext context) {
+    return Result.failed("变体同步未接入单次执行审批，未启动。");
+  }
+
   /** 一个 Android 模块及其变体。 */
   final class Module {
     private final String projectPath;   // ":app"；空串表示未知

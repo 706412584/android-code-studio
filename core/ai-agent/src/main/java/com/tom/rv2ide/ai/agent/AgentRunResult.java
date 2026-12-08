@@ -28,12 +28,27 @@ public final class AgentRunResult {
   private final int toolCallCount;
   private final int turns;
   private final boolean failed;
+  private final boolean queued;
 
   public AgentRunResult(String output, int toolCallCount, int turns, boolean failed) {
+    this(output, toolCallCount, turns, failed, false);
+  }
+
+  private AgentRunResult(String output, int toolCallCount, int turns, boolean failed, boolean queued) {
     this.output = output == null ? "" : output;
     this.toolCallCount = toolCallCount;
     this.turns = turns;
     this.failed = failed;
+    this.queued = queued;
+  }
+
+  /** 请求已接收入队，但尚未开始运行。 */
+  public static AgentRunResult queued() {
+    return new AgentRunResult("", 0, 0, false, true);
+  }
+
+  public boolean isQueued() {
+    return queued;
   }
 
   /** 最终输出文本；失败时为失败原因。 */

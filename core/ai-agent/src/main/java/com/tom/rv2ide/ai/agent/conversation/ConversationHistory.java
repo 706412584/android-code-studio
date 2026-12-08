@@ -22,6 +22,8 @@ import com.tom.rv2ide.ai.protocol.ModelMessage;
 import com.tom.rv2ide.ai.protocol.ImageInputPayload;
 import com.tom.rv2ide.ai.protocol.ToolModelMessage;
 import com.tom.rv2ide.ai.protocol.UserModelMessage;
+import com.tom.rv2ide.ai.tool.ToolExecutionAuditPort;
+import com.tom.rv2ide.ai.tool.ToolExecutionScope;
 import com.tom.rv2ide.ai.tool.api.ToolArgsCleaner;
 import com.tom.rv2ide.ai.tool.api.ToolCall;
 import java.util.ArrayList;
@@ -158,6 +160,8 @@ public final class ConversationHistory {
     if (!summaries.isEmpty()) {
       messages.add(0, new UserModelMessage(String.join("\n\n", summaries)));
     }
+    String recovery = executionRecoveryWarning(entries);
+    if (!recovery.isEmpty()) messages.add(new UserModelMessage(recovery, "", recovery, false));
     return trimImages(messages, maxImages);
   }
 
@@ -455,8 +459,33 @@ public final class ConversationHistory {
     if (entries == null) {
       return messages;
     }
+    java.util.Map<String, Execution> executions = collectExecutions(entries);
+    java.util.Map<Integer, List<Execution>> supplements = new java.util.HashMap<>();
+    for (Execution execution : executions.values()) {
+      Execution parent = executions.get(execution.event.getParentExecutionId());
+      // 正常结果优先；没有结果的父调用统一带上子步骤，避免生成两张卡。
+      if (execution.hasResult || (parent != null && !parent.hasResult)) continue;
+      if (parent != null && !execution.background && !execution.isInterrupted()) continue;
+      if (ToolExecutionScope.isActive(execution.event) && !execution.background) continue;
+      supplements.computeIfAbsent(execution.ordinal, k -> new ArrayList<>()).add(execution);
+    }
     for (ConversationLog.EntryLocation location : entries) {
       ConversationEntry entry = location.getEntry();
+      List<Execution> missing = supplements.get(location.getOrdinal());
+      if (missing != null) {
+        for (Execution execution : missing) {
+          List<String> steps = new ArrayList<>();
+          for (Execution child : executions.values()) {
+            if (execution.event.getExecutionId().equals(child.event.getParentExecutionId())) {
+              steps.add(child.displayText());
+            }
+          }
+          String id = execution.event.getParentExecutionId().isEmpty()
+              ? execution.event.getCallId() : "audit:" + execution.event.getExecutionId();
+          messages.add(new ToolModelMessage(execution.displayText(), id,
+              execution.event.getToolName(), execution.isError(), null, steps));
+        }
+      }
       // 被拒的回复：toMessage 返回 null（不进模型上下文），但界面回放要显示。
       if (entry instanceof AssistantMessageEntry
           && ((AssistantMessageEntry) entry).isRefused()) {
@@ -472,5 +501,145 @@ public final class ConversationHistory {
       }
     }
     return messages;
+  }
+
+  /** 必须传入完整会话，不能把分页中的“尚未读到终态”当作中断。 */
+  public static String executionRecoveryWarning(List<ConversationLog.EntryLocation> entries) {
+    return executionRecoveryWarning(entries, false);
+  }
+
+  public static String pendingExecutionRecovery(List<ConversationLog.EntryLocation> entries) {
+    return executionRecoveryWarning(entries, true);
+  }
+
+  private static String executionRecoveryWarning(List<ConversationLog.EntryLocation> entries,
+      boolean pendingOnly) {
+    java.util.Map<String, Execution> executions = collectExecutions(entries);
+    Set<String> acknowledged = acknowledgedExecutions(entries);
+    StringBuilder warning = new StringBuilder();
+    int count = 0;
+    for (Execution execution : executions.values()) {
+      if (!execution.isInterrupted() || (pendingOnly && acknowledged.contains(execution.event.getExecutionId()))) continue;
+      Execution parent = executions.get(execution.event.getParentExecutionId());
+      if (parent != null && parent.isInterrupted()) continue;
+      count++;
+      if (count <= 8) {
+        warning.append("\n- ").append(execution.event.getToolName()).append(" / ")
+            .append(execution.event.getExecutionId()).append(execution.dispatched
+                ? "：执行被中断，结果未知，可能已产生影响。" : "：请求未完成，未记录实际派发。");
+      }
+    }
+    if (count == 0) return "";
+    return "执行恢复告警：发现 " + count + " 项没有终态的旧执行。先检查设备、文件及后台任务的实际状态，"
+        + "不要自动重跑，不得把缺失结果当成成功。继续操作前须由用户确认。" + warning;
+  }
+
+  private static Set<String> acknowledgedExecutions(List<ConversationLog.EntryLocation> entries) {
+    Set<String> acknowledged = new HashSet<>();
+    if (entries != null) {
+      for (ConversationLog.EntryLocation location : entries) {
+        if (!(location.getEntry() instanceof ToolExecutionEntry)) continue;
+        ToolExecutionAuditPort.Event event = ((ToolExecutionEntry) location.getEntry()).getEvent();
+        if (event.getStage() == ToolExecutionAuditPort.Stage.RECOVERY_ACKNOWLEDGED) {
+          acknowledged.add(event.getExecutionId());
+        }
+      }
+    }
+    return acknowledged;
+  }
+
+  public static List<String> pendingExecutionIds(List<ConversationLog.EntryLocation> entries) {
+    Set<String> acknowledged = acknowledgedExecutions(entries);
+    List<String> ids = new ArrayList<>();
+    for (Execution execution : collectExecutions(entries).values()) {
+      if (execution.isInterrupted() && !acknowledged.contains(execution.event.getExecutionId())) {
+        ids.add(execution.event.getExecutionId());
+      }
+    }
+    return ids;
+  }
+
+  private static java.util.Map<String, Execution> collectExecutions(
+      List<ConversationLog.EntryLocation> entries) {
+    java.util.Map<String, Execution> executions = new java.util.LinkedHashMap<>();
+    java.util.Map<String, Execution> pending = new java.util.HashMap<>();
+    if (entries == null) return executions;
+    for (ConversationLog.EntryLocation location : entries) {
+      ConversationEntry entry = location.getEntry();
+      if (entry instanceof ToolExecutionEntry) {
+        ToolExecutionAuditPort.Event event = ((ToolExecutionEntry) entry).getEvent();
+        if (event.getStage() == ToolExecutionAuditPort.Stage.RECOVERY_ACKNOWLEDGED) continue;
+        Execution execution = executions.get(event.getExecutionId());
+        if (execution == null) {
+          execution = new Execution(event, location.getOrdinal());
+          executions.put(event.getExecutionId(), execution);
+        }
+        execution.update(event, location.getOrdinal());
+        if (event.getStage() == ToolExecutionAuditPort.Stage.REQUESTED
+            && !event.getCallId().isEmpty() && !"shell_action".equals(event.getToolName())
+            && !"root_identity_probe".equals(event.getToolName())) {
+          pending.put(event.getCallId(), execution);
+        }
+      } else if (entry instanceof ToolResultEntry) {
+        ToolResultEntry result = (ToolResultEntry) entry;
+        Execution execution = pending.remove(result.getToolCallId());
+        if (execution != null && execution.event.getToolName().equals(result.getToolName())) {
+          execution.hasResult = true;
+        }
+      }
+    }
+    return executions;
+  }
+
+  private static final class Execution {
+    ToolExecutionAuditPort.Event event;
+    final JSONObject details = new JSONObject();
+    int ordinal;
+    boolean dispatched;
+    boolean background;
+    boolean hasResult;
+
+    Execution(ToolExecutionAuditPort.Event event, int ordinal) {
+      this.event = event;
+      this.ordinal = ordinal;
+    }
+
+    void update(ToolExecutionAuditPort.Event next, int location) {
+      event = next;
+      JSONObject added = next.getDetails();
+      java.util.Iterator<String> keys = added.keys();
+      while (keys.hasNext()) {
+        String key = keys.next();
+        details.put(key, added.get(key));
+      }
+      dispatched |= next.getStage() == ToolExecutionAuditPort.Stage.DISPATCHING;
+      background |= next.getStage() == ToolExecutionAuditPort.Stage.BACKGROUND_STARTED;
+      if (background) ordinal = location;
+    }
+
+    boolean isInterrupted() {
+      return !event.getStage().isTerminal() && !ToolExecutionScope.isActive(event);
+    }
+
+    boolean isError() {
+      return isInterrupted() || event.getStage() == ToolExecutionAuditPort.Stage.DENIED
+          || details.optBoolean("error") || details.optBoolean("timedOut")
+          || (details.has("exitCode") && details.optInt("exitCode") != 0);
+    }
+
+    String displayText() {
+      String status;
+      if (event.getStage() == ToolExecutionAuditPort.Stage.DENIED) status = "执行被拒绝，未派发本次操作。";
+      else if (event.getStage() == ToolExecutionAuditPort.Stage.FINISHED) status = "执行已结束（审计恢复）。";
+      else if (ToolExecutionScope.isActive(event)) status = background ? "后台任务仍在运行，启动不代表成功。" : "执行仍在进行。";
+      else status = dispatched ? "执行被中断，结果未知，可能已产生影响。请先检查状态，勿自动重跑。"
+          : "执行请求已中断，未记录实际派发，不能推断已执行。";
+      StringBuilder text = new StringBuilder(status).append("\n执行：").append(event.getExecutionId());
+      String[] fields = {"backend", "uid", "cwd", "command", "args", "files", "reason", "taskId", "outputFile", "exitCode", "content"};
+      for (String field : fields) {
+        if (details.has(field)) text.append("\n").append(field).append("：").append(details.opt(field));
+      }
+      return text.toString();
+    }
   }
 }

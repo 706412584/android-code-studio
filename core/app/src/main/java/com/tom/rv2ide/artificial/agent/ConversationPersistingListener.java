@@ -110,19 +110,12 @@ final class ConversationPersistingListener implements AgentEvent.Listener {
   /** 本轮累积的**动作文案**（最近一条 PROGRESS）；状态条只表达「此刻在做什么」。 */
   private volatile String lastAction = "";
 
-  /**
-   * 延迟提交的助手轮缓冲（拒绝恢复链路）。
-   *
-   * <p>TURN_FINISHED 时若 {@link #deferAssistantPersistence} 为 true，助手条目不直接
-   * 落盘，先进这里；宿主在拿到运行结果后用 {@link #commitPendingAssistant()} 提交
-   * （非拒绝）或 {@link #discardPendingAssistant()} 丢弃（被拒——拒绝原文不进模型
-   * 上下文）。为 null 表示无未决条目。
-   */
-  /** 延迟提交的助手轮次（TURN_FINISHED 入队，attempt 收尾按 verdict 提交/丢弃）。 */
+  /** 只有不带工具调用的终态文本可以等候 attempt 判定，执行事实不得延迟。 */
   private static final class PendingAssistantTurn {
     final String content;
     final String reasoning;
     final java.util.List<ToolCall> calls;
+    final long timestamp = System.currentTimeMillis();
 
     PendingAssistantTurn(String content, String reasoning, java.util.List<ToolCall> calls) {
       this.content = content;
@@ -131,19 +124,7 @@ final class ConversationPersistingListener implements AgentEvent.Listener {
     }
   }
 
-  /** 延迟提交的工具结果（与 assistant 同队按事件顺序，保证 fold 时 assistant 在 tool_result 之前）。 */
-  private static final class PendingToolResultTurn {
-    final ToolResult result;
-    final java.util.List<String> steps;
-
-    PendingToolResultTurn(ToolResult result, java.util.List<String> steps) {
-      this.result = result;
-      this.steps = steps;
-    }
-  }
-
-  /** 延迟提交的轮次队列（assistant 与 tool_result 按事件顺序，不再互相覆盖）。 */
-  private final java.util.List<Object> pendingTurns = new java.util.ArrayList<>();
+  private final List<PendingAssistantTurn> pendingTurns = new ArrayList<>();
 
   /** 是否延迟提交助手条目。由宿主按「本轮走拒绝恢复」设置；默认 false（照旧直接落盘）。 */
   private volatile boolean deferAssistantPersistence;
@@ -186,33 +167,21 @@ final class ConversationPersistingListener implements AgentEvent.Listener {
     pendingTurns.clear();
   }
 
-  /**
-   * 一次尝试（attempt）结束后按判定提交或丢弃**整批**入队轮次。
-   *
-   * <p>每次尝试（含重试）的轮次独立成批：被拒的批次整体丢弃（不进模型上下文），
-   * 非拒绝的批次按事件顺序逐条落盘——assistant 在 tool_result 之前，fold 才能配对。
-   * 这样中间的工具调用轮不再被后续轮覆盖，图片/工具结果不再静默丢失。
-   */
+  /** 拒绝文本仍可回看，但不进入模型上下文；不能抹去已经落盘的工具轮次。 */
   @Override
   public void onAttemptFinished(boolean refused) {
-    java.util.List<Object> turns;
-    synchronized (this) {
-      turns = new java.util.ArrayList<>(pendingTurns);
-      pendingTurns.clear();
-    }
-    if (refused) {
-      return;
-    }
-    for (Object turn : turns) {
-      if (turn instanceof PendingAssistantTurn) {
-        PendingAssistantTurn a = (PendingAssistantTurn) turn;
-        appendEntry(
-            AssistantMessageEntry.create(
-                null, System.currentTimeMillis(), a.content, a.reasoning, a.calls));
-      } else if (turn instanceof PendingToolResultTurn) {
-        PendingToolResultTurn t = (PendingToolResultTurn) turn;
-        appendEntry(
-            ToolResultEntry.create(null, System.currentTimeMillis(), t.result, t.steps));
+    synchronized (deliveryLock) {
+      List<PendingAssistantTurn> turns;
+      synchronized (this) {
+        turns = new ArrayList<>(pendingTurns);
+        pendingTurns.clear();
+      }
+      for (PendingAssistantTurn turn : turns) {
+        appendEntry(refused
+            ? AssistantMessageEntry.createRefused(null, turn.timestamp, turn.content,
+                turn.reasoning, turn.calls)
+            : AssistantMessageEntry.create(null, turn.timestamp, turn.content,
+                turn.reasoning, turn.calls));
       }
     }
   }
@@ -303,9 +272,9 @@ final class ConversationPersistingListener implements AgentEvent.Listener {
         }
         break;
       case TURN_FINISHED:
-        if (deferAssistantPersistence) {
-          // 拒绝恢复链路：本轮助手轮次**入队**（不立即落盘），attempt 收尾按
-          // verdict 提交（带 toolCalls）或丢弃（被拒，不进模型上下文）。
+        if (deferAssistantPersistence
+            && (event.getToolCalls() == null || event.getToolCalls().isEmpty())) {
+          // 仅终态文本等候拒绝判定；带工具调用的轮次必须先落盘再执行。
           synchronized (this) {
             pendingTurns.add(
                 new PendingAssistantTurn(
@@ -356,22 +325,8 @@ final class ConversationPersistingListener implements AgentEvent.Listener {
           // 只取**这个调用**的步骤行：并行子 agent 的进度不能混进别人的卡片。
           String key = callKey(event.getToolCall());
           List<String> steps = stepBuffers.remove(key);
-          if (deferAssistantPersistence) {
-            // 拒绝恢复：与 assistant 同队按事件顺序入队，attempt 收尾按 verdict 提交。
-            synchronized (this) {
-              pendingTurns.add(
-                  new PendingToolResultTurn(
-                      event.getToolResult(),
-                      steps == null ? new java.util.ArrayList<>() : new java.util.ArrayList<>(steps)));
-            }
-          } else {
-            appendEntry(
-                ToolResultEntry.create(
-                    null,
-                    System.currentTimeMillis(),
-                    event.getToolResult(),
-                    steps == null ? new java.util.ArrayList<>() : new java.util.ArrayList<>(steps)));
-          }
+          appendEntry(ToolResultEntry.create(null, System.currentTimeMillis(),
+              event.getToolResult(), steps == null ? Collections.emptyList() : steps));
         }
         // 并行执行时 TOOL_FINISHED 可能与另一调用的 TOOL_STARTED 交错——
         // 按 id 精确移除，不会误清新调用。
@@ -451,9 +406,16 @@ final class ConversationPersistingListener implements AgentEvent.Listener {
       return;
     }
     try {
-      conversationStore.append(conversationId, entry);
+      if (entry instanceof ToolResultEntry
+          || (entry instanceof AssistantMessageEntry
+              && !((AssistantMessageEntry) entry).getToolCalls().isEmpty())) {
+        conversationStore.appendDurable(conversationId, entry);
+      } else {
+        conversationStore.append(conversationId, entry);
+      }
     } catch (IOException | RuntimeException e) {
-      // 单条落盘失败不应中断对话；内存中的会话仍在继续。
+      throw new com.tom.rv2ide.ai.tool.ToolExecutionScope.AuditFailure(
+          "会话执行记录保存失败，已停止本轮。已派发的操作请先检查状态，勿自动重跑。", e);
     }
   }
 }

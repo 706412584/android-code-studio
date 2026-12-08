@@ -87,6 +87,26 @@ public final class GradleBuildTool extends BaseTool {
     this.buildServiceProvider = buildServiceProvider;
   }
 
+  static boolean confirmBuild(ToolContext context, String[] tasks) {
+    if (context == null || context.getExecutionScope() == null) return false;
+    String path = context.getHomePath();
+    return !path.isEmpty() && com.tom.rv2ide.ai.tool.ControlledShellBackend.confirmCode(context, "gradle",
+        android.os.Process.myUid(), "Gradle tasks: " + String.join(" ", tasks)
+            + "\n构建入口：" + path + "/settings.gradle[.kts] / build.gradle[.kts]"
+            + "\n插件与依赖未逐一审查，可能执行额外代码。", path);
+  }
+
+  static void beforeBuildDispatch(ToolContext context, String[] tasks) {
+    context.getExecutionScope().requireActive();
+    try {
+      context.getExecutionScope().record(com.tom.rv2ide.ai.tool.ToolExecutionAuditPort.Stage.DISPATCHING,
+          new JSONObject().put("backend", "gradle").put("uid", android.os.Process.myUid())
+              .put("cwd", context.getHomePath()).put("tasks", String.join(" ", tasks)));
+    } catch (org.json.JSONException e) {
+      throw new com.tom.rv2ide.ai.tool.ToolExecutionScope.AuditFailure("无法构造构建审计记录", e);
+    }
+  }
+
   @Override
   public String getName() {
     return "gradle_build";
@@ -168,6 +188,7 @@ public final class GradleBuildTool extends BaseTool {
     }
 
     String projectPath = context == null ? "" : context.getHomePath();
+    if (!confirmBuild(context, tasks)) return error("构建未获单次批准，未启动。");
     BuildService service =
         buildServiceProvider == null ? null : buildServiceProvider.get(projectPath);
     if (service == null) {
@@ -219,6 +240,7 @@ public final class GradleBuildTool extends BaseTool {
 
     CompletableFuture<TaskExecutionResult> future;
     try {
+      beforeBuildDispatch(context, tasks);
       future = service.executeTasks(tasks);
     } catch (RuntimeException e) {
       return error("无法启动构建: " + e.getMessage());
