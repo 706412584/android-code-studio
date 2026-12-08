@@ -115,6 +115,8 @@ class ReportedBuildVariantPort : BuildVariantPort {
       variantName: String,
       timeoutMs: Long,
       cancel: ToolContext.CancellationSignal?,
+      context: ToolContext?,
+      tasks: Array<String>,
   ): BuildVariantPort.Result {
     // 1) 工作区
     val workspace = workspaceOrNull() ?: return BuildVariantPort.Result.failed(unavailableReason())
@@ -187,6 +189,9 @@ class ReportedBuildVariantPort : BuildVariantPort {
     // 8) 触发同步（主线程；与用户手动 Apply 同路径）
     val started =
         onMain(MAIN_THREAD_TIMEOUT_MS) {
+          context?.let {
+            com.tom.rv2ide.artificial.agent.tool.GradleBuildTool.beforeBuildDispatch(it, tasks)
+          }
           activity.initializeProject(selections)
           true
         }

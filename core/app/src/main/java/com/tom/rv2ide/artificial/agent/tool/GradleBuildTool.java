@@ -87,7 +87,7 @@ public final class GradleBuildTool extends BaseTool {
     this.buildServiceProvider = buildServiceProvider;
   }
 
-  static boolean confirmBuild(ToolContext context, String[] tasks) {
+  public static boolean confirmBuild(ToolContext context, String[] tasks) {
     if (context == null || context.getExecutionScope() == null) return false;
     String path = context.getHomePath();
     return !path.isEmpty() && com.tom.rv2ide.ai.tool.ControlledShellBackend.confirmCode(context, "gradle",
@@ -96,7 +96,7 @@ public final class GradleBuildTool extends BaseTool {
             + "\n插件与依赖未逐一审查，可能执行额外代码。", path);
   }
 
-  static void beforeBuildDispatch(ToolContext context, String[] tasks) {
+  public static void beforeBuildDispatch(ToolContext context, String[] tasks) {
     context.getExecutionScope().requireActive();
     try {
       context.getExecutionScope().record(com.tom.rv2ide.ai.tool.ToolExecutionAuditPort.Stage.DISPATCHING,
