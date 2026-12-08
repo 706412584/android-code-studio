@@ -69,13 +69,45 @@ public final class AppProxy {
 
     /**
      * 按 URL host 决定连接用 Proxy：目标为本地回环时 {@link Proxy#NO_PROXY}，
-     * 其余在代理启用时返回 HTTP 代理。
+     * 显式代理（{@link #apply}，测试/内部链路）优先，未启用时**退回系统代理**
+     * （{@code ProxySelector.getDefault()}，即用户在 WiFi 设置里配的代理）。
+     *
+     * <p><b>为什么要退回系统代理而不是 NO_PROXY</b>：GitHub 在部分网络下 443 直连
+     * 被阻断（实测 2026-12：设备直连超时，用户配了 WiFi 代理的浏览器能打开 GitHub，
+     * 而云编译的 Device Flow 请求永远失败——用户看到的就是「登录坏了」）。HTTP
+     * 出口与 WebView/浏览器保持同一代理语义，用户怎么配网络，App 内所有出网就怎么走。
      */
     public static Proxy proxyFor(String urlHost) {
-        if (!isEnabled() || isLocalHost(urlHost)) {
+        if (isLocalHost(urlHost)) {
             return Proxy.NO_PROXY;
         }
-        return new Proxy(Proxy.Type.HTTP, new InetSocketAddress(host, port));
+        if (isEnabled()) {
+            return new Proxy(Proxy.Type.HTTP, new InetSocketAddress(host, port));
+        }
+        return systemProxyFor(urlHost);
+    }
+
+    /** 系统代理解析；取不到或异常时直连。 */
+    private static Proxy systemProxyFor(String urlHost) {
+        try {
+            java.net.ProxySelector selector = java.net.ProxySelector.getDefault();
+            if (selector == null) {
+                return Proxy.NO_PROXY;
+            }
+            String host = urlHost == null ? "" : urlHost;
+            java.util.List<Proxy> proxies =
+                    selector.select(new java.net.URI("https://" + host + "/"));
+            if (proxies != null) {
+                for (Proxy proxy : proxies) {
+                    if (proxy != null && proxy.type() != Proxy.Type.DIRECT) {
+                        return proxy;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+            // URI 非法等：直连兜底。
+        }
+        return Proxy.NO_PROXY;
     }
 
     /** localhost / 127.0.0.1 / ::1 / 10.0.2.2 视为本地。 */

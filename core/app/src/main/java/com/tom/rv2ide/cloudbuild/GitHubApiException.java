@@ -37,6 +37,14 @@ public class GitHubApiException extends Exception {
     this.responseBody = responseBody == null ? "" : responseBody;
   }
 
+  /** 带原因链的构造（镜像回退全部失败时保留原始连接异常）。 */
+  public GitHubApiException(
+      int statusCode, String message, String responseBody, Throwable cause) {
+    super(message, cause);
+    this.statusCode = statusCode;
+    this.responseBody = responseBody == null ? "" : responseBody;
+  }
+
   /** 是否是鉴权问题（未配置 token、token 无效、scope 不足）。 */
   public boolean isAuthProblem() {
     return statusCode == 401 || statusCode == 403;

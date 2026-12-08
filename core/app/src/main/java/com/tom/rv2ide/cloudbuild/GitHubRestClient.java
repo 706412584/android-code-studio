@@ -44,6 +44,30 @@ public abstract class GitHubRestClient {
   protected static final int CONNECT_TIMEOUT_MS = 15_000;
   protected static final int READ_TIMEOUT_MS = 30_000;
 
+  /**
+   * API 镜像回退顺序（与更新下载的多源策略同一原则：原站优先、失败按序换源、
+   * 拿到有效响应才算成功）。
+   *
+   * <p><b>为什么只回退 API 不回退 OAuth</b>：镜像站（gh-proxy 类）只转发
+   * api.github.com 的 REST（实测 200），对 github.com/login 的 OAuth 端点
+   * 返回 404——登录端点没有镜像，靠系统代理（AppProxy 已接）或直连。
+   *
+   * <p><b>回退触发条件</b>：连接类异常（UnknownHost/ConnectTimeout/
+   * SocketTimeout 等「没到 GitHub」的错误）。HTTP 4xx/5xx **不**回退——那是
+   * GitHub 自己的应答（鉴权失败、限流、资源不存在），换镜像结果一样，
+   * 白白多打一次请求还放大限流。
+   */
+  private static final String[] API_MIRRORS = {
+    "https://gh-proxy.com/",
+    "https://ghproxy.net/",
+  };
+
+  /** 单个镜像的总失败次数上限后暂停使用的时间窗（避免每次请求都先等超时）。 */
+  private static final long MIRROR_COOLDOWN_MS = 10 * 60_000L;
+
+  /** 镜像近期是否连接失败（冷却期内直接跳过该镜像）。静态：进程内共享。 */
+  private static final long[] mirrorCooldownUntil = new long[API_MIRRORS.length];
+
   protected final String token;
   protected final String owner;
   protected final String repo;
@@ -72,8 +96,31 @@ public abstract class GitHubRestClient {
     return API_BASE + "/repos/" + encodePathSegment(owner) + "/" + encodePathSegment(repo);
   }
 
-  /** 构造带鉴权与 API 版本头的请求并执行。 */
+  /** 构造带鉴权与 API 版本头的请求并执行（含镜像回退）。 */
   protected SimpleHttpClient.Response execute(String method, String url, String body)
+      throws Exception {
+    // 原站优先；连接类失败（到不了 GitHub）才按序试镜像。
+    Exception first;
+    try {
+      return executeOnce(method, url, body);
+    } catch (Exception e) {
+      if (!isConnectiveFailure(e)) {
+        throw e;
+      }
+      first = e;
+    }
+    // 只有 api.github.com 的请求才可镜像——其他域（如下载 URL）回退会拼坏路径。
+    if (!url.startsWith(API_BASE + "/") && !url.equals(API_BASE)) {
+      throw first;
+    }
+    SimpleHttpClient.Response response = tryMirrors(method, url, body);
+    if (response != null) {
+      return response;
+    }
+    throw mirrorFailure(method, url, first);
+  }
+
+  private SimpleHttpClient.Response executeOnce(String method, String url, String body)
       throws Exception {
     SimpleHttpClient.Request request = new SimpleHttpClient.Request(url, method, body);
     request.connectTimeoutMs = CONNECT_TIMEOUT_MS;
@@ -83,6 +130,65 @@ public abstract class GitHubRestClient {
     }
     request.headers.putAll(authHeaders());
     return SimpleHttpClient.execute(request);
+  }
+
+  /** 按序试镜像（跳过冷却中的）；返回首个成功响应，全失败返回 null。 */
+  private SimpleHttpClient.Response tryMirrors(String method, String url, String body) {
+    for (int i = 0; i < API_MIRRORS.length; i++) {
+      if (System.currentTimeMillis() < mirrorCooldownUntil[i]) {
+        continue;
+      }
+      String mirrored = API_MIRRORS[i] + url;
+      try {
+        SimpleHttpClient.Response response = executeOnce(method, mirrored, body);
+        mirrorCooldownUntil[i] = 0;
+        return response;
+      } catch (Exception e) {
+        if (isConnectiveFailure(e)) {
+          mirrorCooldownUntil[i] = System.currentTimeMillis() + MIRROR_COOLDOWN_MS;
+        }
+        // 镜像回了 HTTP 4xx/5xx（连上了但 GitHub 语义错误）：这个镜像对目标
+        // 无效或上游一样拒绝——换下一个，但不设冷却（下次原站失败仍可再试它
+        // 处理别的请求）。
+      }
+    }
+    return null;
+  }
+
+  /**
+   * 是否「连接类失败」——没到 GitHub 的错误（DNS/连接超时/TLS 握手）。
+   * 只有这类错误换镜像才有意义；GitHub 的 HTTP 应答（GitHubApiException、
+   * 或读到任何状态码）换源结果相同。package-private 以便单测。
+   */
+  static boolean isConnectiveFailure(Throwable t) {
+    for (Throwable cur = t; cur != null; cur = cur.getCause()) {
+      String name = cur.getClass().getName();
+      if (name.endsWith("UnknownHostException")
+          || name.endsWith("ConnectException")
+          || name.endsWith("SocketTimeoutException")
+          || name.endsWith("ConnectTimeoutException")
+          || name.endsWith("SSLException")
+          || name.endsWith("SSLHandshakeException")) {
+        return true;
+      }
+      // HttpURLConnection 抛的 SocketTimeoutException 在 read 阶段也算——
+      // 被阻断的网络常见形态是连接建立了但读不到任何字节。
+      if ((cur instanceof java.io.IOException)
+          && cur.getMessage() != null
+          && cur.getMessage().toLowerCase(java.util.Locale.ROOT).contains("timeout")) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** 全部源失败后的汇总异常（保留原站原始异常作为 cause，便于诊断）。 */
+  private Exception mirrorFailure(String method, String url, Exception original) {
+    return new GitHubApiException(
+        0,
+        "无法连接 GitHub（直连与镜像均失败）: " + method + " " + url,
+        "",
+        original);
   }
 
   /** 执行并校验成功；失败抛 {@link GitHubApiException}。 */

@@ -101,6 +101,15 @@ class CloudBuildDialogFragment : BottomSheetDialogFragment() {
   /** 轮询任务；关闭表单 / 点「停止跟踪」时取消，确保不留后台轮询。 */
   private var trackingJob: Job? = null
 
+  /** Device Flow 换 token 的轮询任务；WebView 关闭 / 表单销毁时取消。 */
+  private var loginPollJob: Job? = null
+
+  /**
+   * 当前打开的手动 token 对话框。Device Flow 登录成功后需要把它一并关闭
+   * （防旧 PAT 输入覆盖 OAuth token）；dismiss 时自动清引用。
+   */
+  private var tokenDialog: android.app.Dialog? = null
+
   /** 当前会话的服务实例（每次打开界面重新识别仓库后创建）。 */
   private var service: CloudBuildService? = null
 
@@ -224,6 +233,8 @@ class CloudBuildDialogFragment : BottomSheetDialogFragment() {
     // 早一刻释放，早一刻停止网络请求。
     trackingJob?.cancel()
     trackingJob = null
+    loginPollJob?.cancel()
+    loginPollJob = null
     super.onDestroyView()
   }
 
@@ -986,7 +997,7 @@ class CloudBuildDialogFragment : BottomSheetDialogFragment() {
         )
             .apply {
               setText(R.string.cloud_build_login_github)
-              setOnClickListener { showGithubLoginDialog() }
+              setOnClickListener { showGithubLoginDialog(this) }
             }
     fields.add(loginButton)
 
@@ -998,7 +1009,7 @@ class CloudBuildDialogFragment : BottomSheetDialogFragment() {
     }
 
     val content = com.tom.rv2ide.preferences.dialogFieldColumn(context, *fields.toTypedArray())
-    val tokenDialog = MaterialAlertDialogBuilder(context)
+    val dialog = MaterialAlertDialogBuilder(context)
         .setTitle(R.string.cloud_build_token_title)
         .setView(content)
         .setPositiveButton(R.string.cloud_build_token_save) { _, _ ->
@@ -1017,9 +1028,17 @@ class CloudBuildDialogFragment : BottomSheetDialogFragment() {
         }
         .setNegativeButton(android.R.string.cancel, null)
         .create()
-    com.tom.rv2ide.preferences.clampDialogScrollHeight(tokenDialog, content, context)
+    // 存字段 + dismiss 清引用：Device Flow 登录成功后要一并关掉本对话框
+    // （见 onGithubLoginSucceeded——旧输入会覆盖 OAuth token）。
+    tokenDialog = dialog
+    dialog.setOnDismissListener {
+      if (tokenDialog === dialog) {
+        tokenDialog = null
+      }
+    }
+    com.tom.rv2ide.preferences.clampDialogScrollHeight(dialog, content, context)
     com.tom.rv2ide.services.AssistantOverlayService
-        .suppressWhileShown(tokenDialog, viewLifecycleOwner, "cloud-token")
+        .suppressWhileShown(dialog, viewLifecycleOwner, "cloud-token")
         .show()
   }
 
@@ -1028,117 +1047,164 @@ class CloudBuildDialogFragment : BottomSheetDialogFragment() {
   // ---------------------------------------------------------------------------
 
   /**
-   * Device Flow 登录对话框。
+   * Device Flow 登录：**内置浏览器授权**。
    *
-   * <p>流程：申请设备码 → 显示用户码与验证网址（可一键打开浏览器）→ 轮询换 token
-   * → 保存并刷新界面。全程无需用户创建/粘贴 PAT。
+   * <p>流程：申请设备码（按钮进入 loading 态，杜绝设备码返回前的误点）→ 全屏
+   * WebView 直接加载 `verificationUri?user_code=…`（GitHub 官方支持 query 预填，
+   * 用户不再复制链接）→ 本类在外层轮询换 token → 自动关闭 WebView 与手动 token
+   * 对话框 → 刷新状态。全程无需用户创建/粘贴 PAT。
    *
-   * <p><b>轮询的取消</b>：对话框关闭即取消轮询协程（`job` 的取消），避免用户
-   * 关掉对话框后仍在后台打 GitHub。轮询间隔用 GitHub 建议值（默认 5 秒）。
+   * <p><b>职责切分</b>：{@link GithubLoginWebDialogFragment} 是纯展示层（零协程
+   * 零网络）；设备码申请与轮询宿主在本类——WebView 弹窗销毁重建不影响轮询，
+   * token 到手后由这里通过 {@code findFragmentByTag} 找到并关闭它。
+   *
+   * <p><b>轮询的取消</b>：WebView 被 dismiss（用户取消）→ onDismissAction 回调
+   * 取消轮询协程；本表单销毁（onDestroyView）→ viewLifecycleOwner 取消兜底。
    */
-  private fun showGithubLoginDialog() {
-    val context = requireContext()
-    val message = MaterialTextView(context).apply {
-      setPadding(dp(24), dp(8), dp(24), dp(8))
-      text = getString(R.string.cloud_build_login_waiting)
-    }
+  private fun showGithubLoginDialog(loginButton: MaterialButton) {
+    loginButton.isEnabled = false
+    val originalText = loginButton.text
+    loginButton.setText(R.string.cloud_build_login_requesting)
 
-    var pollJob: Job? = null
-    val dialog =
-        MaterialAlertDialogBuilder(context)
-            .setTitle(R.string.cloud_build_login_title)
-            .setView(message)
-            .setPositiveButton(R.string.cloud_build_login_open_browser, null)
-            .setNegativeButton(android.R.string.cancel, null)
-            .create()
-
-    dialog.setOnShowListener {
-      // 先申请设备码，拿到后再更新文案与浏览器按钮（申请是网络操作，放 IO）。
-      pollJob =
-          viewLifecycleOwner.lifecycleScope.launch {
-            val device =
-                try {
-                  runInterruptible(Dispatchers.IO) {
-                    GitHubActionsClient.requestDeviceCode(
-                        CloudBuildTokenStore.GITHUB_OAUTH_CLIENT_ID,
-                        CloudBuildTokenStore.GITHUB_OAUTH_SCOPE,
-                    )
-                  }
-                } catch (t: Throwable) {
-                  if (t is CancellationException) throw t
-                  if (!isActive) return@launch
-                  message.text = getString(
-                      R.string.cloud_build_login_failed,
-                      CloudBuildUiLogic.errorMessage(t),
-                  )
-                  return@launch
-                }
+    viewLifecycleOwner.lifecycleScope.launch {
+      // 第一步：申请设备码（IO + 可中断）。失败恢复按钮即可——用户再点一次
+      // 就是重试，比另设重试 UI 更简单直接。
+      val device =
+          try {
+            runInterruptible(Dispatchers.IO) {
+              GitHubActionsClient.requestDeviceCode(
+                  CloudBuildTokenStore.GITHUB_OAUTH_CLIENT_ID,
+                  CloudBuildTokenStore.GITHUB_OAUTH_SCOPE,
+              )
+            }
+          } catch (t: Throwable) {
+            if (t is CancellationException) throw t
             if (!isActive) return@launch
+            restoreLoginButton(loginButton, originalText)
+            flashError(
+                getString(
+                    R.string.cloud_build_login_failed,
+                    CloudBuildUiLogic.errorMessage(t),
+                ))
+            return@launch
+          }
+      if (!isActive) return@launch
+      restoreLoginButton(loginButton, originalText)
 
-            message.text =
-                getString(R.string.cloud_build_login_step1) + "\n" +
-                    device.verificationUri + "\n\n" +
-                    getString(R.string.cloud_build_login_step2, device.userCode) + "\n\n" +
-                    getString(R.string.cloud_build_login_waiting)
+      // 第二步：全屏 WebView 展示授权页（parentFragmentManager：独立 window 叠
+      // 在本 BottomSheet 之上；childFragmentManager 会随宿主 view 重建丢失）。
+      // 先在实例上挂钩子再 show——show 是事务 commit，立即 findFragmentByTag
+      // 会拿不到（事务未执行），钩子必须挂实例引用上。
+      val webDialog = GithubLoginWebDialogFragment.newInstance(device)
+      webDialog.show(parentFragmentManager, GithubLoginWebDialogFragment.TAG)
 
-            dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE)
-                .setOnClickListener {
-                  try {
-                    startActivity(
-                        Intent(Intent.ACTION_VIEW, Uri.parse(device.verificationUri))
-                    )
-                  } catch (t: Throwable) {
-                    // 没有浏览器可用：网址已在对话框里，用户可手动输入。
-                  }
-                }
-
-            // 轮询换 token（间隔取 GitHub 建议值；cancel 即停）。
-            val intervalMs = (if (device.interval > 0) device.interval else 5) * 1000L
-            while (isActive) {
-              delay(intervalMs)
-              val poll =
-                  try {
-                    runInterruptible(Dispatchers.IO) {
-                      GitHubActionsClient.pollDeviceToken(
-                          CloudBuildTokenStore.GITHUB_OAUTH_CLIENT_ID,
-                          device.deviceCode,
-                      )
-                    }
-                  } catch (t: Throwable) {
-                    if (t is CancellationException) throw t
-                    if (!isActive) return@launch
-                    // 单次轮询的网络错误不终止：用户可能还没完成授权，
-                    // 继续等（与云编译轮询同样的容错语义）。
-                    continue
-                  }
-              if (!isActive) return@launch
-              if (!poll.pending) {
-                if (poll.accessToken.isNotEmpty()) {
-                  val previous = tokenStore.getToken()
-                  tokenStore.saveToken(poll.accessToken)
-                  service = CloudBuildService(poll.accessToken, detectedOwner, detectedRepo)
-                  updateTokenStatus()
-                  dialog.dismiss()
-                  flashSuccess(getString(R.string.cloud_build_login_success))
-                  // 与手动配置 token 同样的「配好后自动重试」语义。
-                  if (poll.accessToken != previous && binding.sectionError.visibility == View.VISIBLE) {
-                    startDetection()
-                  }
-                } else {
-                  message.text =
-                      getString(R.string.cloud_build_login_failed, poll.error)
-                }
-                return@launch
-              }
+      // 第三步：外层轮询换 token。WebView 被用户关掉 → 取消轮询。
+      loginPollJob =
+          viewLifecycleOwner.lifecycleScope.launch {
+            webDialog.onDismissAction = { loginPollJob?.cancel() }
+            val granted = pollForDeviceToken(device)
+            if (granted != null && isActive) {
+              onGithubLoginSucceeded(granted)
             }
           }
     }
-    // 对话框关闭 → 停轮询（用户取消或授权完成都走这里）。
-    dialog.setOnDismissListener { pollJob?.cancel() }
-    com.tom.rv2ide.services.AssistantOverlayService
-        .suppressWhileShown(dialog, viewLifecycleOwner, "cloud-login")
-        .show()
   }
+
+  /** 登录按钮的 loading 态恢复（设备码成功或失败两条路都要走）。 */
+  private fun restoreLoginButton(loginButton: MaterialButton, originalText: CharSequence) {
+    loginButton.isEnabled = true
+    loginButton.text = originalText
+  }
+
+  /**
+   * Device Flow 轮询：直到 token / 终态错误 / 过期 / 取消。返回拿到的 token，
+   * 失败或取消返回 null。
+   *
+   * <p><b>过期</b>：以响应的 expires_in 为准（GitHub 固定 900 秒；缺失时保守同值）
+   * 设 deadline，超时提示重登——旧实现无总超时，慢网下会永远空转。
+   *
+   * <p><b>slow_down</b>：OAuth Device Flow 规范要求间隔 +5 秒且持久生效——
+   * 旧实现把 slow_down 混同 pending，被 GitHub 限流了还按原间隔打。
+   */
+  private suspend fun pollForDeviceToken(
+      device: GitHubActionsClient.DeviceCodeResponse
+  ): String? {
+    fun findWebDialog(): GithubLoginWebDialogFragment? =
+        parentFragmentManager.findFragmentByTag(
+                GithubLoginWebDialogFragment.TAG)
+            as? GithubLoginWebDialogFragment
+
+    val expiresInSeconds =
+        if (device.expiresInSeconds > 0) device.expiresInSeconds else 900
+    val deadline = System.currentTimeMillis() + expiresInSeconds * 1000L
+    var intervalMs = (if (device.interval > 0) device.interval else 5) * 1000L
+
+    // 本函数是顶层 suspend fun（无 CoroutineScope receiver），isActive 必须从
+    // 当前协程上下文取——与调用方 launch 块里的隐式 isActive 是同一个值。
+    while (currentCoroutineContext().isActive) {
+      delay(intervalMs)
+      if (System.currentTimeMillis() > deadline) {
+        findWebDialog()?.dismissAllowingStateLoss()
+        flashError(getString(R.string.cloud_build_login_expired))
+        return null
+      }
+      val poll =
+          try {
+            runInterruptible(Dispatchers.IO) {
+              GitHubActionsClient.pollDeviceToken(
+                  CloudBuildTokenStore.GITHUB_OAUTH_CLIENT_ID,
+                  device.deviceCode,
+              )
+            }
+          } catch (t: Throwable) {
+            if (t is CancellationException) throw t
+            if (!currentCoroutineContext().isActive) return null
+            // 单次轮询的网络错误不终止：用户可能还没完成授权，
+            // 继续等（与云编译轮询同样的容错语义）。
+            continue
+          }
+      if (!currentCoroutineContext().isActive) return null
+
+      if (poll.slowDown) {
+        intervalMs += 5_000L
+        continue
+      }
+      if (!poll.pending) {
+        if (poll.accessToken.isNotEmpty()) {
+          return poll.accessToken
+        }
+        findWebDialog()?.dismissAllowingStateLoss()
+        flashError(getString(R.string.cloud_build_login_failed, poll.error))
+        return null
+      }
+    }
+    return null
+  }
+
+  /** Device Flow 成功收尾：保存 token、关两层对话框、刷新状态、按需自动重试。 */
+  private fun onGithubLoginSucceeded(accessToken: String) {
+    val previous = tokenStore.getToken()
+    tokenStore.saveToken(accessToken)
+    service = CloudBuildService(accessToken, detectedOwner, detectedRepo)
+    updateTokenStatus()
+
+    // 把底层手动 token 对话框一并关掉——否则它还开着，旧输入框里的旧 PAT
+    // 会在用户随手点「保存」时覆盖刚到手的 OAuth token。
+    tokenDialog?.dismiss()
+    tokenDialog = null
+
+    val webDialog =
+        parentFragmentManager.findFragmentByTag(GithubLoginWebDialogFragment.TAG)
+            as? GithubLoginWebDialogFragment
+    webDialog?.dismissAllowingStateLoss()
+    flashSuccess(getString(R.string.cloud_build_login_success))
+    // 与手动配置 token 同样的「配好后自动重试」语义。
+    if (accessToken != previous && binding.sectionError.visibility == View.VISIBLE) {
+      startDetection()
+    }
+  }
+
+
 
   private fun updateTokenStatus() {
     binding.tokenStatus.text =

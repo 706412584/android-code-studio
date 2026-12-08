@@ -60,12 +60,20 @@ public final class GitHubActionsClient extends GitHubRestClient implements RunQu
     public final String verificationUri;
     /** 建议的轮询间隔（秒）。 */
     public final int interval;
+    /** 设备码有效期（秒）。GitHub 固定 900；解析失败时保守同值。 */
+    public final int expiresInSeconds;
 
-    DeviceCodeResponse(String deviceCode, String userCode, String verificationUri, int interval) {
+    DeviceCodeResponse(
+        String deviceCode,
+        String userCode,
+        String verificationUri,
+        int interval,
+        int expiresInSeconds) {
       this.deviceCode = deviceCode;
       this.userCode = userCode;
       this.verificationUri = verificationUri;
       this.interval = interval;
+      this.expiresInSeconds = expiresInSeconds;
     }
   }
 
@@ -108,7 +116,8 @@ public final class GitHubActionsClient extends GitHubRestClient implements RunQu
         deviceCode,
         userCode,
         json.optString("verification_uri", "https://github.com/login/device"),
-        json.optInt("interval", 5));
+        json.optInt("interval", 5),
+        json.optInt("expires_in", 900));
   }
 
   /** Device Flow 轮询的一次结果。 */
@@ -119,23 +128,30 @@ public final class GitHubActionsClient extends GitHubRestClient implements RunQu
     public final boolean pending;
     /** 出错时的可读消息（过期、拒绝等）。 */
     public final String error;
+    /** GitHub 要求放慢（slow_down）：调用方应把轮询间隔 +5 秒并持久生效。 */
+    public final boolean slowDown;
 
-    private DeviceTokenPoll(String accessToken, boolean pending, String error) {
+    private DeviceTokenPoll(String accessToken, boolean pending, String error, boolean slowDown) {
       this.accessToken = accessToken;
       this.pending = pending;
       this.error = error;
+      this.slowDown = slowDown;
     }
 
     static DeviceTokenPoll token(String accessToken) {
-      return new DeviceTokenPoll(accessToken, false, "");
+      return new DeviceTokenPoll(accessToken, false, "", false);
     }
 
     static DeviceTokenPoll pending() {
-      return new DeviceTokenPoll("", true, "");
+      return new DeviceTokenPoll("", true, "", false);
+    }
+
+    static DeviceTokenPoll slowDown() {
+      return new DeviceTokenPoll("", true, "", true);
     }
 
     static DeviceTokenPoll error(String message) {
-      return new DeviceTokenPoll("", false, message);
+      return new DeviceTokenPoll("", false, message, false);
     }
   }
 
@@ -175,8 +191,13 @@ public final class GitHubActionsClient extends GitHubRestClient implements RunQu
       return DeviceTokenPoll.token(token);
     }
     String error = json.optString("error", "");
-    if ("authorization_pending".equals(error) || "slow_down".equals(error)) {
+    if ("authorization_pending".equals(error)) {
       return DeviceTokenPoll.pending();
+    }
+    if ("slow_down".equals(error)) {
+      // OAuth Device Flow 规范：收到 slow_down 后调用方应把间隔 +5 秒且保持——
+      // 与 pending 混在一起会让调用方永远用初始间隔打 GitHub（被限流还不知道）。
+      return DeviceTokenPoll.slowDown();
     }
     if ("expired_token".equals(error)) {
       return DeviceTokenPoll.error("设备码已过期，请重新登录。");
