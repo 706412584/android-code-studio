@@ -35,11 +35,13 @@ import com.tom.rv2ide.BuildConfig
 import com.tom.rv2ide.buildinfo.BuildInfo
 import com.tom.rv2ide.contributors.GITHUB_RAW_API_REPO_BRANCH_URL
 import com.tom.rv2ide.resources.R
+import com.tom.rv2ide.utils.ReleaseAssets
+import com.tom.rv2ide.utils.UpdateApkVerifier
+import com.tom.rv2ide.utils.UpdateSources
 import java.io.*
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlinx.coroutines.*
-import org.json.JSONObject
 
 /** * @author Mohammed-baqer-null @ https://github.com/Mohammed-baqer-null */
 class TomIDEUpdater(private val context: Context) {
@@ -47,31 +49,9 @@ class TomIDEUpdater(private val context: Context) {
   companion object {
     private const val TAG = "TomIDEUpdater"
 
-    /**
-     * 更新清单地址（常规版）。
-     *
-     * <p>指向**本仓库**而非上游 AndroidCSOfficial：本 fork 的版本号与发布产物由自己维护，
-     * 拉上游清单会拿别人的 versionCode 与下载地址来比对，结果是「版本永远落后」
-     * 或「下载到别人的包」。改成自己的仓库后，只要 `updater.json` 里的 versionCode 与
-     * `PROJECT_CONFIG_KT_BASE_VERSION_CODE` 同步，就不会误报。
-     */
-    private const val UPDATE_JSON_URL =
-        "https://raw.githubusercontent.com/706412584/android-code-studio/refs/heads/dev/updater.json"
-
-    /**
-     * 更新清单地址（CN 版，Gitee）。
-     *
-     * <p>CN 版（`-PcnMirror=true`）的整包与补丁都托管在 Gitee——GitHub raw / Release
-     * 在国内不可达，检查 GitHub 清单只会静默失败。CN 清单由
-     * `tools/publish-cn-apk.ps1` 在上传分卷后生成并推送到 acs-mirror 仓库根目录
-     * （raw 文件，无需发版即可更新）。
-     *
-     * <p>CN 清单的 `variants[*].apkUrl` 指向**分卷**（Gitee 单文件 100MB 上限，
-     * 141MB 的 release APK 必须切卷），因此 [ArchVariant] 带 `parts` 字段；
-     * 常规清单不含 `parts`，走单文件路径，行为不变。
-     */
-    private const val UPDATE_JSON_URL_CN =
-        "https://gitee.com/wu-yongchengsvip_admin/acs-mirror/raw/master/updater-cn.json"
+    private const val SILENT_CHECK_BUDGET_MS = 8_000L
+    private const val MANUAL_CHECK_BUDGET_MS = 30_000L
+    private const val DOWNLOAD_BUDGET_MS = 30 * 60_000L
 
     private const val DOWNLOAD_NOTIFICATION_ID = 1001
 
@@ -96,30 +76,14 @@ class TomIDEUpdater(private val context: Context) {
      */
     private const val LOCAL_BUILD_SUFFIX = "-local"
 
-    /**
-     * 变更日志的网络请求尝试次数。
-     *
-     * <p>GitHub raw 在国内实测 **50% 概率返回 503**（PJA110 上 8 次测试 4 次失败），
-     * 且是瞬时的——连续失败几次后又会连续成功。3 次尝试（含 2 次退避）能把
-     * 单次抖动的失败率从 50% 压到约 12.5%。不设更高：每多一次就多 0.5s 弹窗延迟，
-     * 而日志只是说明文字，缺了不影响用户决定是否更新。
-     */
-    private const val CHANGELOG_MAX_ATTEMPTS = 3
   }
 
-  /**
-   * 一个架构变体的更新信息。
-   *
-   * <p>[parts] 非空时 [apkUrl] 无效，必须按 [parts] 顺序下载各分卷再拼接（CN 版，
-   * Gitee 单文件 100MB 上限）；为空时走 [apkUrl] 单文件下载（常规版）。
-   * [sha256] 是**拼接后整包**的哈希（CN 清单提供；常规清单没有，跳过校验）。
-   */
+  /** 每个候选都固定同一版本、架构与渠道，分卷失败后只回退到完整同渠道 APK。 */
   data class ArchVariant(
       val versionCode: Int,
       val versionName: String,
       val apkUrl: String,
-      val parts: List<String> = emptyList(),
-      val sha256: String? = null,
+      val sources: List<UpdateSources.Source>,
   )
 
   /**
@@ -169,7 +133,7 @@ class TomIDEUpdater(private val context: Context) {
   fun checkForUpdates(onNoUpdate: (() -> Unit)? = null) {
     CoroutineScope(Dispatchers.IO).launch {
       try {
-        val updateInfo = fetchUpdateInfo() ?: return@launch.also { notifyNoUpdate(onNoUpdate) }
+        val updateInfo = fetchUpdateInfo(SILENT_CHECK_BUDGET_MS)
 
         // 已应用补丁的版本达到清单目标时，两个分支都不再提示：
         // - 补丁分支：见 isPatchApplicable 的「尚未应用」检查；
@@ -191,17 +155,19 @@ class TomIDEUpdater(private val context: Context) {
         val patch = updateInfo.patch
         if (patch != null && isPatchApplicable(patch)) {
           // 拉 changelog 给用户看更新内容（与整包弹窗同源；失败时返回占位文案不阻塞）。
-          val changelog = fetchChangelog(updateInfo.changelogUrl)
+          val changelog = fetchChangelog(updateInfo.changelogUrl, 2_000L)
           withContext(Dispatchers.Main) { showPatchDialog(patch, changelog) }
           return@launch
         }
 
         if (isUpdateAvailable(updateInfo)) {
-          val changelog = fetchChangelog(updateInfo.changelogUrl)
+          val changelog = fetchChangelog(updateInfo.changelogUrl, 2_000L)
           withContext(Dispatchers.Main) { showUpdateDialog(updateInfo, changelog, onNoUpdate) }
         } else {
           notifyNoUpdate(onNoUpdate)
         }
+      } catch (e: CancellationException) {
+        throw e
       } catch (e: Exception) {
         Log.e(TAG, "Error checking for updates", e)
         notifyNoUpdate(onNoUpdate)
@@ -238,34 +204,33 @@ class TomIDEUpdater(private val context: Context) {
    */
   fun checkForUpdatesManually() {
     CoroutineScope(Dispatchers.IO).launch {
-      val updateInfo =
-          try {
-            fetchUpdateInfo()
-          } catch (e: Exception) {
-            Log.e(TAG, "Error checking for updates", e)
-            null
-          }
-      if (updateInfo == null) {
-        showToastOnMain(R.string.updater_check_failed)
-        return@launch
+      try {
+        val updateInfo = fetchUpdateInfo(MANUAL_CHECK_BUDGET_MS)
+        val appliedVersion = appliedPatchVersion()
+        if (appliedVersion != null && appliedVersion >= updateInfo.baseVersionName) {
+          showToastOnMain(R.string.updater_no_updates_available)
+        } else if (isUpdateAvailable(updateInfo)) {
+          val changelog = fetchChangelog(updateInfo.changelogUrl)
+          withContext(Dispatchers.Main) { showUpdateDialog(updateInfo, changelog) }
+        } else {
+          showToastOnMain(R.string.updater_no_updates_available)
+        }
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        Log.e(TAG, "Error checking for updates", e)
+        showUpdateFailure(context.getString(R.string.updater_check_failed), e)
       }
+    }
+  }
 
-      // 已应用补丁达到清单目标：与 checkForUpdates 的早退分支一致，视为已是最新。
-      // 不处理这一支会「点了没反应」——checkForUpdates() 在该分支静默返回。
-      val appliedVersion = appliedPatchVersion()
-      if (appliedVersion != null && appliedVersion >= updateInfo.baseVersionName) {
-        showToastOnMain(R.string.updater_no_updates_available)
-        return@launch
-      }
-
-      val patch = updateInfo.patch
-      if ((patch != null && isPatchApplicable(patch)) || isUpdateAvailable(updateInfo)) {
-        // 有可用更新：走与启动检查相同的弹窗（内部会拉 changelog 并显示）。
-        checkForUpdates()
-        return@launch
-      }
-
-      showToastOnMain(R.string.updater_no_updates_available)
+  private suspend fun showUpdateFailure(title: String, error: Exception) {
+    withContext(Dispatchers.Main) {
+      MaterialAlertDialogBuilder(context)
+          .setTitle(title)
+          .setMessage(error.message ?: title)
+          .setPositiveButton(android.R.string.ok, null)
+          .show()
     }
   }
 
@@ -293,6 +258,8 @@ class TomIDEUpdater(private val context: Context) {
     CoroutineScope(Dispatchers.IO).launch {
       val updateInfo = try {
         fetchUpdateInfo()
+      } catch (e: CancellationException) {
+        throw e
       } catch (e: Exception) {
         Log.e(TAG, "Error fetching update info for changelog", e)
         null
@@ -573,132 +540,42 @@ class TomIDEUpdater(private val context: Context) {
     android.os.Process.killProcess(android.os.Process.myPid())
   }
 
-  private suspend fun fetchUpdateInfo(): UpdateInfo? {
-    return withContext(Dispatchers.IO) {
-      // CN 版读 Gitee 清单（整包与补丁均托管 Gitee）；常规版读 GitHub 清单。
-      val manifestUrl = if (BuildConfig.CN_MIRROR) UPDATE_JSON_URL_CN else UPDATE_JSON_URL
-      try {
-        val url = URL(manifestUrl)
-        val connection = url.openConnection() as HttpURLConnection
-        connection.requestMethod = "GET"
-        connection.connectTimeout = 10000
-        connection.readTimeout = 10000
-
-        val responseCode = connection.responseCode
-        if (responseCode == HttpURLConnection.HTTP_OK) {
-          val response = connection.inputStream.bufferedReader().use { it.readText() }
-          parseUpdateInfo(response)
-        } else {
-          Log.e(TAG, context.getString(R.string.updater_http_error, responseCode))
-          null
-        }
-      } catch (e: Exception) {
-        Log.e(TAG, context.getString(R.string.updater_fetch_error), e)
-        null
-      }
-    }
-  }
-
-  /**
-   * 展开清单 URL 里的占位符。
-   *
-   * <p>`updater.json` 里写的是 `{baseUrl}/android-code-studio-…-{versionName}.apk`，
-   * 而 [ArchVariant.apkUrl] 会被直接交给 `URL()` 去下载。**不展开就会拿这个字面量
-   * 当网址请求**，更新功能整个失效——而且失败发生在下载阶段，用户只看到「下载失败」，
-   * 不会知道是清单格式的问题。
-   *
-   * <p>展开放在解析里而不是使用处：apkUrl 有两个消费点（下载、在浏览器打开），
-   * 在使用处各展开一次必然漏掉一个。
-   *
-   * <p>只做纯字符串替换，不做 URL 校验——校验留给 `URL()` 抛异常，那样错误信息里
-   * 会带上实际的值，比在这里抛一个笼统的「格式错误」更好排查。
-   */
-  private fun expandUrl(template: String, baseUrl: String, versionName: String): String =
-      template.replace("{baseUrl}", baseUrl).replace("{versionName}", versionName)
-
-  private fun parseUpdateInfo(jsonString: String): UpdateInfo? {
-    return try {
-      val jsonObject = JSONObject(jsonString)
-      val variantsJson = jsonObject.getJSONObject("variants")
-      val variants = mutableMapOf<String, ArchVariant>()
-
-      // baseUrl 自身也含占位符（`…/download/v{versionName}`），先展开它，
-      // 再用展开后的结果去展开各变体的 apkUrl。
-      val rawBaseUrl = jsonObject.optString("baseUrl", "")
-      val baseVersionName = jsonObject.getString("baseVersionName")
-      val baseUrl = if (rawBaseUrl.isEmpty()) "" else expandUrl(rawBaseUrl, "", baseVersionName)
-
-      for (key in variantsJson.keys()) {
-        val variantJson = variantsJson.getJSONObject(key)
-        val variantVersionName = variantJson.getString("versionName")
-
-        // CN 清单的分卷数组（可选）：非空时 apkUrl 无效，按 parts 顺序下载拼接。
-        val partsJson = variantJson.optJSONArray("parts")
-        val parts =
-            if (partsJson != null && partsJson.length() > 0) {
-              (0 until partsJson.length()).map { i ->
-                expandUrl(partsJson.getString(i), baseUrl, variantVersionName)
+  private suspend fun fetchUpdateInfo(budgetMs: Long = MANUAL_CHECK_BUDGET_MS): UpdateInfo =
+      withContext(Dispatchers.IO) {
+        val job = currentCoroutineContext()[Job]!!
+        val failures = mutableListOf<String>()
+        ReleaseAssets.Request({ !job.isActive }, budgetMs).use { request ->
+          for (url in UpdateSources.manifestCandidates(BuildConfig.CN_MIRROR)) {
+            try {
+              request.check()
+              val text = request.readText(url, 256 * 1024)
+              val info = parseUpdateInfo(text, url != UpdateSources.CN_MANIFEST)
+              if (getVariantForCurrentArchitecture(info) == null) {
+                throw IOException("清单没有设备支持的更新架构")
               }
-            } else {
-              emptyList()
+              Log.d(TAG, "更新清单读取成功：${URL(url).host}，版本 ${info.baseVersionName}")
+              return@withContext info
+            } catch (e: IOException) {
+              job.ensureActive()
+              failures += "${URL(url).host}：${e.message}"
+              Log.w(TAG, "更新清单候选失败：${URL(url).host}", e)
             }
-
-        variants[key] =
-            ArchVariant(
-                versionCode = variantJson.getInt("versionCode"),
-                versionName = variantVersionName,
-                // apkUrl 用 optString：分卷变体（CN）可以不带 apkUrl，缺失时保持空串
-                // （下载走 parts 分支，不读这个字段）；用 getString 会因缺字段把整个
-                // 清单解析搞挂。
-                apkUrl =
-                    expandUrl(
-                        variantJson.optString("apkUrl", ""),
-                        baseUrl,
-                        variantVersionName,
-                    ),
-                parts = parts,
-                // CN 清单提供整包 sha256（拼接后校验）；常规清单没有，保持 null。
-                sha256 = variantJson.optString("sha256", null)?.takeIf { it.isNotBlank() },
-            )
+          }
+        }
+        throw IOException("更新检查失败，已尝试：\n${failures.joinToString("\n")}")
       }
 
-      UpdateInfo(
-          baseVersionCode = jsonObject.getInt("baseVersionCode"),
-          baseVersionName = baseVersionName,
-          variants = variants,
-          changelogUrl = jsonObject.getString("changelog"),
-          patch = parsePatch(jsonObject, baseUrl, baseVersionName),
-      )
-    } catch (e: Exception) {
-      Log.e(TAG, context.getString(R.string.updater_parse_error), e)
-      null
-    }
-  }
-
-  /**
-   * 解析可选的 `patch` 块。
-   *
-   * <p>缺字段或块不存在时返回 null——补丁是**可选**能力，旧清单（没有 patch 块）
-   * 必须继续可用，否则一旦清单漏写补丁字段，整个更新检查都会失效。
-   */
-  private fun parsePatch(
-      jsonObject: JSONObject,
-      baseUrl: String,
-      baseVersionName: String,
-  ): PatchInfo? {
-    val p = jsonObject.optJSONObject("patch") ?: return null
-    val patchVersionName = p.optString("versionName", baseVersionName)
-    val rawUrl = p.optString("patchUrl", "")
-    if (rawUrl.isEmpty()) return null
-
-    return PatchInfo(
-        versionCode = p.optInt("versionCode", -1),
-        versionName = patchVersionName,
-        baseVersionCode = p.optInt("baseVersionCode", -1),
-        patchUrl = expandUrl(rawUrl, baseUrl, patchVersionName),
-        patchMd5 = p.optString("md5", null),
-        patchSha256 = p.optString("sha256", null),
-        description = p.optString("description", null),
+  private fun parseUpdateInfo(jsonString: String, fromGithub: Boolean): UpdateInfo {
+    val manifest = UpdateSources.parse(jsonString, BuildConfig.CN_MIRROR, fromGithub)
+    return UpdateInfo(
+        baseVersionCode = manifest.versionCode,
+        baseVersionName = manifest.versionName,
+        variants = manifest.variants.mapValues { (abi, target) ->
+          ArchVariant(target.versionCode, target.versionName,
+              UpdateSources.githubApk(target.versionName, abi, BuildConfig.CN_MIRROR), target.sources)
+        },
+        changelogUrl = manifest.changelogs.first(),
+        patch = null,
     )
   }
 
@@ -710,13 +587,11 @@ class TomIDEUpdater(private val context: Context) {
    * 1. **本地优先**：`assets/whatsnew/<文件名>.md` 由构建时打包（见
    *    `core/app/build.gradle.kts` 的 copyWhatsnewToAssets）。命中的场景是
    *    「设置 → 变更日志」看当前版本，完全不走网络。
-   * 2. **网络重试**：更新弹窗要看的是**更新版本**的日志，本地包里不可能有它，
-   *    只能走网络——那就重试几次。实测 503 是瞬时的（连续 4 次失败后 4 次成功），
-   *    退避重试能消化掉大部分抖动。
+   * 2. **网络回退**：缺失的日志依次尝试同版本公开文件的候选源，共享时间预算。
    *
    * <p>全失败时返回占位文案（不抛异常）：弹窗仍可正常显示与下载，只是缺说明文字。
    */
-  private suspend fun fetchChangelog(changelogUrl: String): String {
+  private suspend fun fetchChangelog(changelogUrl: String, budgetMs: Long = 8_000L): String {
     // 本地优先：URL 末段即文件名（`.../whatsnew/1.0.0+gh.r24.md`）。
     val fileName = changelogUrl.substringAfterLast('/').takeIf { it.endsWith(".md") }
     if (fileName != null) {
@@ -727,39 +602,21 @@ class TomIDEUpdater(private val context: Context) {
       }
     }
     return withContext(Dispatchers.IO) {
-      var lastError: Exception? = null
-      for (attempt in 1..CHANGELOG_MAX_ATTEMPTS) {
-        try {
-          val connection = URL(changelogUrl).openConnection() as HttpURLConnection
-          connection.requestMethod = "GET"
-          connection.connectTimeout = 10000
-          connection.readTimeout = 10000
+      val job = currentCoroutineContext()[Job]!!
+      val version = fileName?.removeSuffix(".md")
+          ?: return@withContext context.getString(R.string.updater_changelog_failed)
+      ReleaseAssets.Request({ !job.isActive }, budgetMs).use { request ->
+        for (url in UpdateSources.changelogCandidates(version, BuildConfig.CN_MIRROR)) {
           try {
-            val responseCode = connection.responseCode
-            if (responseCode == HttpURLConnection.HTTP_OK) {
-              val markdown = connection.inputStream.bufferedReader().use { it.readText() }
-              return@withContext parseMarkdownToPlainText(markdown)
-            }
-            // 4xx 是确定性失败（路径错、无权限），重试没有意义；
-            // 只有 5xx / 429 这类瞬时错误才值得再试。
-            if (responseCode in 400..499 && responseCode != 429) {
-              Log.e(TAG, "变更日志 HTTP $responseCode，不重试：$changelogUrl")
-              return@withContext context.getString(R.string.updater_changelog_failed)
-            }
-            Log.w(TAG, "变更日志 HTTP $responseCode（第 $attempt/$CHANGELOG_MAX_ATTEMPTS 次）")
-          } finally {
-            connection.disconnect()
+            val markdown = request.readText(url, 512 * 1024)
+            if (markdown.trimStart().startsWith("<")) throw IOException("更新说明返回了网页")
+            return@withContext parseMarkdownToPlainText(markdown)
+          } catch (e: IOException) {
+            job.ensureActive()
+            Log.w(TAG, "变更日志候选失败：${URL(url).host}", e)
           }
-        } catch (e: Exception) {
-          lastError = e
-          Log.w(TAG, "变更日志请求异常（第 $attempt/$CHANGELOG_MAX_ATTEMPTS 次）", e)
-        }
-        if (attempt < CHANGELOG_MAX_ATTEMPTS) {
-          // 指数退避 0.5s / 1s：503 断续是秒级的，短退避就够，不拖住弹窗。
-          delay(500L * attempt)
         }
       }
-      Log.e(TAG, context.getString(R.string.updater_changelog_error), lastError)
       context.getString(R.string.updater_changelog_failed)
     }
   }
@@ -830,9 +687,7 @@ class TomIDEUpdater(private val context: Context) {
           context.packageManager.getPackageInfo(context.packageName, 0).versionCode
 
       val currentArch = getDeviceArchitecture()
-      val availableVariant =
-          updateInfo.variants[currentArch]
-              ?: updateInfo.variants["armeabi-v7a"] // Fallback for arm64 devices
+      val availableVariant = getVariantForCurrentArchitecture(updateInfo)
 
       if (availableVariant != null) {
         Log.d(
@@ -902,37 +757,7 @@ class TomIDEUpdater(private val context: Context) {
         context.getString(R.string.updater_available_variants, updateInfo.variants.keys.toString()),
     )
 
-    // Try to get the exact architecture match
-    var variant = updateInfo.variants[currentArch]
-
-    // If no exact match, try fallbacks
-    if (variant == null) {
-      Log.d(TAG, context.getString(R.string.updater_trying_fallbacks, currentArch))
-      when (currentArch) {
-        "arm64-v8a" -> {
-          // arm64 can run armeabi-v7a
-          variant = updateInfo.variants["armeabi-v7a"]
-          if (variant != null) {
-            Log.d(TAG, context.getString(R.string.updater_using_arm32_fallback))
-          }
-        }
-        "x86_64" -> {
-          // x86_64 can run x86
-          variant = updateInfo.variants["x86"]
-          if (variant != null) {
-            Log.d(TAG, context.getString(R.string.updater_using_x86_fallback))
-          }
-        }
-      }
-    }
-
-    // If still no match, try to get any available variant
-    if (variant == null && updateInfo.variants.isNotEmpty()) {
-      Log.w(TAG, context.getString(R.string.updater_using_first_variant))
-      variant = updateInfo.variants.values.first()
-    }
-
-    return variant
+    return Build.SUPPORTED_ABIS.firstNotNullOfOrNull { updateInfo.variants[it] }
   }
 
   private fun showUpdateDialog(
@@ -983,9 +808,8 @@ class TomIDEUpdater(private val context: Context) {
           downloadAndInstall(availableVariant)
         }
         .setNeutralButton(context.getString(R.string.updater_view_in_browser)) { _, _ ->
-          // 分卷没有单一可打开的 URL，用第一分卷兜底（CN 用户也可以直接看浏览器下载）。
           notifyOnce.run()
-          openInBrowser(availableVariant.parts.firstOrNull() ?: availableVariant.apkUrl)
+          openInBrowser(availableVariant.apkUrl)
         }
         // 「稍后」与「跳过此版本」的区别很重要：稍后下次启动还会弹，
         // 跳过则记下版本号不再提示，直到出现更新的版本。只给「稍后」时，
@@ -1004,274 +828,65 @@ class TomIDEUpdater(private val context: Context) {
       requestInstallPermission()
       return
     }
-
+    if (downloadJob?.isActive == true) return
     showProgressDialog()
-
-    downloadJob =
-        CoroutineScope(Dispatchers.IO).launch {
-          try {
-            val apkFile =
-                if (variant.parts.isNotEmpty()) downloadApkFromParts(variant)
-                else downloadApk(variant.apkUrl)
-            withContext(Dispatchers.Main) {
-              hideProgressDialog()
-              if (apkFile != null) {
-                installApk(apkFile)
-              }
-            }
-          } catch (e: Exception) {
-            Log.e(TAG, context.getString(R.string.updater_download_error), e)
-            withContext(Dispatchers.Main) {
-              hideProgressDialog()
-            }
-          }
-        }
-  }
-
-  /**
-   * 分卷下载（CN 版）：按 [ArchVariant.parts] 顺序下载各分卷到临时文件，再按序拼接到
-   * `update.apk`，最后校验整包 sha256（清单提供时）。
-   *
-   * <p>与 `AcsProvider.downloadParts` 同一机制（Gitee 单文件 100MB 上限，141MB 的
-   * release APK 必须切卷）。进度按已下载字节累计显示。
-   *
-   * <p>任一分卷失败或哈希不匹配：删除全部中间文件并返回 null——半成品 APK 若被当成
-   * 完整包安装，用户会装上一个损坏的应用。
-   */
-  private suspend fun downloadApkFromParts(variant: ArchVariant): File? {
-    return withContext(Dispatchers.IO) {
-      val partsDir = File(context.cacheDir, "update-parts")
-      val apkFile = File(context.getExternalFilesDir(null), "update.apk")
+    downloadJob = CoroutineScope(Dispatchers.IO).launch {
+      val job = currentCoroutineContext()[Job]!!
+      var downloaded: File? = null
+      var handedToInstaller = false
       try {
-        partsDir.deleteRecursively()
-        partsDir.mkdirs()
-
-        val totalParts = variant.parts.size
-        val partFiles = mutableListOf<File>()
-        // 跨分卷的累计字节与总长：进度条必须单调递增，不能每卷归零。
-        // 总长先预读（HEAD），否则边下边算分母会让进度从 100% 跳回 67%。
-        val progressState = PartProgress(probePartSizes(variant.parts))
-        variant.parts.forEachIndexed { index, partUrl ->
-          val partFile = File(partsDir, "part.$index")
-          downloadToFile(partUrl, partFile, index, totalParts, progressState)
-          partFiles += partFile
+        ReleaseAssets.Request({ !job.isActive }, DOWNLOAD_BUDGET_MS).use { request ->
+          downloaded = ReleaseAssets.downloadUpdate(
+              variant.sources, File(context.filesDir, "updates"),
+              { read, total ->
+                CoroutineScope(Dispatchers.Main).launch {
+                  if (job.isActive) {
+                    val percent = if (total > 0) ((read * 100) / total).toInt().coerceIn(0, 100) else -1
+                    updateProgress(percent, if (total > 0)
+                        context.getString(R.string.updater_progress_format,
+                            (read / (1024 * 1024)).toInt(), (total / (1024 * 1024)).toInt())
+                        else "已下载 ${read / (1024 * 1024)} MB，正在接收并校验更新包…")
+                  }
+                }
+              }, request,
+              { file -> verifyUpdateApk(file, variant.versionCode) })
         }
-
-        // 顺序拼接：Gitee 附件按文件名路由已实测可用（各分卷内容不同），
-        // 因此这里按 manifest 声明的顺序写入即可。
-        FileOutputStream(apkFile).use { out ->
-          for (part in partFiles) {
-            part.inputStream().use { it.copyTo(out, 8192) }
-          }
+        job.ensureActive()
+        if (downloaded?.setReadOnly() != true) throw IOException("无法锁定已校验的更新包")
+        withContext(Dispatchers.Main) {
+          hideProgressDialog()
+          installApk(downloaded!!)
+          handedToInstaller = true
         }
-
-        // 整包 sha256 校验（清单提供时）。Gitee 分卷下载链路比单文件多一层拼接，
-        // 校验能挡住下载损坏 / 分卷错序。
-        val expected = variant.sha256
-        if (!expected.isNullOrBlank()) {
-          val actual = sha256(apkFile)
-          if (!actual.equals(expected, ignoreCase = true)) {
-            Log.e(TAG, "CN APK 校验失败：期望 $expected，实际 $actual")
-            apkFile.delete()
-            return@withContext null
-          }
-        }
-
-        apkFile
+      } catch (e: CancellationException) {
+        throw e
       } catch (e: Exception) {
-        Log.e(TAG, context.getString(R.string.updater_download_apk_error), e)
-        apkFile.delete()
-        null
+        Log.e(TAG, context.getString(R.string.updater_download_error), e)
+        showUpdateFailure(context.getString(R.string.updater_download_error), e)
       } finally {
-        partsDir.deleteRecursively()
+        if (!handedToInstaller) downloaded?.delete()
+        withContext(NonCancellable + Dispatchers.Main) { hideProgressDialog() }
       }
     }
   }
 
-  /**
-   * 跨分卷的进度累加器。
-   *
-   * <p>分卷是 Gitee 100MB 单文件限制的产物，用户视角仍是「下载一个 APK」，
-   * 所以进度必须跨卷连续。每卷各自从 0 开始会表现为进度条反复重置。
-   *
-   * <p>总长在下载前由 [probePartSizes] 预先取得——不能边下边算分母：
-   * 那会让分母随分卷推进而变化，第 1 卷下完是 100%，第 2 卷开始又变成 67%。
-   */
-  private class PartProgress(val totalBytes: Long) {
-    var completedBytes = 0L
-    var lastPercent = -1
-
-    /** 已下载字节 / 总长（总长未知时返回 null）。 */
-    fun fraction(doneInPart: Long): Int? {
-      if (totalBytes <= 0) {
-        return null
-      }
-      return (((completedBytes + doneInPart) * 100) / totalBytes).toInt().coerceIn(0, 100)
-    }
-  }
-
-  /**
-   * 预读各分卷的 Content-Length（只读响应头，不下载正文）。
-   *
-   * <p>拿不到长度（服务端不给 Content-Length）时返回 0，调用方退化为
-   * 「不确定进度」——进度条不会倒退，只是不精确。
-   */
-  private fun probePartSizes(partUrls: List<String>): Long {
-    var sum = 0L
-    for (partUrl in partUrls) {
-      val connection = URL(partUrl).openConnection() as HttpURLConnection
-      connection.requestMethod = "HEAD"
-      connection.connectTimeout = 30000
-      connection.readTimeout = 30000
-      try {
-        if (connection.responseCode == HttpURLConnection.HTTP_OK) {
-          val length = connection.contentLengthLong
-          if (length <= 0) {
-            // 任一分卷长度未知就无法给出准确总长，整体退化为不确定进度。
-            return 0L
-          }
-          sum += length
-        }
-      } catch (e: Exception) {
-        Log.w(TAG, "预读分卷大小失败：$partUrl", e)
-      } finally {
-        connection.disconnect()
-      }
-    }
-    return sum
-  }
-
-  /** 下载单个分卷到 [dest]；[index]/[total] 用于进度文案（`分卷 i/N`）。 */
-  private suspend fun downloadToFile(
-      urlStr: String,
-      dest: File,
-      index: Int,
-      total: Int,
-      progress: PartProgress,
-  ) {
-    val url = URL(urlStr)
-    val connection = url.openConnection() as HttpURLConnection
-    connection.requestMethod = "GET"
-    connection.connectTimeout = 30000
-    connection.readTimeout = 30000
-    try {
-      val responseCode = connection.responseCode
-      if (responseCode != HttpURLConnection.HTTP_OK) {
-        throw IllegalStateException("HTTP $responseCode（分卷 ${index + 1}/$total）")
-      }
-      val label = "下载分卷 ${index + 1}/$total"
-      // 保留已显示的百分比：同一卷开始时不归零。
-      withContext(Dispatchers.Main) {
-        updateProgress(progress.lastPercent.coerceAtLeast(0), "$label…")
-      }
-
-      val buffer = ByteArray(8192)
-      var doneInPart = 0L
-      connection.inputStream.use { input ->
-        FileOutputStream(dest).use { output ->
-          while (true) {
-            val n = input.read(buffer)
-            if (n <= 0) break
-            output.write(buffer, 0, n)
-            doneInPart += n
-            val percent = progress.fraction(doneInPart) ?: continue
-            if (percent != progress.lastPercent) {
-              progress.lastPercent = percent
-              val doneMB = ((progress.completedBytes + doneInPart) / (1024 * 1024)).toInt()
-              val totalMB = (progress.totalBytes / (1024 * 1024)).toInt()
-              withContext(Dispatchers.Main) {
-                updateProgress(
-                    percent,
-                    context.getString(R.string.updater_progress_format, doneMB, totalMB) +
-                        "（$label）",
-                )
-              }
-            }
-          }
-        }
-      }
-      progress.completedBytes += doneInPart
-    } finally {
-      connection.disconnect()
-    }
-  }
-
-  /** 计算文件的 SHA-256（小写十六进制）。 */
-  private fun sha256(file: File): String {
-    val digest = java.security.MessageDigest.getInstance("SHA-256")
-    file.inputStream().use { input ->
-      val buf = ByteArray(8192)
-      while (true) {
-        val n = input.read(buf)
-        if (n <= 0) break
-        digest.update(buf, 0, n)
-      }
-    }
-    return digest.digest().joinToString("") { "%02x".format(it) }
-  }
-
-  private suspend fun downloadApk(apkUrl: String): File? {
-    return withContext(Dispatchers.IO) {
-      try {
-        val url = URL(apkUrl)
-        val connection = url.openConnection() as HttpURLConnection
-        connection.requestMethod = "GET"
-        connection.connectTimeout = 30000
-        connection.readTimeout = 30000
-
-        val responseCode = connection.responseCode
-        if (responseCode != HttpURLConnection.HTTP_OK) {
-          Log.e(TAG, context.getString(R.string.updater_http_error, responseCode))
-          return@withContext null
-        }
-
-        val contentLength = connection.contentLengthLong
-        val inputStream = connection.inputStream
-
-        // Create temp file
-        val apkFile = File(context.getExternalFilesDir(null), "update.apk")
-        val outputStream = FileOutputStream(apkFile)
-
-        val buffer = ByteArray(8192)
-        var totalBytes = 0L
-        var bytesRead: Int
-        // 只在百分比真正变化时才切主线程：141MB 按 8KB 分块约 1.8 万次，
-        // 每块都 post 一次主线程任务会让进度条本身卡顿。
-        var lastPercent = -1
-
-        while (inputStream.read(buffer).also { bytesRead = it } != -1) {
-          outputStream.write(buffer, 0, bytesRead)
-          totalBytes += bytesRead
-
-          if (contentLength > 0) {
-            // 必须用 Long 运算：totalBytes * 100 在 141MB 的包上约 148 亿，
-            // 远超 Int 上限（21.4 亿）。用 Int 会回绕成负数，进度条被夹回 0，
-            // 整个下载过程中反复「归零」——用户看到的就是进度条无限重置。
-            val progress = ((totalBytes * 100) / contentLength).toInt().coerceIn(0, 100)
-            if (progress != lastPercent) {
-              lastPercent = progress
-              val progressMB = (totalBytes / (1024 * 1024)).toInt()
-              val totalMB = (contentLength / (1024 * 1024)).toInt()
-
-              withContext(Dispatchers.Main) {
-                updateProgress(
-                    progress,
-                    context.getString(R.string.updater_progress_format, progressMB, totalMB),
-                )
-              }
-            }
-          }
-        }
-
-        inputStream.close()
-        outputStream.close()
-
-        apkFile
-      } catch (e: Exception) {
-        Log.e(TAG, context.getString(R.string.updater_download_apk_error), e)
-        null
-      }
-    }
+  @Suppress("DEPRECATION")
+  private fun verifyUpdateApk(apk: File, expectedVersion: Int) {
+    val manager = context.packageManager
+    val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES
+        else PackageManager.GET_SIGNATURES
+    val installed = manager.getPackageInfo(context.packageName, flags)
+    val signers = if (Build.VERSION.SDK_INT >= 28) installed.signingInfo?.apkContentsSigners
+        else installed.signatures
+    UpdateApkVerifier.verify(apk, Build.VERSION.SDK_INT, signers?.map { it.toByteArray() } ?: emptyList())
+    val archive = manager.getPackageArchiveInfo(apk.absolutePath, 0)
+        ?: throw IOException("无法读取已验签更新包的元数据")
+    val installedVersion = if (Build.VERSION.SDK_INT >= 28) installed.longVersionCode
+        else installed.versionCode.toLong()
+    val archiveVersion = if (Build.VERSION.SDK_INT >= 28) archive.longVersionCode
+        else archive.versionCode.toLong()
+    UpdateApkVerifier.checkMetadata(context.packageName, installedVersion,
+        archive.packageName, archiveVersion, expectedVersion.toLong())
   }
 
   private fun installApk(apkFile: File) {
@@ -1280,7 +895,7 @@ class TomIDEUpdater(private val context: Context) {
 
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
         val apkUri =
-            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", apkFile)
+            FileProvider.getUriForFile(context, "${context.packageName}.providers.fileprovider", apkFile)
         intent.setDataAndType(apkUri, "application/vnd.android.package-archive")
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
       } else {
@@ -1290,7 +905,7 @@ class TomIDEUpdater(private val context: Context) {
       intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
       context.startActivity(intent)
     } catch (e: Exception) {
-      Log.e(TAG, context.getString(R.string.updater_install_error), e)
+      throw IOException(context.getString(R.string.updater_install_error), e)
     }
   }
 
@@ -1358,7 +973,8 @@ class TomIDEUpdater(private val context: Context) {
   }
 
   private fun updateProgress(progress: Int, text: String) {
-    progressIndicator?.progress = progress
+    progressIndicator?.isIndeterminate = progress < 0
+    if (progress >= 0) progressIndicator?.progress = progress
     progressText?.text = text
   }
 

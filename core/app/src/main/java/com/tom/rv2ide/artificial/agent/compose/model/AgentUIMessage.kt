@@ -152,6 +152,8 @@ data class AgentUIMessage(
      * 「自动策略折叠的」，于是手动折叠会被自动逻辑重新展开。
      */
     val groupPinned: Boolean? = null,
+    /** TRACE 压缩卡的生命周期；普通过程提示为 null。 */
+    val compaction: com.tom.rv2ide.ai.agent.context.CompactionStatus? = null,
 )
 
 /** 消息角色。取值与 Aharou 的 `MessageRole` 一致。 */

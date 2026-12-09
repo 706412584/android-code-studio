@@ -31,7 +31,9 @@ import com.tom.rv2ide.ai.protocol.ModelMessage;
 import com.tom.rv2ide.ai.protocol.ModelRequestOptions;
 import com.tom.rv2ide.ai.protocol.ModelStreamCallback;
 import com.tom.rv2ide.ai.protocol.SystemModelMessage;
+import com.tom.rv2ide.ai.agent.context.CompactionStatus;
 import com.tom.rv2ide.ai.agent.context.RunContextManager;
+import com.tom.rv2ide.ai.agent.context.TokenEstimator;
 import com.tom.rv2ide.ai.agent.conversation.ConversationCompaction;
 import com.tom.rv2ide.ai.tool.api.ToolCallTextParser;
 import com.tom.rv2ide.ai.protocol.ToolModelMessage;
@@ -549,7 +551,8 @@ public final class AgentSession {
           && midRunCompactCount < MAX_MID_RUN_COMPACTS_PER_RUN
           && messages.size() - messageCountAtLastCompact >= MIN_MESSAGES_BETWEEN_MID_RUN_COMPACTS
           && contextManager.exceedsCompactTrigger(messages)) {
-        int compactedHistoryEnd = tryCompactMidRun(messages, historyEnd, listener, midRunCompactor);
+        int compactedHistoryEnd = tryCompactMidRun(
+            messages, historyEnd, listener, midRunCompactor, cancellationToken);
         if (compactedHistoryEnd > 0) {
           historyEnd = compactedHistoryEnd;
         }
@@ -557,6 +560,10 @@ public final class AgentSession {
         // 下一轮会立即重试，形成「每轮一次失败摘要」的失控请求流。
         midRunCompactCount++;
         messageCountAtLastCompact = messages.size();
+      }
+
+      if (isCancelled(cancellationToken)) {
+        return finish(listener, AgentEvent.failed("已取消"), lastOutput, toolCallCount, turnIndex);
       }
 
       // 每次请求前裁剪：预算在轮次之间会因新增消息而变得不足。
@@ -814,7 +821,8 @@ public final class AgentSession {
       List<ModelMessage> messages,
       int historyEnd,
       AgentEvent.Listener listener,
-      MidRunCompactor compactor) {
+      MidRunCompactor compactor,
+      ModelCancellationToken cancellationToken) {
     int keepTail = ConversationCompaction.MIN_KEEP_MESSAGES;
     int segmentEnd = historyEnd - keepTail; // 摘要段在 history 内的结束下标（不含）
     // 保留段不得以 tool_result 开头：其对应的 assistant（含 tool_calls）若在摘要段内，
@@ -826,23 +834,36 @@ public final class AgentSession {
       return -1;
     }
     List<ModelMessage> segment = new ArrayList<>(messages.subList(1, segmentEnd));
-    String summary;
-    try {
-      summary = compactor.summarize(segment);
-    } catch (Exception e) {
-      // 摘要失败不阻断：走原有 fit 裁剪（运行绝不因压缩而中断）。
-      return -1;
+    // 不计系统提示词，与持久化压缩的消息用量保持同一口径。
+    CompactionStatus status = CompactionStatus.started(CompactionStatus.Trigger.MID_RUN,
+        TokenEstimator.estimate(messages.subList(1, messages.size())), segment.size());
+    emit(listener, AgentEvent.compaction(status));
+    String summary = null;
+    if (!isCancelled(cancellationToken)) {
+      try {
+        summary = compactor.summarize(segment);
+      } catch (Exception e) {
+        // 摘要失败仍走原有 fit 裁剪，但必须收掉进行中状态。
+      }
     }
-    if (summary == null || summary.trim().isEmpty()) {
-      return -1;
+    synchronized (cancellationToken == null ? messages : cancellationToken) {
+      if (isCancelled(cancellationToken)) {
+        emit(listener, AgentEvent.compaction(status.cancelled()));
+        return -1;
+      }
+      if (summary == null || summary.trim().isEmpty()) {
+        emit(listener, AgentEvent.compaction(status.failed("未能生成摘要，将按原有策略裁剪历史。")));
+        return -1;
+      }
+      List<ModelMessage> compacted = new ArrayList<>(messages.size() - segment.size() + 1);
+      compacted.add(messages.get(0)); // 系统提示词
+      compacted.add(new UserModelMessage("[早期历史摘要]\n" + summary.trim()));
+      compacted.addAll(messages.subList(segmentEnd, messages.size())); // 最近历史 + 请求 + 轮次
+      messages.clear();
+      messages.addAll(compacted);
+      emit(listener, AgentEvent.compaction(status.succeeded(
+          TokenEstimator.estimate(messages.subList(1, messages.size())))));
     }
-    List<ModelMessage> compacted = new ArrayList<>(messages.size() - segment.size() + 1);
-    compacted.add(messages.get(0)); // 系统提示词
-    compacted.add(new UserModelMessage("[早期历史摘要]\n" + summary.trim()));
-    compacted.addAll(messages.subList(segmentEnd, messages.size())); // 最近历史 + 请求 + 轮次
-    messages.clear();
-    messages.addAll(compacted);
-    emit(listener, AgentEvent.progress("已自动压缩 " + segment.size() + " 条早期历史"));
     return 2 + (historyEnd - segmentEnd);
   }
 

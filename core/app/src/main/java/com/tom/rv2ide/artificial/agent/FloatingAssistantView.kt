@@ -449,47 +449,10 @@ class FloatingAssistantView(
   private fun uiState(conversationId: String): SessionUiState =
       sessionUi.getOrPut(conversationId) { SessionUiState() }
 
-  /**
-   * 本视图的事件接收器。
-   *
-   * <p>订阅关系是**按会话**建立的（见 [subscribeToConversation]），因此收到的事件一定
-   * 属于订阅时那个会话；过滤交给 [handleEvent] 里已有的 `displayedConversationId` 守卫。
-   *
-   * <p><b>这是本视图唯一的投递路径</b>：发起运行时不再传 listener（否则同一事件会被
-   * 投递两遍，每个增量渲染两次）。好处是「谁在跑」与「谁在看」解耦——任何入口打开
-   * 同一会话都能实时收到，而不只是发起那一次运行的那个视图。
-   *
-   * <p>回调来自 agent 循环线程，绝不在其中碰控件——只投递。
-   */
-  private val broadcastListener =
-      com.tom.rv2ide.ai.agent.AgentEvent.Listener { event ->
-        // 事件里不带会话 id，因此按「订阅时记下的会话」路由。会话在运行中途被切换时，
-        // displayedConversationId 已变，handleEvent 的守卫会丢弃不属于当前显示的增量。
-        val id = subscribedConversationId
-        if (id == null) {
-          return@Listener
-        }
-        // 回放进行中：先攒起来。直接渲染会与稍后的回放重复（同一段历史出现两遍），
-        // 因为回放是整表重画、而此刻列表里还是上一个会话的内容。
-        synchronized(pendingLock) {
-          if (replayingConversationId == id) {
-            pendingLiveEvents.add(event)
-            return@Listener
-          }
-        }
-        handleEvent(id, event)
-      }
+  /** 唯一事件投递路径；每次订阅创建捕获会话 id 的实例，退订时使用同一实例。 */
+  private var broadcastListener: com.tom.rv2ide.ai.agent.AgentEvent.Listener? = null
 
-  /**
-   * 当前订阅的会话 id。
-   *
-   * <p>事件本身不带会话维度（[com.tom.rv2ide.ai.agent.AgentEvent] 是纯事件），
-   * 因此「这条事件属于哪个会话」只能由订阅时的绑定关系决定。切换显示会话时
-   * 必须先退订旧的再订阅新的，否则旧会话的增量会按新 id 渲染。
-   *
-   * <p>`@Volatile`：在 IO 线程（[loadAndSubscribe] 里订阅时）写，在事件线程
-   * （[broadcastListener] 里）读。不加会出现事件线程读到旧值、把增量渲染进错误会话。
-   */
+  /** 当前订阅的会话；只用于订阅管理，事件归属由回调捕获的 id 决定。 */
   @Volatile private var subscribedConversationId: String? = null
 
   /**
@@ -1318,7 +1281,11 @@ class FloatingAssistantView(
       lastOpenedConversationId = id
       lifecycleScope.launch(Dispatchers.IO) {
         subscribeToConversation(id)
-        withContext(Dispatchers.Main) { syncRunningUiForDisplayed() }
+        withContext(Dispatchers.Main) {
+          if (disposed || displayedConversationId != id) return@withContext
+          restoreCompactionState(id, orchestrator.currentRunSnapshot(id).compaction)
+          syncRunningUiForDisplayed()
+        }
       }
       return
     }
@@ -1404,20 +1371,34 @@ class FloatingAssistantView(
    *
    * <p>先退订上一个会话：事件本身不带会话维度，同时订阅两个会让增量按错误的会话渲染。
    */
+  @Synchronized
   private fun subscribeToConversation(
       conversationId: String,
   ): List<com.tom.rv2ide.ai.protocol.ModelMessage> {
-    if (subscribedConversationId != null && subscribedConversationId != conversationId) {
-      orchestrator.unsubscribe(subscribedConversationId, broadcastListener)
+    if (disposed) return emptyList()
+    if (subscribedConversationId != conversationId) {
+      unsubscribeFromConversation()
     }
+    val listener = broadcastListener ?: com.tom.rv2ide.ai.agent.AgentEvent.Listener { event ->
+      // 退订不会撤回已在途的广播，必须捕获原会话，不能读取随后变化的订阅 id。
+      synchronized(pendingLock) {
+        if (replayingConversationId == conversationId) {
+          pendingLiveEvents.add(event)
+          return@Listener
+        }
+      }
+      handleEvent(conversationId, event)
+    }.also { broadcastListener = it }
     subscribedConversationId = conversationId
-    return orchestrator.subscribeWithHistory(conversationId, broadcastListener)
+    return orchestrator.subscribeWithHistory(conversationId, listener)
   }
 
   /** 退订当前会话（视图销毁时调用，避免 orchestrator 的订阅表泄漏视图）。 */
+  @Synchronized
   private fun unsubscribeFromConversation() {
     val id = subscribedConversationId ?: return
     orchestrator.unsubscribe(id, broadcastListener)
+    broadcastListener = null
     subscribedConversationId = null
   }
 
@@ -1941,11 +1922,11 @@ class FloatingAssistantView(
           }
       withContext(Dispatchers.Main) {
         if (disposed || displayedConversationId != displayed) return@withContext
-        if (result == null) {
-          appendTrace(context.getString(string.ai_assistant_compact_failed))
-          return@withContext
+        when (result) {
+          null -> appendTrace(context.getString(string.ai_assistant_compact_failed))
+          false -> appendTrace(context.getString(string.ai_assistant_compact_busy))
+          true -> Unit // 结果由统一压缩事件原地更新，不再追加重复提示。
         }
-        appendTrace(context.getString(string.ai_assistant_compact_done, result))
       }
     }
   }
@@ -2753,14 +2734,11 @@ class FloatingAssistantView(
           )
         }
       }
-      com.tom.rv2ide.ai.agent.AgentEvent.Type.CONTEXT_COMPACTED -> {
-        // 压缩是有损的，必须让用户看到——否则会困惑于模型为何遗忘先前的要求。
-        if (displayedConversationId != conversationId) {
-          return
-        }
+      com.tom.rv2ide.ai.agent.AgentEvent.Type.CONTEXT_COMPACTION -> {
+        val status = event.compaction ?: return
         lifecycleScope.launch(Dispatchers.Main) {
-          if (displayedConversationId != conversationId) return@launch
-          appendTrace(event.message)
+          restoreCompactionState(conversationId, status)
+          if (!disposed && displayedConversationId == conversationId) scrollToBottom()
         }
       }
       com.tom.rv2ide.ai.agent.AgentEvent.Type.PROGRESS -> {
@@ -4529,14 +4507,24 @@ class FloatingAssistantView(
     scrollToBottom(force = true)
   }
 
+  private fun restoreCompactionState(
+      conversationId: String,
+      snapshot: com.tom.rv2ide.ai.agent.context.CompactionStatus?,
+  ) {
+    val ui = uiState(conversationId)
+    val previous = ui.compaction
+    val status = snapshot ?: previous ?: return
+    if (previous?.id != status.id || previous.isRunning || !status.isRunning) {
+      ui.compaction = status
+    }
+    if (disposed || displayedConversationId != conversationId) return
+    ui.compaction?.let { adapter.upsertCompaction(it) }
+    updateEmptyState()
+  }
+
   /**
-   * 用 orchestrator 的实时态快照接回渲染（见 [AgentOrchestrator.currentRunSnapshot]）。
-   *
-   * <p>只补**本轮未落盘**的部分：流式正文气泡 + 状态条动作文案。
-   * 拿不到快照（没有运行 / 已落盘）时是空操作。
-   *
-   * <p>关键是把 [SessionUiState.streamingMessageId] 一并接上——后续 TEXT_DELTA
-   * 到达时靠它判断「追加到哪个气泡」，不设就会另起一段、正文被劈成两条。
+   * 用 orchestrator 的快照恢复未落盘的流式内容、在途工具与压缩状态。
+   * 同时接回消息 id，确保后续增量继续更新原条目。
    */
   private fun restoreLiveRunState() {
     val conversationId = displayedConversationId ?: return
@@ -4547,6 +4535,7 @@ class FloatingAssistantView(
           return
         }
     val ui = uiState(conversationId)
+    restoreCompactionState(conversationId, snapshot.compaction)
     if (snapshot.reasoning.isNotEmpty()) {
       // 推理块同样只在 TURN_FINISHED 落盘：推理流式期间切全屏，思考内容会消失。
       // streaming = true：这一块确实还在生成（本轮未结束），与回放历史时的

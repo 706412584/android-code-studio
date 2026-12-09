@@ -56,8 +56,10 @@ final class SmallSurfacesTest {
     assertSame(AgentEvent.Type.REASONING_DELTA, AgentEvent.reasoningDelta("y").getType());
     assertSame(AgentEvent.Type.COMPLETED, AgentEvent.completed("done").getType());
 
-    AgentEvent compacted = AgentEvent.contextCompacted(3, 1200);
-    assertSame(AgentEvent.Type.CONTEXT_COMPACTED, compacted.getType());
+    AgentEvent compacted = AgentEvent.compaction(
+        com.tom.rv2ide.ai.agent.context.CompactionStatus.started(
+            com.tom.rv2ide.ai.agent.context.CompactionStatus.Trigger.AUTO, 4800, 3).succeeded(1200));
+    assertSame(AgentEvent.Type.CONTEXT_COMPACTION, compacted.getType());
     assertTrue(compacted.getMessage().contains("3"), "压缩事件应说明条数：" + compacted.getMessage());
 
     ToolCall call = new ToolCall("c1", "file_read", "{}");

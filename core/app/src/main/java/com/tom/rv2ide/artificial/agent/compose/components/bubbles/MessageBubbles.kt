@@ -43,6 +43,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.foundation.text.selection.TextSelectionColors
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -813,7 +814,9 @@ private fun BackgroundNotificationBar(message: AgentUIMessage) {
 private fun TraceNoticeRow(message: AgentUIMessage) {
     var expanded by remember(message.id) { mutableStateOf(false) }
     val content = message.content
-    val isWarning = content.trimStart().startsWith("⚠️")
+    val compaction = message.compaction
+    val isWarning = compaction?.phase == com.tom.rv2ide.ai.agent.context.CompactionStatus.Phase.FAILED ||
+        content.trimStart().startsWith("⚠️")
     Column(modifier = Modifier.fillMaxWidth().padding(vertical = Spacing.xs)) {
         ChatHairline()
         Row(
@@ -826,16 +829,23 @@ private fun TraceNoticeRow(message: AgentUIMessage) {
                 .padding(horizontal = Spacing.sm, vertical = Spacing.sm),
             verticalAlignment = Alignment.Top,
         ) {
-            Box(
-                modifier = Modifier
-                    .padding(top = 5.dp)
-                    .size(6.dp)
-                    .clip(CircleShape)
-                    .background(
-                        if (isWarning) MaterialTheme.colorScheme.error
-                        else MaterialTheme.colorScheme.primary
-                    )
-            )
+            if (compaction?.isRunning == true) {
+                CircularProgressIndicator(
+                    modifier = Modifier.padding(top = 2.dp).size(12.dp),
+                    strokeWidth = 1.5.dp,
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .padding(top = 5.dp)
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (isWarning) MaterialTheme.colorScheme.error
+                            else MaterialTheme.colorScheme.primary
+                        )
+                )
+            }
             Spacer(Modifier.width(Spacing.sm))
             Text(
                 text = content,

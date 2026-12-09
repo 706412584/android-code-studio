@@ -20,9 +20,12 @@ package com.tom.rv2ide.artificial.agent;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 import com.tom.rv2ide.ai.agent.AgentEvent;
+import com.tom.rv2ide.ai.agent.context.CompactionStatus;
 import com.tom.rv2ide.ai.agent.conversation.AssistantMessageEntry;
 import com.tom.rv2ide.ai.agent.conversation.ConversationEntry;
 import com.tom.rv2ide.ai.agent.conversation.ConversationHistory;
@@ -36,6 +39,7 @@ import com.tom.rv2ide.ai.agent.conversation.UserMessageEntry;
 import com.tom.rv2ide.ai.protocol.ReferenceMeta;
 import com.tom.rv2ide.ai.tool.api.ToolCall;
 import com.tom.rv2ide.ai.tool.api.ToolResult;
+import java.io.File;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -250,6 +254,25 @@ public class ConversationPersistingListenerTest {
     assertEquals("结束后应从在途表移除", 0, l.snapshot().pendingToolCalls.size());
   }
 
+  @Test
+  public void compactionSnapshotTracksLifecycleWithoutWritingChatEntries() throws IOException {
+    String id = newConversation();
+    int initialCount = entries(id).size();
+    List<AgentEvent> events = new ArrayList<>();
+    ConversationPersistingListener listener = new ConversationPersistingListener(
+        id, "", events::add, null, store(), new Object());
+    CompactionStatus running = CompactionStatus.started(CompactionStatus.Trigger.MANUAL, 48_600, 8);
+    listener.onEvent(AgentEvent.compaction(running));
+    assertSame(running, listener.snapshot().compaction);
+    CompactionStatus succeeded = running.succeeded(12_300);
+    listener.onEvent(AgentEvent.compaction(succeeded));
+    assertEquals("状态卡不应伪造用户或助手消息", initialCount, entries(id).size());
+    listener.onEvent(AgentEvent.turnFinished("", Collections.emptyList()));
+    assertSame(succeeded, listener.snapshot().compaction);
+    assertEquals(3, events.size());
+    assertEquals("普通轮次仍按原有逻辑落盘", initialCount + 1, entries(id).size());
+  }
+
   // ── 运行中注入 / 跨会话消息 ───────────────────────────────────────────
 
   /**
@@ -349,6 +372,57 @@ public class ConversationPersistingListenerTest {
                 e ->
                     e instanceof AssistantMessageEntry
                         && "子代理的结论".equals(((AssistantMessageEntry) e).getContent())));
+  }
+
+  @Test
+  public void completedCompactionSurvivesRunReleaseWithoutSubscribers() throws Exception {
+    AgentOrchestrator orchestrator = new AgentOrchestrator(
+        new android.content.ContextWrapper(null) {
+          @Override public android.content.Context getApplicationContext() { return this; }
+          @Override public File getFilesDir() { return tmp.getRoot(); }
+          @Override public android.content.SharedPreferences getSharedPreferences(String name, int mode) {
+            return null; // 本测试不读取偏好、不启动模型或工具。
+          }
+        }, null, store());
+    String id = newConversation();
+    String otherId = newConversation();
+    java.lang.reflect.Method broadcast = AgentOrchestrator.class.getDeclaredMethod(
+        "broadcastExcept", String.class, AgentEvent.class, AgentEvent.Listener.class);
+    broadcast.setAccessible(true);
+    java.lang.reflect.Field activeField = AgentOrchestrator.class.getDeclaredField("activeListeners");
+    activeField.setAccessible(true);
+    @SuppressWarnings("unchecked")
+    java.util.Map<String, ConversationPersistingListener> active =
+        (java.util.Map<String, ConversationPersistingListener>) activeField.get(orchestrator);
+    ConversationPersistingListener listener = new ConversationPersistingListener(
+        id, "", event -> {
+          try {
+            broadcast.invoke(orchestrator, id, event, null);
+          } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+          }
+        }, null, store(), new Object());
+    active.put(id, listener);
+    CompactionStatus first = CompactionStatus.started(CompactionStatus.Trigger.MANUAL, 48_600, 8);
+    listener.onEvent(AgentEvent.compaction(first));
+    assertSame(first, orchestrator.currentRunSnapshot(id).compaction);
+    CompactionStatus done = first.succeeded(12_300);
+    listener.onEvent(AgentEvent.compaction(done));
+    active.remove(id); // 与运行槽收尾一致，移除实时监听器；此时没有任何视图订阅。
+    assertSame(done, orchestrator.currentRunSnapshot(id).compaction);
+    assertNull(orchestrator.currentRunSnapshot(otherId).compaction);
+
+    ConversationPersistingListener next = listener(id, "");
+    active.put(id, next);
+    assertSame(done, orchestrator.currentRunSnapshot(id).compaction);
+    CompactionStatus second = CompactionStatus.started(CompactionStatus.Trigger.AUTO, 60_000, 10);
+    next.onEvent(AgentEvent.compaction(second));
+    assertSame(second, orchestrator.currentRunSnapshot(id).compaction);
+    active.remove(id);
+    broadcast.invoke(orchestrator, id, AgentEvent.compaction(second.cancelled()), null);
+    assertEquals(CompactionStatus.Phase.CANCELLED, orchestrator.currentRunSnapshot(id).compaction.getPhase());
+    orchestrator.deleteConversation(id);
+    assertNull(orchestrator.currentRunSnapshot(id).compaction);
   }
 
   /** 造一条带调用 id 的 PROGRESS 事件。 */

@@ -111,14 +111,6 @@ class ReportedBuildVariantPort : BuildVariantPort {
   ): BuildVariantPort.Result =
       switchToInternal(modulePath, variantName, timeoutMs, cancel, null, emptyArray())
 
-  /**
-   * 带执行上下文的重载：控制入口（switchToControlled）传入审计用的
-   * [context] 与已获批准的 [tasks]，在触发同步前落一条构建审计记录。
-   *
-   * <p>注：ab8ef039 引入了本重载的调用方但漏写实现（提交说明自述「尚待
-   * 重新编译」），dev 因此编译不过——本方法是补齐的缺口，语义按该提交
-   * 的意图还原：有 context 就记审计，无 context（老 switchTo 路径）跳过。
-   */
   private fun switchToInternal(
       modulePath: String,
       variantName: String,
@@ -126,19 +118,6 @@ class ReportedBuildVariantPort : BuildVariantPort {
       cancel: ToolContext.CancellationSignal?,
       context: ToolContext?,
       tasks: Array<String>,
-  ): BuildVariantPort.Result {
-    if (context != null && tasks.isNotEmpty()) {
-      // 与 GradleBuildTool.beforeBuildDispatch 同格式的变体同步审计。
-      com.tom.rv2ide.artificial.agent.tool.GradleBuildTool.beforeBuildDispatch(context, tasks)
-    }
-    return switchToInternal(modulePath, variantName, timeoutMs, cancel)
-  }
-
-  private fun switchToInternal(
-      modulePath: String,
-      variantName: String,
-      timeoutMs: Long,
-      cancel: ToolContext.CancellationSignal?,
   ): BuildVariantPort.Result {
     // 1) 工作区
     val workspace = workspaceOrNull() ?: return BuildVariantPort.Result.failed(unavailableReason())
@@ -211,6 +190,9 @@ class ReportedBuildVariantPort : BuildVariantPort {
     // 8) 触发同步（主线程；与用户手动 Apply 同路径）
     val started =
         onMain(MAIN_THREAD_TIMEOUT_MS) {
+          context?.let {
+            com.tom.rv2ide.artificial.agent.tool.GradleBuildTool.beforeBuildDispatch(it, tasks)
+          }
           activity.initializeProject(selections)
           true
         }

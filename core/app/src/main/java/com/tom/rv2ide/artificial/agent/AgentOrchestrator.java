@@ -26,6 +26,7 @@ import com.tom.rv2ide.ai.agent.AgentRunResult;
 import com.tom.rv2ide.ai.agent.AgentSession;
 import com.tom.rv2ide.ai.agent.RefusalDetector;
 import com.tom.rv2ide.ai.agent.RefusalRecovery;
+import com.tom.rv2ide.ai.agent.context.CompactionStatus;
 import com.tom.rv2ide.ai.agent.context.ContextCompactor;
 import com.tom.rv2ide.ai.agent.context.RunContextManager;
 import com.tom.rv2ide.ai.agent.context.TokenEstimator;
@@ -728,17 +729,22 @@ public final class AgentOrchestrator {
     if (conversationId == null || conversationId.isEmpty()) {
       return RunSnapshot.EMPTY;
     }
-    ConversationPersistingListener listener = activeListeners.get(conversationId);
-    if (listener == null) {
-      return RunSnapshot.EMPTY;
+    synchronized (deliveryLock) {
+      ConversationPersistingListener listener = activeListeners.get(conversationId);
+      RunSnapshot snapshot = listener == null ? RunSnapshot.EMPTY : listener.snapshot();
+      if (snapshot.compaction != null) {
+        return snapshot;
+      }
+      CompactionStatus compaction = completedCompactions.get(conversationId);
+      return compaction == null ? snapshot : new RunSnapshot(
+          snapshot.text, snapshot.reasoning, snapshot.lastAction, snapshot.pendingToolCalls, compaction);
     }
-    return listener.snapshot();
   }
 
   /** 见 {@link #currentRunSnapshot}。 */
   public static final class RunSnapshot {
     static final RunSnapshot EMPTY =
-        new RunSnapshot("", "", "", java.util.Collections.emptyList());
+        new RunSnapshot("", "", "", java.util.Collections.emptyList(), null);
 
     /** 本轮已产生的正文（未落盘部分）；空串表示没有。 */
     public final String text;
@@ -760,11 +766,16 @@ public final class AgentOrchestrator {
      */
     public final java.util.List<com.tom.rv2ide.ai.tool.api.ToolCall> pendingToolCalls;
 
+    /** 最近一次压缩状态；终态在运行结束后仍按会话保留于内存，便于重新订阅时补回。 */
+    public final CompactionStatus compaction;
+
     RunSnapshot(
         String text,
         String reasoning,
         String lastAction,
-        java.util.List<com.tom.rv2ide.ai.tool.api.ToolCall> pendingToolCalls) {
+        java.util.List<com.tom.rv2ide.ai.tool.api.ToolCall> pendingToolCalls,
+        CompactionStatus compaction) {
+      this.compaction = compaction;
       this.text = text == null ? "" : text;
       this.reasoning = reasoning == null ? "" : reasoning;
       this.lastAction = lastAction == null ? "" : lastAction;
@@ -782,6 +793,10 @@ public final class AgentOrchestrator {
    * （上一轮已清空，下一轮还没建）。运行结束时移除，因此空表 = 没有可查的运行。
    */
   private final java.util.Map<String, ConversationPersistingListener> activeListeners =
+      new java.util.concurrent.ConcurrentHashMap<>();
+
+  /** 每个会话只保留最近压缩终态；运行槽释放后仍可恢复，不持有流式缓冲或视图。 */
+  private final java.util.Map<String, CompactionStatus> completedCompactions =
       new java.util.concurrent.ConcurrentHashMap<>();
 
   private final java.util.Map<String, RunConfiguration> activeConfigurations =
@@ -1298,6 +1313,10 @@ public final class AgentOrchestrator {
    */
   private void broadcastExcept(
       String conversationId, AgentEvent event, AgentEvent.Listener except) {
+    CompactionStatus compaction = event.getCompaction();
+    if (compaction != null && !compaction.isRunning()) {
+      completedCompactions.put(conversationId, compaction);
+    }
     java.util.List<AgentEvent.Listener> subs = conversationListeners.get(conversationId);
     if (subs == null) {
       return;
@@ -1711,6 +1730,7 @@ public final class AgentOrchestrator {
   public void deleteConversation(String conversationId) throws IOException {
     String cwd = cwdOf(conversationId);
     conversationStore.delete(conversationId);
+    completedCompactions.remove(conversationId);
     // 待办随会话一起删：它的存储是按会话分的（见 todoStoreFor），
     // 留着会在内存 Map 与磁盘上各积一份永远不会被读到的数据。
     discardTodos(conversationId);
@@ -2902,26 +2922,24 @@ public final class AgentOrchestrator {
           references,
           userAuthored, configuration);
     } finally {
-      // 保活释放必须无条件执行：嵌套 try/finally 保证下面的收尾（广播、取队列）
-      // 即使抛异常也不会跳过它——否则计数永远停在 1，前台服务与 wakelock 会
-      // 一直挂着（用户看到一条停不掉的通知）。
-      try {
-        synchronized (activeCancellations) {
-          synchronized (runCancellation) {
-            activeCancellations.remove(conversationId, runCancellation);
-            activeConfigurations.remove(conversationId);
-          }
-          // 与登记/冲突入队互斥，避免收尾漏掉刚入队的请求或清掉下一轮的实时态。
-          activeListeners.remove(conversationId);
-          // 先广播终点、再启动队列，确保各入口看到「结束 → 新的开始」。
-          broadcastExcept(conversationId, AgentEvent.runFinished(), null);
-          // 前置校验失败也须消费队列，不能只放在 executeRun 的 finally 中。
-          drainQueued(conversationId);
+      finishRegisteredRun(conversationId, runCancellation);
+    }
+  }
+
+  /** 普通运行与手动压缩共用收尾；释放运行槽后才允许队列继续。 */
+  private void finishRegisteredRun(String conversationId, ModelCancellationToken runCancellation) {
+    try {
+      synchronized (activeCancellations) {
+        synchronized (runCancellation) {
+          activeCancellations.remove(conversationId, runCancellation);
+          activeConfigurations.remove(conversationId);
         }
-      } finally {
-        // 排队线程的保活申请由延迟停止窗口衔接，避免服务反复启停。
-        AgentKeepAlive.release();
+        activeListeners.remove(conversationId);
+        broadcastExcept(conversationId, AgentEvent.runFinished(), null);
+        drainQueued(conversationId);
       }
+    } finally {
+      AgentKeepAlive.release();
     }
   }
 
@@ -3228,7 +3246,7 @@ public final class AgentOrchestrator {
             .cancellation(runToken::isCancelled)
             .build();
 
-    List<ModelMessage> history =
+    List<ModelMessage> loadedHistory =
         entries.isEmpty() ? new ArrayList<>() : ConversationHistory.fold(entries);
 
     // 落盘与 UI 渲染共用同一事件流：先持久化（不受 UI 影响），再转发给调用方。
@@ -3324,7 +3342,8 @@ public final class AgentOrchestrator {
 
     // 入口处先做一次压缩：把"每次运行都要丢弃同一段早期历史"变成"只摘要一次并落盘"。
     // 这一步在循环之外，因为压缩结果需要持久化，而循环不接触存储。
-    maybeCompact(persistingListener, entries, history, config, overhead);
+    final List<ModelMessage> history = maybeCompact(
+        conversationId, persistingListener, entries, loadedHistory, config, overhead, runToken);
 
     toolContext.getExecutionScope().startRun();
     try {
@@ -3373,7 +3392,7 @@ public final class AgentOrchestrator {
                       // mid-run 段是内存裁剪后的视图，与条目序号已无稳定对应，
                       // 落 CompactionEntry 反而会破坏 fold。
                       midRunCompactEnabled()
-                          ? segment -> ContextCompactor.compact(segment, buildSummarizer(runConfig))
+                          ? segment -> ContextCompactor.compact(segment, buildSummarizer(runConfig, runToken))
                           : null,
                       initialMessagePending.getAndSet(false));
                 } finally {
@@ -3468,99 +3487,49 @@ public final class AgentOrchestrator {
    * 只是传入的预算不同。不另写一套：两条路径产出的压缩条目格式必须一致，否则
    * {@link ConversationHistory#fold} 会解不出来。
    *
-   * @return 面向用户的简短结果描述（压掉多少条 / 摘要多少 token）；无可压缩内容或失败时
-   *     返回 null，由调用方给出提示。**不抛异常**——压缩是优化，不该让界面崩。
+   * @return false 表示会话无效或已被其他运行占用；已接受的压缩通过事件报告结果。
    */
-  public String compactConversation(String conversationId) {
-    if (conversationId == null || conversationId.isEmpty()) {
-      return null;
+  public boolean compactConversation(String conversationId) {
+    if (conversationId == null || conversationId.isEmpty()) return false;
+    ModelCancellationToken cancellation = new ModelCancellationToken();
+    synchronized (activeCancellations) {
+      if (activeCancellations.putIfAbsent(conversationId, cancellation) != null) return false;
     }
-    ModelConfig config = resolveCurrentModelConfig();
-    if (config == null) {
-      return null;
-    }
-    List<ConversationLog.EntryLocation> entries;
+    AgentKeepAlive.acquire();
+    ConversationPersistingListener listener = new ConversationPersistingListener(
+        conversationId, "", event -> broadcastExcept(conversationId, event, null),
+        null, conversationStore, deliveryLock);
+    activeListeners.put(conversationId, listener);
+    broadcastExcept(conversationId, AgentEvent.runStarted(), null);
     try {
-      entries = conversationStore.read(conversationId);
-    } catch (IOException | RuntimeException e) {
-      return null;
+      ModelConfig config = resolveCurrentModelConfig();
+      List<ConversationLog.EntryLocation> entries;
+      try {
+        entries = conversationStore.read(conversationId);
+      } catch (IOException | RuntimeException e) {
+        CompactionStatus status = CompactionStatus.started(CompactionStatus.Trigger.MANUAL, -1, 0);
+        listener.onEvent(AgentEvent.compaction(status));
+        listener.onEvent(AgentEvent.compaction(status.failed("无法读取会话，原上下文保持不变。")));
+        return true;
+      }
+      if (config == null) {
+        CompactionStatus status = CompactionStatus.started(CompactionStatus.Trigger.MANUAL,
+            TokenEstimator.estimate(ConversationHistory.fold(entries)), 0);
+        listener.onEvent(AgentEvent.compaction(status));
+        listener.onEvent(AgentEvent.compaction(status.failed("请先配置用于压缩的模型。")));
+        return true;
+      }
+      // 大窗口也只保留最近少量历史；与自动路径共用选择、提交与统计。
+      int autoBudget = ConversationCompaction.historyBudget(config, 0);
+      int keepBudget = autoBudget == Integer.MAX_VALUE
+          ? 8192 : Math.max(1, Math.min(autoBudget / 4, 8192));
+      ConversationCompaction.compact(conversationStore, conversationId, entries, keepBudget,
+          CompactionStatus.Trigger.MANUAL, buildSummarizer(config, cancellation),
+          cancellation, listener, deliveryLock);
+      return true;
+    } finally {
+      finishRegisteredRun(conversationId, cancellation);
     }
-    if (entries == null || entries.isEmpty()) {
-      return null;
-    }
-    List<ModelMessage> history = ConversationHistory.fold(entries);
-    if (history.isEmpty()) {
-      return null;
-    }
-    // 手动压缩压到「最小保留预算」：保留最近的若干轮以便对话能续上，其余全部摘要。
-    //
-    // **2026-10-13 修正**：原实现取 autoBudget/4，而 autoBudget 与窗口线性相关——
-    // 200K 窗口保留 33K token、1M 窗口保留 193K token（19.3%）。实测反馈「手动压缩
-    // 感觉没压多少」就是这个放大效应：大窗口下压完仍留一大截。
-    // 改为**固定上限**（对齐 cc-haha 的 /compact 语义——那是全量压缩，只保留摘要 +
-    // 最近少量上下文）：保留 min(autoBudget/4, MANUAL_KEEP_TOKENS)。
-    // 仍留一个下限意义：完全不留最近上下文会让模型立刻丢失用户正在做的事。
-    final int MANUAL_KEEP_TOKENS = 8192;
-    int autoBudget = ConversationCompaction.historyBudget(config, 0);
-    int keepBudget =
-        autoBudget == Integer.MAX_VALUE
-            ? MANUAL_KEEP_TOKENS
-            : Math.max(1, Math.min(autoBudget / 4, MANUAL_KEEP_TOKENS));
-    ConversationCompaction.Selection selection =
-        ConversationCompaction.select(entries, keepBudget);
-    if (selection.isEmpty()) {
-      return null;
-    }
-    ContextCompactor.Summarizer summarizer = buildSummarizer(config);
-    if (summarizer == null) {
-      return null;
-    }
-    String summary = ContextCompactor.compact(selection.getMessages(), summarizer);
-    if (summary == null || summary.trim().isEmpty()) {
-      return null;
-    }
-    try {
-      conversationStore.append(
-          conversationId,
-          CompactionEntry.create(
-              null, System.currentTimeMillis(), summary.trim(), selection.getUpToOrdinal()));
-    } catch (IOException e) {
-      ErrorLog.record("agent", "手动压缩写入失败", e, null);
-      return null;
-    }
-    // 结果提示带上压缩前后对比：此前只写「X 条消息 → 摘要 Y token」，用户不知道
-    // 总共压掉了多少、还剩多少——「感觉没压多少」有一部分就是无从判断。
-    int beforeTokens = TokenEstimator.estimate(history);
-    int afterTokens;
-    try {
-      afterTokens =
-          TokenEstimator.estimate(summary)
-              + TokenEstimator.estimate(
-                  ConversationHistory.fold(conversationStore.read(conversationId)));
-    } catch (IOException | RuntimeException e) {
-      // 对比只是提示信息，读不出来就退回旧格式，不影响压缩本身已成功的事实。
-      afterTokens = -1;
-    }
-    if (afterTokens < 0) {
-      return selection.getMessages().size()
-          + " 条消息 → 摘要 "
-          + TokenEstimator.estimate(summary)
-          + " token";
-    }
-    int savedPercent =
-        beforeTokens > 0
-            ? (int) Math.round((1.0 - (double) afterTokens / beforeTokens) * 100)
-            : 0;
-    return selection.getMessages().size()
-        + " 条消息 → 摘要 "
-        + TokenEstimator.estimate(summary)
-        + " token（约 "
-        + beforeTokens
-        + " → "
-        + afterTokens
-        + " token，-"
-        + Math.max(0, savedPercent)
-        + "%）";
   }
 
   /** 旁路请求和窗口估算与主会话使用同一套服务商、模型及请求头配置。 */
@@ -3591,49 +3560,27 @@ public final class AgentOrchestrator {
    * 跳过被覆盖的条目，只把摘要放进历史。不落盘的话下次运行会重新摘要同一段——
    * 每次都要付一次模型调用，且摘要会越来越长。
    *
-   * <p>失败一律静默降级为不压缩：压缩是优化，不能因为它失败让用户发不出消息。
+   * <p>失败时提示并降级为原历史；压缩不能让用户发不出消息。
    */
-  private void maybeCompact(
+  private List<ModelMessage> maybeCompact(
+      String conversationId,
       ConversationPersistingListener persistingListener,
       List<ConversationLog.EntryLocation> entries,
       List<ModelMessage> history,
       ModelConfig config,
-      int overhead) {
-    if (entries == null || entries.isEmpty() || history.isEmpty()) {
-      return;
-    }
+      int overhead,
+      ModelCancellationToken cancellation) {
+    if (entries == null || entries.isEmpty() || history.isEmpty()) return history;
     TokenUsageTracker tracker =
         new TokenUsageTracker(ConversationCompaction.contextSizeOf(config));
     tracker.record(overhead + TokenEstimator.estimate(history), 0);
-    if (!tracker.shouldHardCompact()) {
-      return;
-    }
+    if (!tracker.shouldHardCompact()) return history;
 
     int budget = ConversationCompaction.historyBudget(config, overhead);
-    ConversationCompaction.Selection selection = ConversationCompaction.select(entries, budget);
-    if (selection.isEmpty()) {
-      return;
-    }
-
-    ContextCompactor.Summarizer summarizer = buildSummarizer(config);
-    if (summarizer == null) {
-      return;
-    }
-    String summary = ContextCompactor.compact(selection.getMessages(), summarizer);
-    if (summary == null || summary.trim().isEmpty()) {
-      return;
-    }
-
-    persistingListener.appendEntry(
-        CompactionEntry.create(
-            null, System.currentTimeMillis(), summary.trim(), selection.getUpToOrdinal()));
-
-    // 压缩是有损的：必须让用户看到"模型已经看不到某些早期对话了"，否则会困惑于
-    // 模型为何遗忘先前说过的要求。走同一事件流即可——persist() 对 CONTEXT_COMPACTED
-    // 无动作（CompactionEntry 已是持久化记录），只有下游 UI 需要看到它。
-    persistingListener.onEvent(
-        AgentEvent.contextCompacted(
-            selection.getMessages().size(), TokenEstimator.estimate(summary)));
+    if (ConversationCompaction.select(entries, budget).isEmpty()) return history;
+    return ConversationCompaction.compact(conversationStore, conversationId,
+        entries, budget, CompactionStatus.Trigger.AUTO, buildSummarizer(config, cancellation),
+        cancellation, persistingListener, deliveryLock);
   }
 
   /** web_search 的自定义 RSS 端点；空串 = 内置默认（Bing）。 */
@@ -3676,7 +3623,8 @@ public final class AgentOrchestrator {
    * <p>用独立的压缩模型（若配置了且非自动）而不是主模型：摘要任务简单，用小模型省钱；
    * 但同一会话的摘要风格应稳定，因此只在配置明确指定时才换模型。
    */
-  private ContextCompactor.Summarizer buildSummarizer(ModelConfig config) {
+  private ContextCompactor.Summarizer buildSummarizer(
+      ModelConfig config, ModelCancellationToken cancellation) {
     if (config == null) {
       return null;
     }
@@ -3686,7 +3634,10 @@ public final class AgentOrchestrator {
       List<ModelMessage> messages = new ArrayList<>();
       messages.add(new UserModelMessage(prompt));
       ModelCompletionResponse response =
-          client.complete(summarizerConfig, messages);
+          client.stream(summarizerConfig, messages, new com.tom.rv2ide.ai.protocol.ModelStreamCallback() {
+            @Override public void onTextDelta(String delta) {}
+            @Override public void onReasoningDelta(String delta) {}
+          }, cancellation);
       return response == null ? null : response.getText();
     };
   }

@@ -21,6 +21,7 @@ import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.fail;
 
 import java.io.BufferedReader;
@@ -66,6 +67,8 @@ public class ReleaseAssetsTest {
     final byte[] body;
     final long pauseMs;
     final AtomicInteger hits = new AtomicInteger();
+    String location;
+    int declaredLength = -1;
 
     Route(int status, byte[] body, long pauseMs) {
       this.status = status;
@@ -280,6 +283,149 @@ public class ReleaseAssetsTest {
     assertEquals(dir, fetched.getParentFile());
   }
 
+  @Test
+  public void updateRetriesInvalidContentAndVerifiesBeforeReturning() throws Exception {
+    byte[] body = "verified apk".getBytes(StandardCharsets.UTF_8);
+    Route broken = serve("/broken.apk", 500, new byte[0], 0);
+    Route html = serve("/html.apk", 200, "<html>blocked</html>".getBytes(StandardCharsets.UTF_8), 0);
+    Route stale = serve("/stale.apk", 200, "old apk".getBytes(StandardCharsets.UTF_8), 0);
+    Route good = serve("/good.apk", 200, body, 0);
+    AtomicInteger verified = new AtomicInteger();
+    List<UpdateSources.Source> sources = Arrays.asList(
+        updateSource("/broken.apk", null), updateSource("/html.apk", null),
+        updateSource("/stale.apk", sha256(body)), updateSource("/good.apk", sha256(body)));
+    try (ReleaseAssets.Request request = new ReleaseAssets.Request(null, 5000, true)) {
+      File apk = ReleaseAssets.downloadUpdate(sources, dir, null, request, file -> {
+        verified.incrementAndGet();
+        if (!Arrays.equals(body, Files.readAllBytes(file.toPath()))) {
+          throw new IOException("完整验签失败");
+        }
+      });
+      assertArrayEquals(body, Files.readAllBytes(apk.toPath()));
+      assertEquals(1, dir.list().length);
+      assertTrue(apk.delete());
+    }
+    assertEquals(2, verified.get());
+    for (Route route : Arrays.asList(broken, html, stale, good)) assertEquals(1, route.hits.get());
+    assertEquals(0, dir.list().length);
+  }
+
+  @Test
+  public void updateRejectsTruncatedAndEmptyResponsesWithoutLeavingFiles() throws Exception {
+    Route truncated = serve("/short.apk", 200, new byte[] {1, 2}, 0);
+    truncated.declaredLength = 10;
+    serve("/empty.apk", 200, new byte[0], 0);
+    AtomicInteger verified = new AtomicInteger();
+    try (ReleaseAssets.Request request = new ReleaseAssets.Request(null, 5000, true)) {
+      assertThrows(IOException.class, () -> ReleaseAssets.downloadUpdate(
+          Arrays.asList(updateSource("/short.apk", null), updateSource("/empty.apk", null)),
+          dir, null, request, file -> verified.incrementAndGet()));
+    }
+    assertEquals(0, verified.get());
+    assertEquals(0, dir.list().length);
+  }
+
+  @Test
+  public void updateJoinsPartsButNeverMixesAMissingPartWithTheNextSource() throws Exception {
+    byte[] body = "onetwo".getBytes(StandardCharsets.UTF_8);
+    serve("/one", 200, "one".getBytes(StandardCharsets.UTF_8), 0);
+    serve("/two", 200, "two".getBytes(StandardCharsets.UTF_8), 0);
+    serve("/whole.apk", 200, body, 0);
+    UpdateSources.Source parts = new UpdateSources.Source(
+        Arrays.asList(base + "/one", base + "/two"), sha256(body));
+    try (ReleaseAssets.Request request = new ReleaseAssets.Request(null, 5000, true)) {
+      File apk = ReleaseAssets.downloadUpdate(Arrays.asList(parts), dir, null, request, file -> {});
+      assertArrayEquals(body, Files.readAllBytes(apk.toPath()));
+      assertTrue(apk.delete());
+    }
+    UpdateSources.Source missing = new UpdateSources.Source(
+        Arrays.asList(base + "/one", base + "/missing"), sha256(body));
+    try (ReleaseAssets.Request request = new ReleaseAssets.Request(null, 5000, true)) {
+      File apk = ReleaseAssets.downloadUpdate(
+          Arrays.asList(missing, updateSource("/whole.apk", sha256(body))),
+          dir, null, request, file -> {});
+      assertArrayEquals(body, Files.readAllBytes(apk.toPath()));
+      assertEquals(1, dir.list().length);
+      assertTrue(apk.delete());
+    }
+    UpdateSources.Source reversed = new UpdateSources.Source(
+        Arrays.asList(base + "/two", base + "/one"), sha256(body));
+    try (ReleaseAssets.Request request = new ReleaseAssets.Request(null, 5000, true)) {
+      assertThrows(IOException.class, () -> ReleaseAssets.downloadUpdate(
+          Arrays.asList(reversed), dir, null, request, file -> fail("错序不能通过摘要校验")));
+    }
+    assertEquals(0, dir.list().length);
+  }
+
+  @Test
+  public void updateCancellationNeverTriesTheNextSource() throws Exception {
+    byte[] body = new byte[256 * 1024];
+    serve("/first.apk", 200, body, 0);
+    Route second = serve("/second.apk", 200, body, 0);
+    java.util.concurrent.atomic.AtomicBoolean cancelled = new java.util.concurrent.atomic.AtomicBoolean();
+    try (ReleaseAssets.Request request = new ReleaseAssets.Request(cancelled::get, 5000, true)) {
+      assertThrows(java.util.concurrent.CancellationException.class,
+          () -> ReleaseAssets.downloadUpdate(
+              Arrays.asList(updateSource("/first.apk", null), updateSource("/second.apk", null)),
+              dir, (read, total) -> cancelled.set(true), request, file -> {}));
+    }
+    assertEquals(0, second.hits.get());
+    assertEquals(0, dir.list().length);
+  }
+
+  @Test(timeout = 5000)
+  public void updateCancellationDisconnectsAStalledResponse() throws Exception {
+    serve("/stalled.apk", 200, new byte[256 * 1024], 10_000);
+    Route next = serve("/next.apk", 200, new byte[] {1}, 0);
+    java.util.concurrent.atomic.AtomicBoolean cancelled = new java.util.concurrent.atomic.AtomicBoolean();
+    java.util.concurrent.ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor();
+    try (ReleaseAssets.Request request = new ReleaseAssets.Request(cancelled::get, 20_000, true)) {
+      timer.schedule(() -> cancelled.set(true), 200, java.util.concurrent.TimeUnit.MILLISECONDS);
+      assertThrows(java.util.concurrent.CancellationException.class,
+          () -> ReleaseAssets.downloadUpdate(
+              Arrays.asList(updateSource("/stalled.apk", null), updateSource("/next.apk", null)),
+              dir, null, request, file -> {}));
+    } finally {
+      timer.shutdownNow();
+    }
+    assertEquals(0, next.hits.get());
+    assertEquals(0, dir.list().length);
+  }
+
+  @Test
+  public void updateTextHasSizeLengthRedirectAndBudgetLimits() throws Exception {
+    serve("/text", 200, "manifest".getBytes(StandardCharsets.UTF_8), 0);
+    Route redirect = serve("/redirect", 302, new byte[0], 0);
+    redirect.location = base + "/text";
+    Route loop = serve("/loop", 302, new byte[0], 0);
+    loop.location = base + "/loop";
+    Route downgrade = serve("/downgrade", 302, new byte[0], 0);
+    downgrade.location = "http://github.com/706412584/android-code-studio/updater.json";
+    Route truncated = serve("/short", 200, new byte[] {1}, 0);
+    truncated.declaredLength = 3;
+    try (ReleaseAssets.Request request = new ReleaseAssets.Request(null, 5000, true)) {
+      assertEquals("manifest", request.readText(base + "/redirect", 100));
+      assertThrows(IOException.class, () -> request.readText(base + "/text", 2));
+      assertThrows(IOException.class, () -> request.readText(base + "/short", 100));
+      assertThrows(IOException.class, () -> request.readText(base + "/loop", 100));
+      assertThrows(IOException.class, () -> request.readText(base + "/downgrade", 100));
+    }
+    assertEquals(6, loop.hits.get());
+    try (ReleaseAssets.Request request = new ReleaseAssets.Request(null, 0, true)) {
+      assertThrows(java.net.SocketTimeoutException.class, () -> request.readText(base + "/text", 100));
+    }
+    try (ReleaseAssets.Request request = new ReleaseAssets.Request(null, 5000)) {
+      for (String unsafe : Arrays.asList(base + "/text", "https://github.com.evil.test/file",
+          "https://user:secret@github.com/file", "https://github.com:8443/file")) {
+        assertThrows(IOException.class, () -> request.readText(unsafe, 100));
+      }
+    }
+  }
+
+  private UpdateSources.Source updateSource(String path, String hash) {
+    return new UpdateSources.Source(java.util.Collections.singletonList(base + path), hash);
+  }
+
   private ReleaseAssets.Asset asset(String fileName, byte[] body) throws Exception {
     return new ReleaseAssets.Asset(fileName, sha256(body));
   }
@@ -327,7 +473,8 @@ public class ReleaseAssetsTest {
       route.hits.incrementAndGet();
       OutputStream out = connection.getOutputStream();
       out.write(("HTTP/1.1 " + route.status + " X\r\n")
-          .concat("Content-Length: " + route.body.length + "\r\n")
+          .concat("Content-Length: " + (route.declaredLength < 0 ? route.body.length : route.declaredLength) + "\r\n")
+          .concat(route.location == null ? "" : "Location: " + route.location + "\r\n")
           .concat("Connection: close\r\n\r\n")
           .getBytes(StandardCharsets.ISO_8859_1));
       if (route.pauseMs > 0) {
