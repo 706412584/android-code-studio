@@ -67,6 +67,8 @@
   <string name="settings_assistant_current_model">Current conversation model</string>
   <string name="settings_assistant_appearance_advanced">Appearance and advanced</string>
   <string name="settings_assistant_more">More appearance and runtime settings</string>
+  <string name="settings_legacy_export_title">Export data for migration</string>
+  <string name="settings_legacy_export_summary">Package AI chats, providers and preferences to shared storage; AndroidIDE-ACS imports them on first launch</string>
   <string name="settings_assistant_less">Collapse appearance and runtime settings</string>
   <string name="settings_assistant_follow_theme">Follow App theme</string>
   <string name="settings_assistant_message_preview">Message preview</string>

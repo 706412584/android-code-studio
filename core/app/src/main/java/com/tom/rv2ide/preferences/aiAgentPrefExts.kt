@@ -99,7 +99,30 @@ class AIAgentPreferencesScreen(
       addPreference(CapabilitiesPage())
       addPreference(AdvancedPage())
       addPreference(AssistantAppearancePreference())
+      // 迁移导出放最底部：一次性动作，不与日常配置混排。
+      addPreference(LegacyExportPreference())
     }
+  }
+}
+
+/**
+ * 「导出迁移数据」：把 AI 会话/服务商/凭据与设置偏好打包到共享存储约定目录，
+ * 新版 AndroidIDE-ACS（dev.acs.ide）首启时自动读取。见 [com.tom.rv2ide.app.LegacyExport]。
+ */
+@Parcelize
+private class LegacyExportPreference(
+    override val key: String = "idepref_legacy_export",
+    override val title: Int = R.string.settings_legacy_export_title,
+    override val summary: Int? = R.string.settings_legacy_export_summary,
+) : SimplePreference() {
+
+  override fun onCreateView(context: Context): Preference = super.onCreateView(context).apply {
+    isPersistent = false
+  }
+
+  override fun onPreferenceClick(preference: Preference): Boolean {
+    com.tom.rv2ide.app.LegacyExport.export(preference.context)
+    return true
   }
 }
 
