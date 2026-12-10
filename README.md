@@ -2,7 +2,15 @@
   <img src="https://avatars.githubusercontent.com/u/234419170?s=400&u=43571ebf481969baafb8399813ad57f46c19eb95&v=4" alt="Android Code Studio" width="80" height="80"/>
 </p>
 
-<h2 align="left"><b>Android Code Studio（中文定制版）</b></h2>
+> [!WARNING]
+> **本仓库已停止积极维护**，后续开发转移到新仓库 **[706412584/android-acs](https://github.com/706412584/android-acs)**（显示名 **AndroidIDE-ACS**）。
+> 新版为独立安装身份（`dev.acs.ide`），**与本版可共存**——AI 会话、服务商配置与偏好可经
+> 「设置 → 智能辅助 → 导出迁移数据」一键迁出，项目目录两版共用。
+> 新用户请直接使用新版：[GitHub](https://github.com/706412584/android-acs/releases) /
+> [Gitee 镜像](https://gitee.com/wu-yongchengsvip_admin/android-acs)。
+> 本仓库保留为历史版本与问题追踪，重大缺陷（构建不可用/数据丢失类）仍会接受 Issue 与修复，新功能不再在此开发。
+
+<h2 align="left"><b>Android Code Studio（中文定制版）</b>——已停止维护</h2>
 <p align="left">
   在 Android 设备上开发真正的 Gradle Android 应用——并在原版基础上，针对
   <b>中文开发者、国内网络环境与 AI 辅助开发</b>做了大量增强。
@@ -17,17 +25,25 @@
 <img src="https://img.shields.io/badge/upstream-AndroidCSOfficial%2Fandroid--code--studio-lightgrey" alt="Upstream"></p>
 
 <p align="left">
-  <a href="https://github.com/706412584/android-code-studio/releases">
-    <img src="https://img.shields.io/badge/下载-GitHub%20Releases-brightgreen?style=for-the-badge&logo=github" alt="Download from GitHub Releases">
+  <a href="https://github.com/706412584/android-acs/releases">
+    <img src="https://img.shields.io/badge/新版下载-AndroidIDE--ACS-brightgreen?style=for-the-badge&logo=github" alt="Get AndroidIDE-ACS (successor)">
   </a>
-  <a href="https://gitee.com/wu-yongchengsvip_admin/android-code-studio">
-    <img src="https://img.shields.io/badge/镜像-Gitee-red?style=for-the-badge&logo=gitee" alt="Gitee Mirror">
+  <a href="https://gitee.com/wu-yongchengsvip_admin/android-acs">
+    <img src="https://img.shields.io/badge/新版镜像-Gitee-red?style=for-the-badge&logo=gitee" alt="New repo on Gitee">
+  </a>
+  <a href="https://github.com/706412584/android-code-studio/releases">
+    <img src="https://img.shields.io/badge/旧版下载-GitHub%20Releases-lightgrey?style=for-the-badge&logo=github" alt="Legacy releases">
   </a>
 </p>
 
 ---
 
 ## 这是什么
+
+> 📦 **从本版迁移到新版**：本版「设置 → 智能辅助 → 导出迁移数据」（需 r41 及以上）→
+> 安装 [AndroidIDE-ACS](https://github.com/706412584/android-acs) 首次启动自动吸入
+> AI 会话/服务商/偏好；项目目录 `AndroidIDEProjects` 两版共用；Termux 环境与 SDK 需在新版重装。
+> 详见[新版 README 的迁移章节](https://github.com/706412584/android-acs#从旧版android-code-studio迁移)。
 
 [Android Code Studio](https://github.com/AndroidCSOfficial/android-code-studio)（ACS）是一个
 运行在 Android 设备上的完整 IDE：Gradle 构建、终端、SDK/NDK 管理、代码补全、
