@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 主页 AI 闭环「已完成」节点：44dp 画布内画 36dp 浅主色方块（留 4dp 与「当前」节点外圈对齐） -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+  <item
+    android:bottom="4dp"
+    android:left="4dp"
+    android:right="4dp"
+    android:top="4dp">
+    <shape android:shape="rectangle">
+      <corners android:radius="12dp" />
+      <solid android:color="?attr/colorPrimaryContainer" />
+    </shape>
+  </item>
+</layer-list>

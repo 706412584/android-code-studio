@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 主页主卡右侧的波浪色块，颜色跟随主题 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+  android:width="200dp"
+  android:height="200dp"
+  android:viewportWidth="200"
+  android:viewportHeight="200">
+  <path
+    android:fillColor="?attr/colorPrimaryContainer"
+    android:pathData="M60,0h140v200H40c40,-30 -10,-60 20,-100S30,30 60,0z" />
+</vector>

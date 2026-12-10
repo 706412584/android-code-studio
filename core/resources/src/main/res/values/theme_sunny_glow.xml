@@ -21,12 +21,13 @@
   <!--  Base theme -->
   <!--========================================================-->
 
-  <color name="_sunny_glow_light_colorPrimary">#ff6f5a4a</color>
-  <color name="_sunny_glow_light_colorPrimaryContainer">#fff9ddc9</color>
-  <color name="_sunny_glow_light_colorPrimaryDark">#fffffbff</color>
-  <color name="_sunny_glow_light_colorPrimaryInverse">#ffdcc2ae</color>
+  <!-- 主色对齐主页预览稿（pri #e0773a / pri2 #f6d8c2）；原值为深棕 #6f5a4a -->
+  <color name="_sunny_glow_light_colorPrimary">#ffe0773a</color>
+  <color name="_sunny_glow_light_colorPrimaryContainer">#fff6d8c2</color>
+  <color name="_sunny_glow_light_colorPrimaryDark">#fff7f1e8</color>
+  <color name="_sunny_glow_light_colorPrimaryInverse">#ffffb68e</color>
   <color name="_sunny_glow_light_colorOnPrimary">#ffffffff</color>
-  <color name="_sunny_glow_light_colorOnPrimaryContainer">#ff27190c</color>
+  <color name="_sunny_glow_light_colorOnPrimaryContainer">#ff4a2208</color>
 
   <color name="_sunny_glow_light_colorSecondary">#ff6a5c51</color>
   <color name="_sunny_glow_light_colorSecondaryContainer">#fff3dfd1</color>
@@ -43,10 +44,11 @@
   <color name="_sunny_glow_light_colorOnError">#ffffffff</color>
   <color name="_sunny_glow_light_colorOnErrorContainer">#ff410e0b</color>
 
-  <color name="_sunny_glow_light_colorBackground">#fffffbff</color>
+  <!-- 浅色中性色统一为暖色调，基准 #f7f1e8；原值 #fffbff 是 M3 默认紫调 neutral99，与暖棕主色不同族 -->
+  <color name="_sunny_glow_light_colorBackground">#fff7f1e8</color>
   <color name="_sunny_glow_light_colorOnBackground">#ff1e1b19</color>
 
-  <color name="_sunny_glow_light_colorSurface">#fffffbff</color>
+  <color name="_sunny_glow_light_colorSurface">#fff7f1e8</color>
   <color name="_sunny_glow_light_colorSurfaceInverse">#ff33302e</color>
   <color name="_sunny_glow_light_colorSurfaceVariant">#ffe8e1dd</color>
   <color name="_sunny_glow_light_colorOnSurface">#ff1e1b19</color>
@@ -58,16 +60,16 @@
   <!-- M3 角色补齐：这些角色原先未定义，会取到 Material 库默认的紫调中性色，
        与自定义色板不匹配（也导致弹出菜单/对话框配色对不上主题）。
        取值由 surface / surfaceVariant / outline 推导，保证同族。 -->
-  <color name="_sunny_glow_light_colorSurfaceContainerLowest">#fffffbff</color>
-  <color name="_sunny_glow_light_colorSurfaceContainerLow">#fff9f4f6</color>
-  <color name="_sunny_glow_light_colorSurfaceContainer">#fff4eeee</color>
-  <color name="_sunny_glow_light_colorSurfaceContainerHigh">#ffeee8e6</color>
-  <color name="_sunny_glow_light_colorSurfaceContainerHighest">#ffe8e1dd</color>
+  <color name="_sunny_glow_light_colorSurfaceContainerLowest">#fffffaf3</color>
+  <color name="_sunny_glow_light_colorSurfaceContainerLow">#fff2ebe1</color>
+  <color name="_sunny_glow_light_colorSurfaceContainer">#ffece5da</color>
+  <color name="_sunny_glow_light_colorSurfaceContainerHigh">#ffe6dfd4</color>
+  <color name="_sunny_glow_light_colorSurfaceContainerHighest">#ffe0d8cc</color>
   <color name="_sunny_glow_light_colorcodeBackground">#fff2edec</color>
   <color name="_sunny_glow_light_colorcodeHeaderBackground">#ffebe5e2</color>
-  <color name="_sunny_glow_light_colorOutlineVariant">#ffc3bfc0</color>
-  <color name="_sunny_glow_light_colorSurfaceBright">#fffffbff</color>
-  <color name="_sunny_glow_light_colorSurfaceDim">#ffe6e2e6</color>
+  <color name="_sunny_glow_light_colorOutlineVariant">#ffd2c8bb</color>
+  <color name="_sunny_glow_light_colorSurfaceBright">#fff7f1e8</color>
+  <color name="_sunny_glow_light_colorSurfaceDim">#ffe2d9cc</color>
 
   <style name="Theme.AndroidIDE.SunnyGlow" parent="Theme.AndroidIDE">
     <item name="colorPrimary">@color/_sunny_glow_light_colorPrimary</item>
@@ -115,6 +117,11 @@
     <item name="colorCodeHeaderBackground">@color/_sunny_glow_light_colorcodeHeaderBackground</item>
     <item name="colorSurfaceBright">@color/_sunny_glow_light_colorSurfaceBright</item>
     <item name="colorSurfaceDim">@color/_sunny_glow_light_colorSurfaceDim</item>
+    <!-- 主页卡片：浅色下用最亮的 Lowest，卡片浮在米色背景上 -->
+    <item name="acsHomeCardColor">?attr/colorSurfaceContainerLowest</item>
+    <!-- 浅色下状态色加深，保证在米白卡片上的对比度（对齐预览稿 ok / warn 色） -->
+    <item name="acsHomeStatusOkColor">#ff3a9b5c</item>
+    <item name="acsHomeStatusWarnColor">#ffc9741f</item>
   </style>
 
   <!--========================================================-->
@@ -210,6 +217,7 @@
     <item name="colorOnSurfaceInverse">@color/_sunny_glow_dark_colorOnSurfaceInverse</item>
     <item name="colorSurfaceInverse">@color/_sunny_glow_dark_colorSurfaceInverse</item>
     <item name="colorPrimaryInverse">@color/_sunny_glow_dark_colorPrimaryInverse</item>
+    <item name="acsHomeCardColor">?attr/colorSurfaceContainerLow</item>
   </style>
 
 </resources>

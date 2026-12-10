@@ -81,4 +81,9 @@
             name="fbp_linearProgress"
             format="boolean" />
     </declare-styleable>
+  <!-- 主页卡片底色，各主题可覆盖 -->
+  <attr name="acsHomeCardColor" format="color|reference" />
+  <!-- 主页状态色：成功 / 失败（构建状态标签、最近项目与构建环境圆点） -->
+  <attr name="acsHomeStatusOkColor" format="color|reference" />
+  <attr name="acsHomeStatusWarnColor" format="color|reference" />
 </resources>

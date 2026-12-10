@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 主页高亮入口（AI 助手）的图标底色 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+  <corners android:radius="14dp" />
+  <solid android:color="?attr/colorPrimary" />
+</shape>

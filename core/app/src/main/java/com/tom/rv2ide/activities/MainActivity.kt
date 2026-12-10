@@ -113,6 +113,10 @@ class MainActivity : EdgeToEdgeIDEActivity() {
     binding.homeSettings.setOnClickListener {
       startActivity(Intent(this, PreferencesActivity::class.java))
     }
+    // 文档入口从主页内容区移到顶栏（主页卡片仪表盘改版）。
+    binding.homeDocs.setOnClickListener {
+      com.tom.rv2ide.app.BaseApplication.getBaseInstance().openDocs()
+    }
     // 启动时序：先让更新检查跑完，再打开上次项目。
     //
     // 反过来的话（先 openLastProject）会立刻 startActivity(EditorActivity)，
@@ -209,6 +213,8 @@ class MainActivity : EdgeToEdgeIDEActivity() {
   private fun onScreenChanged(screen: Int?) {
     binding.appbar.isVisible = screen != SCREEN_AI
     binding.homeBrandHeader.isVisible = screen == SCREEN_MAIN
+    // 主页按预览稿去掉顶栏分隔线，其他页面保留
+    binding.appbarDivider.isVisible = screen != SCREEN_MAIN
     binding.appToolBar.title = if (screen == SCREEN_MAIN) null else getString(R.string.app_name)
     systemBarInsets?.let(::onApplySystemBarInsets)
     val previous = viewModel.previousScreen

@@ -28,6 +28,10 @@
   </style>
 
   <style name="Theme.AndroidIDE.Styled" parent="Theme.AndroidIDE.Base">
+    <!-- 主页卡片底色：默认同 acs_ui_card；暖阳和煦浅色覆盖为 Lowest -->
+    <item name="acsHomeCardColor">?attr/colorSurfaceContainerLow</item>
+    <item name="acsHomeStatusOkColor">#ff3ccf6e</item>
+    <item name="acsHomeStatusWarnColor">#fff2a33a</item>
     <item name="switchPreferenceStyle">@style/AppTheme.SwitchPreference</item>
     <item name="shapeAppearanceLargeComponent">@style/AppTheme.ShapeOverlay.Large</item>
     <item name="textAppearanceBodySmall">@style/TextAppearance.AndroidIDE.BodySmall</item>

@@ -107,6 +107,7 @@ class EditorBuildEventListener : GradleBuildService.EventListener {
 
     GeneralPreferences.isFirstBuild = false
     activity.editorViewModel.isBuildInProgress = false
+    recordBuildResult(success = true)
 
     activity.flashSuccess(R.string.build_status_sucess)
   }
@@ -126,8 +127,17 @@ class EditorBuildEventListener : GradleBuildService.EventListener {
 
     GeneralPreferences.isFirstBuild = false
     activity.editorViewModel.isBuildInProgress = false
+    recordBuildResult(success = false)
 
     activity.flashError(R.string.build_status_failed)
+  }
+
+  /** 记录当前项目最近一次构建结果，供主页状态标签/圆点使用；取不到项目目录时忽略。 */
+  private fun recordBuildResult(success: Boolean) {
+    runCatching {
+      val dir = IProjectManager.getInstance().projectDirPath
+      if (dir.isNotBlank()) com.tom.rv2ide.utils.ProjectBuildStatusStore.record(File(dir), success)
+    }.onFailure { log.warn("Failed to record build result", it) }
   }
 
   override fun onOutput(line: String?) {

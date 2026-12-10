@@ -158,49 +158,48 @@ class MainFragment : BaseFragment() {
         }
 
     val home = binding!!.homeContent
-    val projectActions =
-        listOf(
-            MainScreenAction.ACTION_CREATE_PROJECT to home.homeCreateProject,
-            MainScreenAction.ACTION_OPEN_PROJECT to home.homeOpenProject,
-            MainScreenAction.ACTION_CLONE_REPO to home.homeCloneProject,
-        )
-    projectActions.forEach { (id, target) ->
+    // 卡片仪表盘主页：每个入口复用 MainScreenAction 的点击/长按逻辑（终端长按 = 安全模式）。
+    // 设置与文档入口在 Activity 顶栏。
+    fun bindAction(id: Int, target: View) {
       val action = actions.first { it.id == id }
       target.setOnClickListener { action.onClick?.invoke(action, it) }
+      val onLongClick = action.onLongClick
+      if (onLongClick != null) target.setOnLongClickListener { onLongClick(action, it) }
     }
-    val toolIds = listOf(MainScreenAction.ACTION_OPEN_TERMINAL, MainScreenAction.ACTION_DONATE,
-        MainScreenAction.ACTION_ASSISTANT, MainScreenAction.ACTION_PREFERENCES)
-    home.actions.adapter = MainActionsListAdapter(toolIds.map { id -> actions.first { it.id == id } })
-    val docs = actions.first { it.id == MainScreenAction.ACTION_DOCS }
-    home.homeDocs.setOnClickListener { docs.onClick?.invoke(docs, it) }
+    bindAction(MainScreenAction.ACTION_CREATE_PROJECT, home.homeCreateProject)
+    bindAction(MainScreenAction.ACTION_OPEN_PROJECT, home.homeOpenProject)
+    bindAction(MainScreenAction.ACTION_CLONE_REPO, home.homeCloneProject)
+    bindAction(MainScreenAction.ACTION_ASSISTANT, home.homeAi)
+    bindAction(MainScreenAction.ACTION_ASSISTANT, home.homeAiLoop)
+    bindAction(MainScreenAction.ACTION_OPEN_TERMINAL, home.homeTerminal)
+    bindAction(MainScreenAction.ACTION_DONATE, home.homeEnvironment)
     home.homeAllProjects.setOnClickListener { showProjectsBottomSheet() }
-    home.homeRecentProjects.adapter = ProjectsListAdapter(emptyList(), emptySet(),
+    home.homeRecentProjects.adapter = HomeRecentAdapter(
         onProjectClick = ::openProject,
-        onProjectOptions = { project -> showProjectOptionsDialog(project, ::refreshRecentProjects) },
-        showGroups = false)
+        onProjectOptions = { project -> showProjectOptionsDialog(project, ::refreshRecentProjects) })
+    bindContinueCard(null)
     viewModel.currentScreen.observe(viewLifecycleOwner) { screen ->
       if (screen == MainViewModel.SCREEN_MAIN) refreshRecentProjects()
     }
 
     val configuration = resources.configuration
-    val contentWidth = minOf((configuration.screenWidthDp - 40).toFloat(),
+    val contentWidth = minOf((configuration.screenWidthDp - 32).toFloat(),
         resources.getDimension(R.dimen.acs_ui_content_max_width) / resources.displayMetrics.density)
     val useColumns = contentWidth / configuration.fontScale >= 280
-    (home.actions.layoutManager as androidx.recyclerview.widget.GridLayoutManager).spanCount =
-        if (useColumns) 4 else 2
     if (!useColumns) {
       home.projectActions.orientation = android.widget.LinearLayout.VERTICAL
-      listOf(home.homeOpenProject, home.homeCloneProject).forEach { card ->
-        card.layoutParams =
-            (card.layoutParams as android.widget.LinearLayout.LayoutParams).apply {
-              width = ViewGroup.LayoutParams.MATCH_PARENT
-              weight = 0f
-              marginStart = 0
-              marginEnd = 0
-            }
-      }
-      (home.homeCloneProject.layoutParams as android.widget.LinearLayout.LayoutParams).topMargin =
-          resources.getDimensionPixelSize(R.dimen.acs_ui_space_md)
+      val gap = resources.getDimensionPixelSize(R.dimen.acs_ui_space_md)
+      listOf(home.homeCreateProject, home.homeOpenProject, home.homeCloneProject)
+          .forEachIndexed { index, button ->
+            button.layoutParams =
+                (button.layoutParams as android.widget.LinearLayout.LayoutParams).apply {
+                  width = ViewGroup.LayoutParams.MATCH_PARENT
+                  weight = 0f
+                  marginStart = 0
+                  marginEnd = 0
+                  topMargin = if (index == 0) 0 else gap
+                }
+          }
     }
 
     if (savedInstanceState == null && ValueAnimator.areAnimatorsEnabled()) {
@@ -237,24 +236,179 @@ class MainFragment : BaseFragment() {
     val context = requireContext()
     recentProjectsJob?.cancel()
     recentProjectsJob = viewLifecycleOwner.lifecycleScope.launch {
-      val projects = withContext(Dispatchers.IO) {
-        recentProjects(WizardPreferences.getRecentProjects(context)).take(2)
+      val (projects, statuses) = withContext(Dispatchers.IO) {
+        val list = recentProjects(WizardPreferences.getRecentProjects(context)).take(2)
+        list to list.map { com.tom.rv2ide.utils.ProjectBuildStatusStore.get(it) }
       }
-      (home.homeRecentProjects.adapter as ProjectsListAdapter).updateProjects(projects, emptySet())
+      bindContinueCard(projects.firstOrNull())
+      bindContinueStatus(if (projects.isEmpty()) null else statuses.firstOrNull())
+      (home.homeRecentProjects.adapter as HomeRecentAdapter).submit(projects, statuses)
       home.homeRecentProjects.visibility = if (projects.isEmpty()) View.GONE else View.VISIBLE
       home.homeRecentEmpty.visibility = if (projects.isEmpty()) View.VISIBLE else View.GONE
+    }
+    refreshEnvironmentCard()
+  }
+
+  /** 主卡「继续上次」后的构建状态标签：成功绿、失败橙；没有构建记录时隐藏。 */
+  private fun bindContinueStatus(status: com.tom.rv2ide.utils.ProjectBuildStatusStore.Status?) {
+    val home = binding?.homeContent ?: return
+    if (status == null) {
+      home.homeContinueStatus.visibility = View.GONE
+      return
+    }
+    val success = status.result == com.tom.rv2ide.utils.ProjectBuildStatusStore.Result.SUCCESS
+    val color = MaterialColors.getColor(
+        home.root, if (success) R.attr.acsHomeStatusOkColor else R.attr.acsHomeStatusWarnColor)
+    home.homeContinueStatus.backgroundTintList = android.content.res.ColorStateList.valueOf(
+        androidx.core.graphics.ColorUtils.setAlphaComponent(color, 0x1F))
+    home.homeContinueStatusDot.backgroundTintList = android.content.res.ColorStateList.valueOf(color)
+    home.homeContinueStatusText.setTextColor(color)
+    home.homeContinueStatusText.setText(
+        if (success) R.string.acs_ui_home_status_success else R.string.acs_ui_home_status_failed)
+    home.homeContinueStatus.visibility = View.VISIBLE
+  }
+
+  /** 构建环境卡片的数据：占用大小 + 三个组件是否已安装。 */
+  private data class EnvironmentSummary(
+      val sizeBytes: Long,
+      val gradleReady: Boolean,
+      val lspReady: Boolean,
+      val codeGraphReady: Boolean,
+  )
+
+  /** 目录占用统计较慢（SDK 有数万个文件），结果缓存 60 秒，避免每次回到主页都重扫。 */
+  private object EnvironmentCache {
+    @Volatile var summary: EnvironmentSummary? = null
+    @Volatile var timeMillis: Long = 0L
+    const val TTL_MS = 60_000L
+  }
+
+  private var environmentJob: kotlinx.coroutines.Job? = null
+
+  private fun refreshEnvironmentCard() {
+    val home = binding?.homeContent ?: return
+    EnvironmentCache.summary?.let(::bindEnvironmentCard)
+    environmentJob?.cancel()
+    environmentJob = viewLifecycleOwner.lifecycleScope.launch {
+      val fresh = System.currentTimeMillis() - EnvironmentCache.timeMillis < EnvironmentCache.TTL_MS
+      val summary = EnvironmentCache.summary.takeIf { fresh }
+          ?: withContext(Dispatchers.IO) { loadEnvironmentSummary() }.also {
+            EnvironmentCache.summary = it
+            EnvironmentCache.timeMillis = System.currentTimeMillis()
+          }
+      if (binding?.homeContent === home) bindEnvironmentCard(summary)
+    }
+  }
+
+  private fun loadEnvironmentSummary(): EnvironmentSummary {
+    val codeGraph = com.tom.rv2ide.artificial.agent.codegraph.CodeGraphInstaller
+    // SDK + Termux 前缀（JDK/Gradle 运行时等）+ 语言服务器 + CodeGraph；按规范路径去掉互相包含的目录，避免重复统计
+    val roots = listOfNotNull(
+            Environment.ANDROID_HOME, Environment.PREFIX, Environment.SERVERS_DIR,
+            runCatching { codeGraph.installDir() }.getOrNull())
+        .map { runCatching { it.canonicalFile }.getOrDefault(it) }
+        .distinct()
+    val dirs = roots.filter { dir ->
+      roots.none { other -> other != dir && dir.path.startsWith(other.path + File.separator) }
+    }
+    val gradleDists = File(Environment.GRADLE_USER_HOME, "wrapper/dists")
+    val lspLib = File(Environment.SERVERS_KOTLIN_DIR, "lib")
+    return EnvironmentSummary(
+        sizeBytes = dirs.sumOf(::directorySize),
+        gradleReady = gradleDists.listFiles()?.any { it.isDirectory } == true,
+        lspReady = lspLib.listFiles()?.any { it.name.endsWith(".jar") } == true,
+        codeGraphReady = runCatching { codeGraph.isInstalled() }.getOrDefault(false),
+    )
+  }
+
+  /** 统计目录下普通文件总大小；不跟随符号链接（Termux 前缀里有大量链接，跟随会重复计数甚至成环）。 */
+  private fun directorySize(dir: File): Long {
+    if (!dir.exists()) return 0L
+    var total = 0L
+    runCatching {
+      java.nio.file.Files.walkFileTree(
+          dir.toPath(),
+          object : java.nio.file.SimpleFileVisitor<java.nio.file.Path>() {
+            override fun visitFile(
+                file: java.nio.file.Path,
+                attrs: java.nio.file.attribute.BasicFileAttributes,
+            ): java.nio.file.FileVisitResult {
+              if (attrs.isRegularFile) total += attrs.size()
+              return java.nio.file.FileVisitResult.CONTINUE
+            }
+
+            override fun visitFileFailed(
+                file: java.nio.file.Path,
+                exc: java.io.IOException,
+            ): java.nio.file.FileVisitResult = java.nio.file.FileVisitResult.CONTINUE
+          })
+    }
+    return total
+  }
+
+  private fun bindEnvironmentCard(summary: EnvironmentSummary) {
+    val home = binding?.homeContent ?: return
+    val gib = summary.sizeBytes / (1024.0 * 1024.0 * 1024.0)
+    val (value, unit) =
+        if (gib >= 1.0) String.format(Locale.US, "%.1f", gib) to "GB"
+        else String.format(Locale.US, "%.0f", summary.sizeBytes / (1024.0 * 1024.0)) to "MB"
+    home.homeEnvSize.text = value
+    home.homeEnvSizeUnit.text = unit
+    home.homeEnvironment.contentDescription = getString(R.string.acs_ui_home_env_desc, "$value $unit")
+    val ok = MaterialColors.getColor(home.root, R.attr.acsHomeStatusOkColor)
+    val idle = MaterialColors.getColor(home.root, com.google.android.material.R.attr.colorOutline)
+    fun dot(view: View, ready: Boolean) {
+      view.backgroundTintList = android.content.res.ColorStateList.valueOf(if (ready) ok else idle)
+    }
+    dot(home.homeEnvGradleDot, summary.gradleReady)
+    dot(home.homeEnvLspDot, summary.lspReady)
+    dot(home.homeEnvCodegraphDot, summary.codeGraphReady)
+  }
+
+  /**
+   * 主卡：有最近项目时显示「继续上次」并打开它；没有时退化为「新建项目」入口。
+   *
+   * <p>构建状态标签由 [bindContinueStatus] 单独绑定（数据来自 ProjectBuildStatusStore）。
+   */
+  private fun bindContinueCard(project: File?) {
+    val home = binding?.homeContent ?: return
+    if (project == null) {
+      home.homeContinueLabel.setText(R.string.acs_ui_home_new)
+      home.homeContinueName.setText(R.string.acs_ui_home_continue_empty)
+      home.homeContinueMeta.setText(R.string.acs_ui_home_continue_empty_hint)
+      home.homeContinueIcon.setImageResource(R.drawable.ic_add)
+      home.homeContinueAction.contentDescription = getString(R.string.acs_ui_home_continue_empty)
+      val create = View.OnClickListener { showCreateProject() }
+      home.homeContinue.setOnClickListener(create)
+      home.homeContinueAction.setOnClickListener(create)
+    } else {
+      home.homeContinueLabel.setText(R.string.acs_ui_home_continue)
+      home.homeContinueName.text = project.name
+      home.homeContinueMeta.text = relativeTime(project.lastModified())
+      home.homeContinueIcon.setImageResource(R.drawable.ic_run)
+      home.homeContinueAction.contentDescription =
+          getString(R.string.acs_ui_home_continue_run, project.name)
+      val open = View.OnClickListener { openProject(project) }
+      home.homeContinue.setOnClickListener(open)
+      home.homeContinueAction.setOnClickListener(open)
+      home.homeContinue.setOnLongClickListener {
+        showProjectOptionsDialog(project, ::refreshRecentProjects)
+        true
+      }
     }
   }
 
   private val homeSections: List<View>
     get() = binding?.homeContent?.run {
-      listOf(homeCreateProject, projectActions, actions, homeRecent)
+      listOf(homeContinue, projectActions, homeTools, homeEnvironment, homeAiLoop, homeRecent)
     }.orEmpty()
 
   override fun onDestroyView() {
     homeSections.forEach { it.animate().cancel() }
     recentProjectsJob?.cancel()
     recentProjectsJob = null
+    environmentJob?.cancel()
+    environmentJob = null
     super.onDestroyView()
     binding = null
   }
@@ -849,6 +1003,81 @@ class MainFragment : BaseFragment() {
 
     override fun isCancelled(): Boolean {
       return cancelled || Thread.currentThread().isInterrupted
+    }
+  }
+
+  /** 相对时间（「10 分钟前」/「10 minutes ago」），跟随系统语言。 */
+  private fun relativeTime(millis: Long): CharSequence =
+      android.text.format.DateUtils.getRelativeTimeSpanString(
+          millis,
+          System.currentTimeMillis(),
+          android.text.format.DateUtils.MINUTE_IN_MILLIS,
+          android.text.format.DateUtils.FORMAT_ABBREV_RELATIVE)
+
+  /**
+   * 主页「最近项目」精简列表：首字母 + 名称 + 相对时间；点击打开，长按弹出项目选项。
+   *
+   * <p>独立于 [ProjectsListAdapter]（底部弹窗的完整列表仍用它，不受主页改版影响）。
+   */
+  private class HomeRecentAdapter(
+      private val onProjectClick: (File) -> Unit,
+      private val onProjectOptions: (File) -> Unit,
+  ) : RecyclerView.Adapter<HomeRecentAdapter.VH>() {
+
+    private var projects: List<File> = emptyList()
+    private var statuses: List<com.tom.rv2ide.utils.ProjectBuildStatusStore.Status?> = emptyList()
+
+    class VH(view: View) : RecyclerView.ViewHolder(view) {
+      val initial: TextView = view.findViewById(R.id.home_recent_initial)
+      val name: TextView = view.findViewById(R.id.home_recent_name)
+      val status: View = view.findViewById(R.id.home_recent_status)
+      val time: TextView = view.findViewById(R.id.home_recent_time)
+    }
+
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH =
+        VH(LayoutInflater.from(parent.context).inflate(R.layout.item_home_recent, parent, false))
+
+    override fun getItemCount() = projects.size
+
+    override fun onBindViewHolder(holder: VH, position: Int) {
+      val project = projects[position]
+      val context = holder.itemView.context
+      holder.initial.text = project.name.firstOrNull()?.uppercaseChar()?.toString().orEmpty()
+      holder.name.text = project.name
+      // 最近一次构建结果：成功绿、失败橙；没有记录时不显示
+      val status = statuses.getOrNull(position)
+      if (status == null) {
+        holder.status.visibility = View.GONE
+      } else {
+        val success = status.result == com.tom.rv2ide.utils.ProjectBuildStatusStore.Result.SUCCESS
+        holder.status.backgroundTintList = android.content.res.ColorStateList.valueOf(
+            MaterialColors.getColor(
+                holder.status,
+                if (success) R.attr.acsHomeStatusOkColor else R.attr.acsHomeStatusWarnColor))
+        holder.status.visibility = View.VISIBLE
+      }
+      holder.time.text = android.text.format.DateUtils.getRelativeTimeSpanString(
+          project.lastModified(),
+          System.currentTimeMillis(),
+          android.text.format.DateUtils.MINUTE_IN_MILLIS,
+          android.text.format.DateUtils.FORMAT_ABBREV_RELATIVE)
+      holder.itemView.contentDescription = context.getString(
+          R.string.acs_ui_project_description, project.name, project.absolutePath)
+      holder.itemView.setOnClickListener { onProjectClick(project) }
+      holder.itemView.setOnLongClickListener {
+        onProjectOptions(project)
+        true
+      }
+    }
+
+    @android.annotation.SuppressLint("NotifyDataSetChanged")
+    fun submit(
+        newProjects: List<File>,
+        newStatuses: List<com.tom.rv2ide.utils.ProjectBuildStatusStore.Status?> = emptyList(),
+    ) {
+      projects = newProjects
+      statuses = newStatuses
+      notifyDataSetChanged()
     }
   }
 
