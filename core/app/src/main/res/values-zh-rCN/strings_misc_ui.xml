@@ -64,6 +64,8 @@
   <string name="settings_assistant_current_model">当前对话模型</string>
   <string name="settings_assistant_appearance_advanced">外观与高级</string>
   <string name="settings_assistant_more">更多外观与运行设置</string>
+  <string name="settings_legacy_export_title">导出迁移数据</string>
+  <string name="settings_legacy_export_summary">打包 AI 会话、服务商与偏好到共享存储，新版 AndroidIDE-ACS 首次启动时自动迁移</string>
   <string name="settings_assistant_less">收起外观与运行设置</string>
   <string name="settings_assistant_follow_theme">跟随 App 主题</string>
   <string name="settings_assistant_message_preview">消息效果</string>
