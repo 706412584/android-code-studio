@@ -10,6 +10,20 @@
 > [Gitee 镜像](https://gitee.com/wu-yongchengsvip_admin/android-acs)。
 > 本仓库保留为历史版本与问题追踪，重大缺陷（构建不可用/数据丢失类）仍会接受 Issue 与修复，新功能不再在此开发。
 
+<details>
+<summary><b>为什么迁移到新仓库？</b></summary>
+
+- **独立产品身份**：本仓库自上游 fork 而来，包名（`com.tom.rv2ide`）与签名沿袭了 fork 历史。
+  新仓库以独立身份（`dev.acs.ide`，AndroidIDE-ACS）从零建立自己的发布通道、更新体系与组件托管，
+  不再作为「某个项目的 fork」存在，后续发展不与上游版本号、命名与仓库结构耦合。
+- **干净的发布与组件链路**：新版全部在线组件（apt 源、JDK、语言服务器、SDK 组件）迁移至独立
+  托管（`android-acs-mirror`），构建产物与更新清单走自有 `updater.json`——升级、回滚、渠道
+  分发均不再依赖本仓库的 Release 历史与 CI 体系。
+- **历史包袱**：本仓库 799 个提交里含大量实验性历史（热更新补丁体系、多次更新渠道切换），
+  对新贡献者与维护者都是认知负担；新仓库以经过全链路实机验证的状态作为干净起点。
+
+</details>
+
 <h2 align="left"><b>Android Code Studio（中文定制版）</b>——已停止维护</h2>
 <p align="left">
   在 Android 设备上开发真正的 Gradle Android 应用——并在原版基础上，针对
