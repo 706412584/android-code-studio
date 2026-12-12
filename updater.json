@@ -1,18 +1,18 @@
 {
-  "baseVersionCode": 1090,
-  "baseVersionName": "1.0.0+gh.r40",
+  "baseVersionCode": 1091,
+  "baseVersionName": "1.0.0+gh.r41",
   "baseUrl": "https://github.com/706412584/android-code-studio/releases/download/v{versionName}",
   "variants": {
     "armeabi-v7a": {
-      "versionCode": 1090,
-      "versionName": "1.0.0+gh.r40",
+      "versionCode": 1091,
+      "versionName": "1.0.0+gh.r41",
       "apkUrl": "{baseUrl}/android-code-studio-armeabi-v7a-{versionName}.apk"
     },
     "arm64-v8a": {
-      "versionCode": 1090,
-      "versionName": "1.0.0+gh.r40",
+      "versionCode": 1091,
+      "versionName": "1.0.0+gh.r41",
       "apkUrl": "{baseUrl}/android-code-studio-arm64-v8a-{versionName}.apk"
     }
   },
-  "changelog": "https://raw.githubusercontent.com/706412584/android-code-studio/refs/heads/dev/whatsnew/1.0.0+gh.r40.md"
+  "changelog": "https://raw.githubusercontent.com/706412584/android-code-studio/refs/heads/dev/whatsnew/1.0.0+gh.r41.md"
 }
